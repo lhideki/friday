@@ -48,6 +48,7 @@ let draftId = crypto.randomUUID(),
   cachedEstimate: string | undefined,
   joinPreference = true;
 let questionUsage: Ledger | undefined;
+let controlInFlight: {id: string} | null = null;
 const liveForm = () => $('engine').value !== 'mock';
 
 function error(e: unknown) {
@@ -128,7 +129,7 @@ function renderControls() {
     input.disabled = isActive || (input.id === 'fault' && liveForm());
   }
   syncJoins(frame.plan);
-  renderIntervention(isActive, state, resumeReview);
+  renderIntervention(isActive, state, resumeReview, controlInFlight?.id === run);
   $('play').disabled = $('follow').disabled = $('position').disabled = !run;
   $('step').disabled = cursor === events.length;
   $('play').textContent = playback ? 'Ⅱ 停止' : cursor && cursor === events.length ? '↺ 再生' : '▶ 再生';
@@ -253,6 +254,7 @@ function reset(id: string) {
   clearTimeout(poll);
   cancelEstimate();
   generation++;
+  controlInFlight = null;
   planning = false;
   sessionStorage.setItem('selectedRun', id);
   const url = new URL(location.href);
@@ -617,35 +619,54 @@ async function launch(data: LaunchInput, confirm: boolean) {
 }
 bind('plan', estimate);
 async function control(action: string) {
-  if (!state) return;
-  const field = $('message');
-  if (action === 'steer' && !field.value.trim()) {
+  if (!state || controlInFlight?.id === run) return;
+  const field = $('message'),
+    message = field.value,
+    target = $('target').value;
+  if (action === 'steer' && !message.trim()) {
     field.setCustomValidity('追加指示を入力してください。');
     field.reportValidity();
     return;
   }
+  if (action === 'steer' && !target) throw Error('指示先を選択してください。');
   const approval =
     action === 'declineResearch'
       ? {seq: state.seq}
       : action === 'resume' && $('allowExtra').checked
         ? (resumeReview ?? undefined)
         : undefined;
-  await api.control(run, {action, message: field.value, target: $('target').value, approval});
-  if (action === 'steer') {
-    const intent = toolIntent(field.value);
-    field.value = '';
-    $('interventionNotice').textContent =
-      intent === 'request'
-        ? '再開後に Manager がツールの依頼内容を確認します。参加の可否と理由は Fleet Pipeline に表示されます。'
-        : intent === 'consider'
-          ? '再開後に ToolMaker の参加を検討します。結果は Fleet Pipeline に表示されます。'
-          : '指示を記録しました。再開すると反映されます。';
+  const request = {id: run},
+    ticket = generation;
+  controlInFlight = request;
+  $('interventionNotice').textContent = '';
+  renderControls();
+  try {
+    await api.control(request.id, {action, message, target, approval});
+    if (ticket !== generation) return;
+    if (action === 'steer') {
+      const intent = toolIntent(message);
+      // The user may already have entered another instruction while waiting.
+      if (field.value === message && $('target').value === target) field.value = '';
+      $('interventionNotice').textContent =
+        intent === 'request'
+          ? '再開後に Manager がツールの依頼内容を確認します。参加の可否と理由は Fleet Pipeline に表示されます。'
+          : intent === 'consider'
+            ? '再開後に ToolMaker の参加を検討します。結果は Fleet Pipeline に表示されます。'
+            : '指示を記録しました。再開すると反映されます。';
+    }
+    if (action === 'undo') $('interventionNotice').textContent = '直前の指示を取り消しました。';
+    if (['cancel', 'resume', 'declineResearch'].includes(action)) $('interventionDialog').close();
+    halt();
+    follow = true;
+    await refresh();
+  } catch (e) {
+    if (ticket === generation) throw e;
+  } finally {
+    if (controlInFlight === request) {
+      controlInFlight = null;
+      if (ticket === generation) renderControls();
+    }
   }
-  if (action === 'undo') $('interventionNotice').textContent = '直前の指示を取り消しました。';
-  if (['cancel', 'resume', 'declineResearch'].includes(action)) $('interventionDialog').close();
-  halt();
-  follow = true;
-  await refresh();
 }
 function instruct(node: string, target: string) {
   selection = {node, pinned: true};
