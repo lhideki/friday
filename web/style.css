@@ -46,11 +46,16 @@ h2,h3{font-size:13px;font-weight:700;letter-spacing:.3px}
 #confirmDelete{color:#ffd9d4;border-color:#ab5958;background:#632f33}
 #deleteSummary{color:var(--cyan);font:12px var(--mono)}
 #historyNotice:not(:empty){margin:0 0 12px;color:var(--cyan)}
-.telemetry{border:1px solid var(--line);border-radius:7px;background:var(--panel)}
+.telemetry{display:grid;grid-template-columns:repeat(5,minmax(0,auto));border:1px solid var(--line);border-radius:7px;background:var(--panel);min-width:0}
+.telemetry-state{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 10px;border-bottom:1px solid var(--line);min-height:25px;font:11px/1.4 var(--mono)}
+#telemetryScope{color:var(--cyan)}
+#telemetryScope[data-view=replay]{color:var(--amber)}
+#telemetryLatest{white-space:nowrap;flex:none}
 .telemetry div{padding:8px 14px;min-width:116px}
 .telemetry div+div{border-left:1px solid var(--line)}
 .telemetry small,.telemetry em{display:block;color:var(--muted);font:10px/1.4 var(--mono);white-space:nowrap}
 .telemetry small{letter-spacing:.5px}
+.telemetry em{white-space:normal;overflow-wrap:anywhere}
 .telemetry strong{display:block;font:600 20px/1.4 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.6px}
 
 /* Mission and optional controls */
@@ -467,10 +472,11 @@ th{position:sticky;top:0;background:#16283b;color:var(--muted)}
   #history{max-width:100%}
   .telemetry{grid-template-columns:repeat(6,1fr)}
   .telemetry div{grid-column:span 2;padding:6px 8px}
-  .telemetry div:nth-child(n+4){grid-column:span 3;border-top:1px solid var(--line)}
-  .telemetry div:nth-child(4){border-left:0}
+  .telemetry div:nth-of-type(n+4){grid-column:span 3;border-top:1px solid var(--line)}
+  .telemetry div:nth-of-type(4){border-left:0}
   .telemetry small,.telemetry em{font-size:9px}
   .telemetry strong{font-size:16px}
+  .telemetry-state{padding-inline:8px}
   .mission,.summary-line{gap:7px}
   .mission button{flex:auto;padding-inline:6px}
   .mission #plan{flex-basis:100%}

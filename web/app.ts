@@ -372,6 +372,11 @@ async function load(id: string): Promise<void> {
     render();
   }
 }
+function resetTelemetryScope() {
+  $('telemetryScope').textContent = 'ESTIMATE · 推定前';
+  $('telemetryScope').dataset.view = 'estimate';
+  $('telemetryLatest').hidden = true;
+}
 function clearPlan() {
   frame = draft = null;
   document.querySelector<HTMLElement>('.main')!.hidden = true;
@@ -390,6 +395,7 @@ function clearPlan() {
   stream.clear();
   for (const id of ['details', 'result', 'reason', 'runId', 'breakdown']) $(id).replaceChildren();
   for (const id of ['inputTokens', 'outputTokens', 'totalTokens']) $(id).textContent = '0';
+  resetTelemetryScope();
   $('balance').textContent = $('policyStatus').textContent = '—';
   $('time').textContent = '0.00 s';
   $('cost').textContent = usd(0);
@@ -436,6 +442,7 @@ function invalidateEstimate(field?: string) {
   if (field === 'budget') autoBudget = !$('budget').value && !$('budget').validity.badInput;
   planning = true;
   if (frame || draft || !field) clearPlan();
+  resetTelemetryScope();
   $('notice').textContent = $('historyNotice').textContent = '';
   $('autoStrategy').textContent = 'Auto(自動選択)';
   $('strategyName').textContent = '';
@@ -496,6 +503,7 @@ async function estimate() {
   $('notice').textContent = '';
   $('history').value = '';
   clearPlan();
+  $('telemetryScope').textContent = 'ESTIMATE · 推定中';
   $('estimateStep').textContent = '編成と予算を推定しています';
   $('missionHint').textContent = '各編成で役割とモデルを割り当て、並列処理と改善に必要な費用を検算しています。';
   let p;
@@ -701,6 +709,10 @@ function showLatest() {
 }
 bind('follow', showLatest);
 bind('streamLatest', showLatest);
+bind('telemetryLatest', () => {
+  showLatest();
+  $('telemetryScope').focus({preventScroll: true});
+});
 function schedule() {
   playback = setTimeout(
     () => {
