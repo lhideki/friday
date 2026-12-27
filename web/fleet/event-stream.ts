@@ -1,0 +1,142 @@
+import type {RunEvent} from '../../src/contracts/index.ts';
+import {roleLabel} from '../../src/shared/roles.ts';
+import {$, make} from '../dom.ts';
+import {activity, eventLabel, statusLabels, usd} from './observatory.ts';
+import type {Frame, Seek, Selection} from './types.ts';
+
+function rowFor(e: RunEvent, frame: Frame, seek: Seek) {
+  const {id, action} = activity(e);
+  const row = make('button', '', 'event');
+  row.id = 'row-' + e.seq;
+  const n = frame.nodes[id];
+  row.dataset.role = n?.role || 'Observer';
+  const behavior = n?.instance?.behavior;
+  const detail =
+    (behavior && !e.text.includes(behavior) ? behavior + ' · ' : '') +
+    e.text +
+    (e.queue ? ' · 優先度 ' + e.queue.priority : '') +
+    (e.sent?.length ? ' · 通知 ' + e.sent.length + ' 件' : '') +
+    (e.type === 'start' && e.effort ? ' · effort ' + e.effort : '') +
+    (e.files.length ? ' · ' + e.files.join(', ') : '');
+  const sources = frame.bySeq
+    .get(e.seq)
+    ?.filter(x => x.to === id)
+    .map(x => frame.nodes[x.from].title);
+  const label = e.type !== 'retry' && sources?.length ? 'READ ← ' + sources.join(' + ') : action;
+  const actor =
+    action === 'HUMAN' ? 'USER' : action === 'ESTIMATE' ? roleLabel('Manager') : n?.title || e.agent || e.type;
+  row.title = actor + ' · ' + label + ' · ' + detail;
+  row.append(
+    make('span', (e.ms / 1000).toFixed(2) + 's · ' + eventLabel(e), 'stamp'),
+    make('span', actor, 'actor'),
+    make('span', label, 'etype'),
+    make('span', detail, 'msg'),
+    make('span', e.cost ? usd(e.cost) : '—', 'money')
+  );
+  row.onclick = () => seek(e.seq);
+  return row;
+}
+
+export class EventStream {
+  readonly root: HTMLElement;
+  readonly seek: Seek;
+  readonly log: HTMLElement;
+  readonly work: HTMLElement;
+  readonly badge: HTMLElement;
+  readonly clock: HTMLElement;
+  readonly latest: HTMLButtonElement;
+  selected: HTMLElement | null = null;
+  timer: ReturnType<typeof setInterval> | undefined;
+  follow: boolean = false;
+  offline: boolean = false;
+  count: number = 0;
+
+  constructor(root: HTMLElement, seek: Seek) {
+    this.root = root;
+    this.seek = seek;
+    this.log = $('log');
+    this.work = $('streamWork');
+    this.badge = $('streamState');
+    this.clock = $('streamTime');
+    this.latest = $('streamLatest');
+    this.log.onscroll = () => this.updateButton();
+    this.clear();
+  }
+  clear() {
+    clearInterval(this.timer);
+    this.offline = false;
+    this.root.hidden = true;
+    this.log.replaceChildren();
+    this.count = 0;
+    this.selected = null;
+  }
+  updateButton() {
+    this.latest.disabled = this.follow && this.log.scrollTop <= 1;
+  }
+  disconnected() {
+    clearInterval(this.timer);
+    this.offline = true;
+    this.badge.textContent = '再接続中';
+    this.badge.className = 'pill warn';
+  }
+  render(frame: Frame, seen: RunEvent[], selection: Selection, follow: boolean, total: number) {
+    const {current, status, nodes} = frame;
+    this.offline = false;
+    this.root.hidden = false;
+    this.follow = follow;
+    const live = follow && (status === 'running' || status === 'pausing');
+    this.badge.textContent = follow ? statusLabels[status] : '再生位置';
+    this.badge.className =
+      'pill' + (live ? ' live' : follow && ['blocked', 'limit', 'failed'].includes(status) ? ' warn' : '');
+    const tasks = Object.values(nodes).flatMap(n =>
+      n.task && n.phase === 'running' ? [n.task.id + ' ' + n.task.name] : []
+    );
+    const work = tasks.length
+      ? (tasks.length > 1 ? tasks.length + ' 件を並列処理　' : '') + tasks.join('　/　')
+      : (current?.text ?? '再生位置は先頭です。');
+    if (this.work.textContent !== work) this.work.textContent = this.work.title = work;
+    clearInterval(this.timer);
+    const tick = () => {
+      const ms = (current?.ms ?? 0) + (live && current ? Math.max(0, Date.now() - current.time) : 0);
+      this.clock.textContent = (ms / 1000).toFixed(1) + ' s';
+    };
+    tick();
+    if (live) this.timer = setInterval(tick, 250);
+    this.latest.textContent = total > seen.length ? '↑ 最新 +' + (total - seen.length) : '↑ 最新へ';
+
+    // Keep older rows and keyboard focus intact while new events arrive.
+    const log = this.log;
+    const oldTop = log.scrollTop,
+      oldHeight = log.scrollHeight,
+      changed = this.count !== seen.length;
+    if (!this.count) log.replaceChildren();
+    while (this.count > seen.length) {
+      log.firstElementChild?.remove();
+      this.count--;
+    }
+    if (!seen.length) log.append(make('div', work, 'empty'));
+    if (seen.length > this.count) {
+      const rows = seen
+        .slice(this.count)
+        .reverse()
+        .map(e => rowFor(e, frame, this.seek));
+      log.prepend(...rows);
+    }
+    this.count = seen.length;
+    const selected = frame.pipes.find(p => p.id === selection.pipe)?.transfers.at(-1)?.e.seq ?? selection.event?.seq;
+    const chosen = selected ? log.querySelector<HTMLElement>('#row-' + selected) : null;
+    if (chosen !== this.selected) {
+      this.selected?.classList.remove('selected');
+      chosen?.classList.add('selected');
+      this.selected = chosen;
+      if (chosen) log.scrollTop = chosen.offsetTop;
+    } else if (
+      changed &&
+      follow &&
+      (oldTop > 1 || (log.contains(document.activeElement) && document.activeElement !== log))
+    ) {
+      log.scrollTop = oldTop + log.scrollHeight - oldHeight;
+    } else if (changed) log.scrollTop = 0;
+    this.updateButton();
+  }
+}

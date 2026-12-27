@@ -1,0 +1,35 @@
+{
+  "version": "2026-12-27-reasoning",
+  "reference": "https://developers.openai.com/api/docs/models/",
+  "defaults": {
+    "context": 1050000,
+    "outputLimit": 128000,
+    "effort": "none",
+    "inputs": ["text", "image", "pdf"],
+    "outputs": ["text"],
+    "tools": true,
+    "structured": true
+  },
+  "profiles": {
+    "focused": {"quality": 1, "maxEffort": "medium", "skills": ["extraction", "writing"]},
+    "balanced": {"quality": 2, "maxEffort": "medium", "skills": ["coding", "extraction", "writing"]},
+    "general": {"quality": 3, "maxEffort": "high", "skills": ["reasoning", "coding", "extraction", "writing"]}
+  },
+  "models": [
+    {"id": "gpt-6-luna", "profile": "focused", "input": 0.1, "cached": 0.01, "write": 0.125, "output": 0.5, "decisions": true},
+    {"id": "gpt-5.6-luna", "profile": "focused", "input": 0.2, "cached": 0.02, "write": 0.25, "output": 1.2},
+    {"id": "gpt-5.4-mini", "profile": "general", "input": 0.75, "cached": 0.075, "output": 4.5, "context": 400000, "webSearch": true},
+    {"id": "gpt-6.1-terra", "profile": "balanced", "input": 1, "cached": 0.05, "write": 1.25, "output": 5},
+    {"id": "gpt-5.6-terra", "profile": "balanced", "input": 2, "cached": 0.2, "write": 2.5, "output": 12},
+    {"id": "gpt-5.2", "profile": "general", "input": 1.75, "cached": 0.175, "output": 14, "context": 400000},
+    {"id": "gpt-5.4", "profile": "general", "input": 2.5, "cached": 0.25, "output": 15, "webSearch": true},
+    {"id": "gpt-5.5", "profile": "general", "input": 5, "cached": 0.5, "output": 30, "webSearch": true},
+    {"id": "gpt-5.6-sol", "profile": "general", "input": 5, "cached": 0.5, "write": 6.25, "output": 30},
+    {"id": "gpt-6-sol", "profile": "general", "input": 2, "cached": 0.2, "write": 2.5, "output": 10},
+    {"id": "gpt-6.1-sol", "profile": "general", "input": 2, "cached": 0.1, "write": 2.5, "output": 10, "effort": "low"},
+    {"id": "gpt-6.2-sol", "profile": "general", "input": 2, "cached": 0.1, "write": 2.5, "output": 10, "effort": "low", "webSearch": true},
+    {"id": "gpt-6-astra", "profile": "general", "input": 10, "cached": 1, "write": 12.5, "output": 50, "effort": "low"},
+    {"id": "gpt-6.2-astra", "profile": "general", "input": 8, "cached": 0.4, "write": 10, "output": 40, "effort": "low"},
+    {"id": "gpt-6.3-astra", "profile": "general", "input": 8, "cached": 0.4, "write": 10, "output": 40, "effort": "low", "webSearch": true, "audio": true}
+  ]
+}

@@ -1,0 +1,101 @@
+# agents.yaml の実行者が持つ能力 ID を routing で参照します。ここで実行権限は増えません。
+# 実モデルの対応機能と単価 (100 万トークンあたりの米ドル) は openai.json にあります。
+modelSkills:
+  reasoning: 要件分解・推論
+  coding: 実装設計
+  extraction: 構造抽出
+  writing: 文章作成
+  vision: 画像理解
+
+# Planning は Manager が担当します。API キーで利用でき、必要な能力と予算の条件を満たすモデルを上から選びます。
+roleDefaults:
+  roles: [Manager, Observer, Reporter]
+  effort: high
+  models:
+    - gpt-6.3-astra
+    - gpt-6.2-astra
+    - gpt-6-astra
+    - gpt-6.2-sol
+    - gpt-6.1-sol
+    - gpt-6-sol
+    - gpt-5.6-sol
+    - gpt-5.5
+    - gpt-5.4
+    - gpt-5.2
+    - gpt-5.4-mini
+
+# System 2 の適性 (skill) と基本の推論量 (effort)、System 1 の判定観点 (focus) です。
+# effort はモデルの対応範囲、役割、添付資料や修正の有無に応じて調整します。Decisions API には指定しません。
+routing:
+  # 計画・調査・統合
+  cap.design: {skill: reasoning, effort: low, focus: 要件の矛盾と優先順位、測定できる完了条件、不足している情報}
+  cap.research: {skill: reasoning, effort: low, focus: 各主張を裏付ける一次資料、公開時期と適用条件}
+  cap.merge: {skill: writing, effort: none, focus: 命題の完了条件と最終成果、根拠、未達事項の整合性}
+
+  # 制作・分析・比較
+  cap.author: {skill: coding, effort: none, focus: 指定された機能、言語、形式、利用条件の漏れ}
+  cap.cases: {skill: coding, effort: none, focus: 必須要件ごとの試験手順と観察できる期待結果}
+  cap.draft: {skill: writing, effort: low, focus: 目的と読者に合う内容と表現}
+  cap.analyze: {skill: reasoning, effort: low, focus: 根拠と結論の対応および集計の条件}
+  cap.fit:
+    skill: coding
+    effort: medium
+    focus: 指定指標での比較条件と、最終評価用の正解が探索に混入するリスク
+    # 数値目標があり、複数案を試せる予算がある場合の優先順です。
+    targetModels: [gpt-6.3-astra, gpt-6.2-sol]
+
+  # ツールの作成・検査
+  cap.makeTool: {skill: coding, effort: medium, focus: 承認済みの入出力仕様と改善依頼への対応}
+  cap.inspectTool: {skill: reasoning, effort: medium, focus: 依頼例だけでは分からない境界条件と想定外の副作用}
+  cap.composeTool: {skill: coding, effort: low, focus: 入力形式、処理の再現性と結果の検算}
+
+  # 助言・評価
+  cap.advice: {skill: reasoning, effort: low, focus: 未達の原因と改善効果を検証できる修正案}
+  cap.review: {skill: reasoning, effort: low, focus: 仕様、検証の根拠と実際の成果の食い違い}
+  cap.usability: {skill: reasoning, effort: low, focus: 初めて使う人が迷う箇所と誤操作からの回復}
+
+# 実行計画を確定できない場合の見積もり専用です。input と output は概算トークン数です。
+planning:
+  design: {name: 要件整理, skill: reasoning, quality: 3, input: 450, output: 300}
+  develop: {name: 実装と検証, skill: coding, quality: 2, input: 900, output: 1100}
+  study: {name: 調査と比較, skill: reasoning, quality: 2, input: 1100, output: 700}
+  document: {name: 原稿作成, skill: writing, quality: 2, input: 600, output: 850}
+  general: {name: 作業と確認, skill: extraction, quality: 1, input: 500, output: 400}
+  swarm: {name: 別案の検討と相互評価, skill: reasoning, quality: 2, input: 1200, output: 650}
+  federated: {name: 班ごとの設計と合意形成, skill: reasoning, quality: 3, input: 1400, output: 900}
+  coordinate: {name: 役割分担と合意形成, skill: reasoning, quality: 2, input: 900, output: 520}
+  merge: {name: 統合, skill: writing, quality: 1, input: 650, output: 250}
+
+# オフラインテスト専用。単価は100万トークンあたりの合成値です。
+catalog:
+  version: fixture-3
+  source: 合成データ・実料金ではありません
+  models:
+    - id: mock-light
+      quality: 1
+      inputs: [text]
+      input: 1
+      output: 2
+      efforts: [none, low, medium]
+    - id: mock-standard
+      quality: 2
+      inputs: [text, image]
+      input: 2
+      output: 4
+      efforts: [none, low, medium]
+    - id: mock-expert
+      quality: 3
+      webSearch: true
+      inputs: [text, image, pdf]
+      input: 5
+      output: 10
+      efforts: [low, medium]
+
+    # 判定用のモックは入力のみを課金対象として計算します。
+    - id: mock-decisions
+      decisions: true
+      decisionOnly: true
+      quality: 1
+      inputs: [text]
+      input: 0.10
+      output: 0

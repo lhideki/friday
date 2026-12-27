@@ -1,0 +1,108 @@
+version: '3'
+
+tasks:
+  setup:
+    desc: 依存パッケージと Playwright 用 Chromium をインストール
+    cmds:
+      - npm ci
+      - npx playwright install chromium
+
+  start:
+    aliases: [default, run]
+    desc: Friday の管制画面を起動
+    env:
+      PORT: '{{.PORT | default "8787"}}'
+    cmds:
+      - npm start
+
+  build:
+    desc: 型検査後に管制画面を dist/web/ に出力
+    cmds:
+      - npm run build
+
+  format:
+    desc: 全 TypeScript ファイルを Prettier で整形
+    cmds:
+      - npm run format
+
+  check:
+    desc: 整形・型・分類定義・自動テストをまとめて検査
+    cmds:
+      - npm run check
+
+  typecheck:
+    desc: サーバー・管制画面・テストの型を検査
+    cmds:
+      - npm run typecheck
+
+  test:
+    desc: 外部モデルを呼ばずに自動テストを実行
+    cmds:
+      - npm test
+
+  taxonomy:check:
+    desc: config/ の役割、編成戦略、モデル設定と参照関係を検査
+    cmds:
+      - npm run taxonomy:check
+
+  fleet:check:
+    desc: 実行 ID を指定し、担当間の引き渡しと生成 API の並列処理を履歴から検証 (推論なし)
+    cmds:
+      - node src/cli/fleet-check.ts {{.CLI_ARGS}}
+
+  key:set:
+    desc: OpenAI API キーを非表示で入力し、macOS のキーチェーンに登録または更新
+    interactive: true
+    cmds:
+      - node src/cli/keychain.ts set
+
+  key:status:
+    desc: OpenAI API キーを表示せずにキーチェーンの登録状況を確認
+    cmds:
+      - node src/cli/keychain.ts status
+
+  models:
+    desc: 利用可能なモデルと公式単価・上限の差分を確認して設定を更新 (推論なし)
+    interactive: true
+    cmds:
+      - node src/cli/cli.ts models {{.CLI_ARGS}}
+
+  mission:
+    desc: 命題から編成・予算・時間上限を推定して実行 (推論・検索・処理の生成は有料、--budget=1 --seconds=3600 で上限指定)
+    cmds:
+      - node src/cli/cli.ts mission {{.CLI_ARGS}}
+
+  mission:resume:
+    desc: Manager の追加調査を確認し、同じ予算で承認または見送りを指定して再開
+    cmds:
+      - node src/cli/cli.ts resume {{.CLI_ARGS}}
+
+  plan:
+    desc: 命題と添付から編成・予算・時間上限を推定 (モデル利用時は有料、--mock でオフライン)
+    cmds:
+      - node src/cli/cli.ts plan {{.CLI_ARGS}}
+
+  report:
+    desc: 保存済みの実行 ID と任意のイベント番号から Markdown と PDF を出力 (推論なし)
+    cmds:
+      - node src/cli/export.ts {{.CLI_ARGS}}
+
+  demo:
+    desc: アプリ・文書・調査の進行を模擬、またはローカル計算を実行 (--pdf で PDF も出力)
+    cmds:
+      - npm run demo -- {{.CLI_ARGS}}
+
+  demo:live:
+    desc: 実モデルでアプリを生成・検証 (有料・1実行)
+    cmds:
+      - npm run demo -- --live {{.CLI_ARGS}}
+
+  compare:
+    desc: モックで3構成を各2回比較
+    cmds:
+      - npm run compare -- {{.CLI_ARGS}}
+
+  compare:live:
+    desc: 実モデルで3構成を各2回比較 (有料・6実行)
+    cmds:
+      - npm run compare -- --live {{.CLI_ARGS}}

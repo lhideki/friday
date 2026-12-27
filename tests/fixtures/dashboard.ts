@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import type {TestContext} from 'node:test';
+import type {Page} from 'playwright';
+import {chromium} from 'playwright';
+import type {RuntimeOptions} from '../../src/contracts/index.ts';
+import {Runtime} from '../../src/runtime/runtime.ts';
+import {createDashboard} from '../../src/server/server.ts';
+import {listen} from './http.ts';
+
+export const runner = async () => [{name: '画面', target: 'T2', ok: true}];
+export async function estimate(page: Page) {
+  await page.click('#plan');
+  await page.locator('#showBudget:enabled').waitFor();
+  assert.equal(await page.getAttribute('.setup', 'aria-busy'), 'false');
+}
+export async function dashboard(t: TestContext, options: RuntimeOptions = {}) {
+  const runtime = new Runtime({dir: ':memory:', runner, pace: 30, ...options});
+  t.after(() => runtime.close());
+  const server = createDashboard(runtime);
+  const base = await listen(server, t);
+  const browser = await chromium.launch({chromiumSandbox: true});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  t.after(() => assert.deepEqual(errors, []));
+  return {page, runtime, base};
+}

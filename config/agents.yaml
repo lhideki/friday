@@ -1,0 +1,461 @@
+# 役割 ID は履歴で使います。表示名は name で変更します。
+# 編成上の役割と実行権限を分けます。executors に能力 (skills) と書き込み先 (allow) を指定します。
+# モデルを使う能力は、同じ ID (例 cap.design) で model-policy.yaml の routing を参照します。
+# actor は実行主体です。agent (既定)、runtime (実行基盤)、tool (固定処理)、human (人) から選びます。
+# 実行基盤が制御する Router、Observer、Reporter も、担当する判断や報告にモデルを利用します。
+# instances.max は同じ役割の同時稼働上限です。省略時は 1 個体です。
+roleGroups:
+  control: 企画と統制
+  coordination: 調整と仲介
+  production: 調査と制作
+  evaluation: 評価と裁定
+  oversight: 監視と運用
+
+roles:
+  # 企画と統制
+  Owner:
+    name: 利用責任者
+    group: control
+    actor: human
+    definition: 費用と実行範囲を承認します。
+    output: 実行判断
+    sources: [friday]
+  Manager:
+    name: 統括責任者
+    aliases: [Lead, Orchestrator]
+    group: control
+    definition: 命題を分解し、担当ごとの予算を見積もります。不足する情報や能力を確認し、Researcher などの参加を提案します。ツールの作成・改善依頼を審査して ToolMaker に渡し、監査結果に応じて配分を見直して成果を統合します。
+    output: 実行計画、予算見積もり、編成の見直し案、統合した成果物
+    sources: [magentic]
+    executors:
+      lead:
+        skills: [cap.design, cap.merge]
+        allow: [spec.json, README.md, answer.md, answer.json, result.txt, result.json, result.csv]
+  Planner:
+    name: 計画担当
+    group: control
+    definition: 制約と依存性から実行手順を設計します。
+    output: 作業分解
+    sources: [magentic]
+  ProductManager:
+    name: 要件担当
+    group: control
+    definition: 利用者の要望を受入条件に変換します。
+    output: 要件定義
+    sources: [metagpt]
+  ProjectManager:
+    name: 案件責任者
+    group: control
+    definition: 納期と資源配分を調整します。
+    output: 作業配分
+    sources: [metagpt]
+
+  # 調整と仲介
+  Delegate:
+    name: 班代表
+    group: coordination
+    definition: 班の権限内で他班と合意を形成します。
+    output: 班間契約
+    sources: [organizations]
+  Broker:
+    name: 仲介担当
+    group: coordination
+    definition: 登録能力に基づき依頼先を仲介します。
+    output: 候補一覧
+    sources: [organizations]
+  Mediator:
+    name: 調停担当
+    group: coordination
+    definition: 対立する担当間の制約を整理します。
+    output: 調停案
+    sources: [organizations]
+  Facilitator:
+    name: 進行担当
+    group: coordination
+    definition: 発言順と議論の終了条件を管理します。
+    output: 議事記録
+    sources: [workflows]
+  Auctioneer:
+    name: 入札管理者
+    group: coordination
+    definition: 条件を公告し入札を比較して割り当てます。
+    output: 選定結果
+    separateFrom: [Bidder]
+    sources: [contract]
+  Bidder:
+    name: 入札担当
+    group: coordination
+    definition: 能力と費用から受託条件を提示します。
+    output: 入札案
+    sources: [contract]
+
+  # 調査と制作
+  Contractor:
+    name: 受託担当
+    group: production
+    definition: 合意した条件で作業を遂行します。
+    output: 契約成果
+    sources: [contract]
+  Worker:
+    name: 専門実行担当
+    group: production
+    definition: 必要な入力がそろった作業を分担します。別案を比較する場合は、個体ごとに異なる観点から候補を作り、同じ条件で検証します。
+    output: 担当した成果物または比較用の候補
+    sources: [patterns]
+    instances:
+      max: 10
+      # 別案を並列に比較するときの分担です。先頭が主担当で、役割名は全員 Worker のままです。
+      approaches:
+        - 基準案の改良
+        - 別方式の探索
+        - 失敗例の改善
+        - 単純化と安定性
+        - 入力表現の見直し
+        - 条件ごとの比較
+        - 複数の手法の組み合わせ
+        - 例外への対応
+        - 前提の再検討
+        - 新しい仮説の検証
+    executors:
+      writer:
+        skills: [cap.draft]
+        allow: [draft.json]
+      trainer:
+        skills: [cap.fit]
+        allow: [candidates.json, cv-results.csv, oof.csv]
+      composer:
+        skills: [cap.composeTool]
+        allow: [result.csv, tool.json]
+      counter:
+        skills: [cap.measure]
+        allow: [counts.csv]
+      author:
+        skills: [cap.author]
+        allow: [artifact.txt]
+      cases:
+        skills: [cap.cases]
+        allow: [criteria.json]
+      builder:
+        skills: [cap.author, cap.cases]
+        allow: [artifact.txt, criteria.json]
+  ToolMaker:
+    name: ツール作成担当
+    group: production
+    definition: Manager が承認した依頼に基づき、共有ツールを作成・改善します。外部探索は行わず、Verifier の独立検査と固定試験を通った版だけを配布します。
+    output: 検査済みツールの識別子と利用方法
+    separateFrom: [Verifier, CitationChecker]
+    sources: [friday]
+    executors:
+      tool-maker:
+        skills: [cap.makeTool]
+        allow: []
+  Generalist:
+    name: 総合担当
+    group: production
+    definition: 単一構成で計画から成果の統合までを順に進めます。許可された調査も兼務し、途中で担当を増やしません。
+    output: 一連の成果物
+    sources: [friday]
+    executors:
+      solo:
+        also: [Researcher]
+        skills: [cap.design, cap.author, cap.cases, cap.merge, cap.research, cap.search, cap.citation, cap.draft, cap.analyze, cap.profile, cap.fit, cap.predict, cap.measure, cap.frequency, cap.composeTool]
+        allow: [spec.json, artifact.txt, criteria.json, README.md, research-1.json, draft.json, findings.json, summary.csv, answer.md, answer.json, result.txt, result.json, result.csv, profile.csv, candidates.json, cv-results.csv, oof.csv, metrics.json, validation.csv, submission.csv, predictions.csv, counts.csv, frequency.csv, tool.json]
+  Researcher:
+    name: 調査担当
+    aliases: [調査員, リサーチャー]
+    group: production
+    definition: 許可された範囲で公開資料を Web 検索し、観点ごとに出典と根拠を整理します。確認できた事実と未確認の点を区別して受取役に渡します。
+    output: 出典リンク付き調査結果
+    sources: [research, search]
+    instances:
+      min: 1
+      max: 3
+      perspectives:
+        - name: 公式資料と基本仕様
+          cues: [公式資料, 公式仕様, 公式ドキュメント, 一次資料, 基本仕様, official documentation]
+        - name: 事例と比較
+          cues: [事例, 実例, 利用例, 導入例, 活用例, ケーススタディ, case studies]
+        - name: 制約と反証
+          cues: [制約, 制限事項, 反証, 注意点, デメリット, 課題点, limitations]
+        - name: 有効な手法と検証条件
+          cues: [手法, 方法の調査, アプローチ, 先行研究, 関連研究, 関連論文, 参考文献, 既存技術, methods, techniques, approaches, prior research, prior work, literature]
+    executors:
+      researcher:
+        skills: [cap.research, cap.search, cap.citation]
+        allow: [research-1.json, research-2.json, research-3.json]
+  Analyst:
+    name: 分析担当
+    group: production
+    definition: 証拠から差分と仮説を整理します。
+    output: 分析結果
+    sources: [research]
+    executors:
+      analyst:
+        skills: [cap.analyze]
+        allow: [findings.json, summary.csv]
+      profiler:
+        skills: [cap.profile]
+        allow: [profile.csv]
+      predictor:
+        skills: [cap.predict]
+        allow: [metrics.json, validation.csv, submission.csv, predictions.csv]
+      lexicon:
+        skills: [cap.frequency]
+        allow: [frequency.csv]
+  Architect:
+    name: 設計担当
+    group: production
+    definition: 境界と契約を定義します。
+    output: 設計仕様
+    sources: [metagpt]
+  Engineer:
+    name: 実装担当
+    group: production
+    definition: 設計仕様に従って構築します。
+    output: 実装
+    sources: [metagpt]
+  Proposer:
+    name: 提案担当
+    group: production
+    definition: 独立した解決案を作成します。
+    output: 候補案
+    sources: [mixture]
+  Integrator:
+    name: 成果統合担当
+    group: production
+    definition: 各担当の成果と版を照合して統合します。
+    output: 統合成果物
+    sources: [friday]
+  Aggregator:
+    name: 提案統合担当
+    group: production
+    definition: 複数の候補案を比較し統合案を生成します。
+    output: 統合案
+    sources: [mixture]
+
+  # 評価と裁定
+  Advisor:
+    name: 助言担当
+    group: evaluation
+    definition: 判断に必要な選択肢と制約を提示します。
+    output: 推奨案
+    sources: [friday]
+    executors:
+      advisor:
+        skills: [cap.advice]
+        allow: [advice.json]
+  Reviewer:
+    name: 技術査読担当
+    group: evaluation
+    definition: 他の担当の成果に欠陥や不足がないか検討します。
+    output: 修正指摘
+    separateFrom: [Engineer, Worker]
+    sources: [patterns]
+    executors:
+      reviewer:
+        skills: [cap.review]
+        allow: [review.json]
+  UserReviewer:
+    name: 利用者視点の評価担当
+    group: evaluation
+    definition: 操作や読み方を変えて試し、迷いやすさを段階的に評価します。本人の承認は代行しません。
+    fuzzy:
+      trials: 3         # 条件を変えて試す回数です (1〜5)。
+      threshold: 75     # 評価がこの点数未満なら改善を提案します (0〜100)。
+    output: 操作結果、ファジー評価の根拠と改善提案
+    separateFrom: [Owner, Engineer, Worker, Reviewer]
+    sources: [friday]
+    instances: {max: 3}
+    executors:
+      user-reviewer:
+        skills: [cap.usability]
+        allow: [usability-1.json, usability-2.json, usability-3.json]
+  Debater:
+    name: 討論担当
+    group: evaluation
+    definition: 特定の立場の主張と反論を示します。
+    output: 論拠
+    sources: [debate]
+  Judge:
+    name: 裁定担当
+    group: evaluation
+    definition: 対立する主張を評価基準で裁定します。
+    output: 裁定と根拠
+    separateFrom: [Debater, Proposer]
+    sources: [debate]
+  CitationChecker:
+    name: 出典検査担当
+    group: evaluation
+    actor: tool
+    definition: 調査結果から参照先と引用位置を照合します。
+    output: 出典検査結果
+    separateFrom: [Researcher]
+    sources: [research, friday]
+    executors:
+      citations:
+        skills: [cap.checkCitations]
+        allow: [tests.json]
+  Verifier:
+    name: 検証担当
+    group: evaluation
+    definition: モデルで要件と検査証拠を照合します。共有ツールは作成者から独立して査読し、固定試験の合否を上書きしません。
+    output: 合否と証拠
+    separateFrom: [Worker, Engineer, ToolMaker]
+    sources: [metagpt, friday]
+    executors:
+      tool-verifier:
+        skills: [cap.inspectTool]
+        allow: []
+      evidence:
+        skills: [cap.checkEvidence]
+        allow: [tests.json]
+      validator:
+        skills: [cap.validate]
+        allow: [tests.json]
+      test:
+        skills: [cap.test]
+        allow: [tests.json, preview.png, mobile.png]
+
+  # 監視と運用
+  Router:
+    name: ルーター
+    group: oversight
+    actor: runtime
+    definition: 利用可能な System 1 の Decisions API で配分方針を選びます。候補の能力、指定モデル、権限、費用上限は実行環境で照合します。
+    output: 選択根拠
+    sources: [patterns]
+  Observer:
+    name: 監視担当
+    group: oversight
+    actor: runtime
+    definition: 最初に戦略と分担を把握し、作業順、試験結果、各担当の費用を監査します。モデルを使って残予算で検証できる改善案の優先順位を決めます。予算超過が見込まれる場合は実行前に再配分を求めます。
+    budget:
+      reviews: [Reviewer, UserReviewer]  # 余裕があるときにこの順で追加します。
+      recheckAfterSettlement: true      # 精算後や検査合格後に、見送った評価を再検討します。
+      defaultSeconds: 3600             # 指定・推定がない場合のフリート全体の制限時間 (秒) です。
+      repairPatience: 5                # 反復数が自動の場合に、合格前の修正で進展がない状態を許す回数です。
+      improvementPasses: 4             # 通常の合格後の改善回数です。0 で合格後の追加改善を無効にします。
+      manualPatience: 2                # 手動予算・反復数自動では、改善回数に代えて連続した停滞を数えます。0 で通常の回数に戻します。
+      targetTrials: 72                 # 数値目標を追う動的な予測では停滞で止めず、並列分も含めてこの件数まで提案を試します。0 で通常の探索に戻します。
+      improvementTarget: 90            # 評価基準を満たしても、この点数未満なら効果を検証できる改善を検討します。
+      extendedAtMultiple: 3            # 推奨額のこの倍数以上で設計助言・追加検査・予測候補の拡張を行います。0 で無効です。
+      adviseAfter: 1                    # 未達がこの件数以上なら修正に Advisor を招きます。
+      repairReservePercent: 100         # 追加査読の前に確保する修正1回分の割合です。
+    output: 監査記録と改善提案
+    sources: [friday]
+  Reporter:
+    name: 報告担当
+    group: oversight
+    actor: runtime
+    definition: 依頼者に成果・使い方・未確認事項を報告します。フリート全体への質問には各個体の作業記録をまとめて回答します。報告にない情報は Manager と Observer の記録に照会し、根拠を示します。
+    output: 進捗・最終レポート (Markdown・PDF、必要に応じて表や画面キャプチャを掲載)、根拠付きの回答
+    separateFrom: [Manager, Observer]
+    sources: [friday]
+  Auditor:
+    name: 監査担当
+    group: oversight
+    actor: runtime
+    definition: 作業と権限を事後照合します。
+    output: 監査記録
+    sources: [friday]
+  PolicyEnforcer:
+    name: 制約検査担当
+    group: oversight
+    actor: runtime
+    definition: 予算と権限を実行前に検査します。
+    output: 許可または保留
+    sources: [friday]
+
+# 能力の語彙。aliases は別名、parent は上位概念、requires は必須能力です。
+capabilities:
+  cap.design:
+    name: 要件整理・設計
+    definition: 仕様と担当間の契約を定めます。
+  cap.produce:
+    name: ファイル制作
+    definition: 命題と要件から、配布できるファイルと検査手順を作ります。
+  cap.author:
+    name: 成果物の作成
+    aliases: [ファイル作成]
+    parent: cap.produce
+    related: [cap.cases]
+    definition: 共通仕様に沿って、利用者に渡すファイルの全体を作ります。
+  cap.cases:
+    name: 受入試験の設計
+    parent: cap.produce
+    related: [cap.author]
+    definition: 命題と仕様から検査手順と期待する結果を独立に定めます。
+  cap.draft:
+    name: 執筆
+    definition: 読み手と目的に合う本文を作成します。
+  cap.analyze:
+    name: 資料分析
+    definition: 確認できる事実と判断に必要な情報を整理します。
+  cap.profile:
+    name: データ品質の確認
+    aliases: [欠損率, 欠損値, 欠損数, 列ごとの件数, データの概況, missing values, data profile]
+    definition: 列ごとに値の有無と種類数を調べます。
+  cap.inspectTool:
+    name: 共有ツールの独立検査
+    definition: ソースと入出力仕様を照合し、依頼者の例に加えて独自の検査例を用意します。
+  cap.makeTool:
+    name: 共有ツールの作成
+    definition: 依頼元の例に従い、入力を JSON で受け取り結果を返す処理を作成します。
+  cap.composeTool:
+    name: 処理の組み立て
+    definition: 命題に必要な処理を隔離シェルで組み立て、実行結果と再現手順を引き渡します。
+  cap.fit:
+    name: モデルの比較
+    aliases: [最高性能, 最高精度, 最高の精度, 最高の性能, 精度向上, 最高スコア, モデル選択, best accuracy, best performance, highest accuracy]
+    definition: 同じデータ分割と評価指標で複数の候補を比較します。
+  cap.predict:
+    name: 二値分類
+    aliases: [2値分類, 2クラス分類, 二クラス分類, binary classification]
+    definition: 選択したモデルを未使用のデータで評価し、再学習して予測します。
+  cap.measure:
+    name: 文章の計測
+    aliases: [文字数, 行数を数, 文字を数, character count, count characters]
+    definition: 文字数や行数を入力ごとに数えます。
+  cap.frequency:
+    name: 語の出現頻度
+    aliases: [頻出語, 単語の頻度, 出現回数, 単語頻度, word frequency, frequent words]
+    definition: 語を数えて出現頻度の高い順に整理します。
+  cap.checkEvidence:
+    name: 計算結果の検証
+    definition: 元の入力と処理ごとの出力、報告した数値を照合します。
+  cap.validate:
+    name: 文書検査
+    definition: 成果物の形式や集計値を原資料と照合します。
+  cap.merge:
+    name: 成果物統合
+    definition: 仕様と各担当の作業結果を照合し、利用できる成果物にまとめます。
+  cap.test:
+    name: 成果物の試験
+    definition: 受入条件と実際の成果を照合します。
+  cap.review:
+    name: 相互評価
+    aliases: [相互レビュー, 相互検証, peer review]
+    definition: 他の担当が作成した案を評価します。
+  cap.advice:
+    name: 仕様・修正方針の助言
+    definition: 仕様と未達項目を照合し、担当者に確認点を伝えます。
+  cap.usability:
+    name: 利用者視点の評価
+    aliases: [利用者の観点, 利用者目線, 利用者視点, 利用者の視点, ユーザー視点, ユーザ視点, ユーザーの視点, ユーザの視点, ユーザー目線, ユーザ目線, ユーザーの観点, ユーザの観点, 使いやすさ, 使い勝手, 操作性, ユーザビリティ, UXレビュー, UserReviewer, usability]
+    definition: 初めて使う人の視点から、理解しやすさ、操作のしやすさ、誤りからの回復を検討します。
+  cap.research:
+    name: 根拠調査
+    requires: [cap.search, cap.citation]
+    definition: 出典を伴う情報を収集・整理します。
+  cap.search:
+    name: Web 検索
+    aliases: [ウェブ検索, インターネット検索, ネット検索, web search, search the web, web lookup, Web で調べ, Web で調査, Web で検索]
+    parent: cap.research
+    definition: 許可された検索ツールを用いて公開情報を調べます。
+  cap.citation:
+    name: 出典記録
+    parent: cap.research
+    definition: 参照元の URL と引用位置を対応付けます。
+  cap.checkCitations:
+    name: 出典形式検査
+    definition: 検索実施、出典 URL と本文中の参照位置を検査します。

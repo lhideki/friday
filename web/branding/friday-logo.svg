@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 152" role="img" aria-labelledby="title desc">
+<title id="title">Friday — Fleet Remix System — Day One</title><desc id="desc">A three-way fusion emblem and custom angular Friday wordmark.</desc>
+
+<g transform="translate(12 12)"><path d="M27 3H101L125 27V101L101 125H27L3 101V27Z" fill="#10151F" stroke="#303B50" stroke-width="2"/>
+<path d="M43 10H85L118 43V85L85 118H43L10 85V43Z" fill="none" stroke="#39445C" stroke-width="1.3" stroke-dasharray="2 4"/>
+<circle cx="64" cy="64" r="41" fill="none" stroke="#2C374B" stroke-width="1.1"/>
+<path d="M64 11V15M117 64H113M64 117V113M11 64H15" stroke="#68758C" stroke-width="1.3"/><g transform="rotate(0 64 64)"><g class="arm a0">
+<path d="M60 40V29H68V36L86 46V60L78 64L78 51Z" fill="#61E3CD"/>
+<path d="M64 17L72 25L64 33L56 25Z" fill="#61E3CD"/>
+<path d="M64 21L68 25L64 29L60 25Z" fill="#14202B"/>
+<path d="M76 29L80 33" stroke="#61E3CD" stroke-width="2" opacity=".6"/>
+</g></g><g transform="rotate(120 64 64)"><g class="arm a1">
+<path d="M60 40V29H68V36L86 46V60L78 64L78 51Z" fill="#AF9AF9"/>
+<path d="M64 17L72 25L64 33L56 25Z" fill="#AF9AF9"/>
+<path d="M64 21L68 25L64 29L60 25Z" fill="#14202B"/>
+<path d="M76 29L80 33" stroke="#AF9AF9" stroke-width="2" opacity=".6"/>
+</g></g><g transform="rotate(240 64 64)"><g class="arm a2">
+<path d="M60 40V29H68V36L86 46V60L78 64L78 51Z" fill="#F0A96B"/>
+<path d="M64 17L72 25L64 33L56 25Z" fill="#F0A96B"/>
+<path d="M64 21L68 25L64 29L60 25Z" fill="#14202B"/>
+<path d="M76 29L80 33" stroke="#F0A96B" stroke-width="2" opacity=".6"/>
+</g></g><path d="M64 48L80 64L64 80L48 64Z" fill="#151D2C" stroke="#63758D" stroke-width="1.5"/>
+<path class="core" d="M64 54L74 64L64 74L54 64Z" fill="#F1F6F4"/>
+<path d="M64 60L68 64L64 68L60 64Z" fill="#172337"/></g><g transform="translate(157 38)" fill="#182136" fill-rule="evenodd"><path transform="translate(0 0)" d="M0 0H39L34 9H9V19H30L25 28H9V43H0Z"/><path transform="translate(51 0)" d="M0 0H31L39 8V23L31 30H25L40 43H27L12 29H9V43H0ZM9 9V21H27L30 18V12L27 9Z"/><path transform="translate(103 0)" d="M0 0H25V9H17V34H25V43H0V34H8V9H0Z"/><path transform="translate(151 0)" d="M0 0H27L39 10V33L27 43H0ZM9 9V34H24L30 28V15L24 9Z"/><path transform="translate(202 0)" d="M15 0H25L41 43H31L28 34H12L9 43H-1ZM15 25H25L20 10Z"/><path transform="translate(256 0)" d="M0 0H11L20 17L30 0H41L25 26V43H15V26Z"/></g><path d="M292 56L298 62L292 68L286 62Z" fill="#B78355"/><path d="M157 95H453" stroke="#52667E" stroke-width="1" opacity=".5"/><text x="157" y="116" fill="#52667E" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" letter-spacing="1.8" textLength="296" lengthAdjust="spacing">FLEET REMIX SYSTEM — DAY ONE</text>
+</svg>

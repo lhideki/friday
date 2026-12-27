@@ -1,0 +1,281 @@
+# Friday の分類。ID は他の項目や履歴から参照するため、表示名の変更には name を使います。
+# 役割と実行権限は agents.yaml、モデル選択と見積もりは model-policy.yaml を編集します。
+version: "3.0"
+
+# 先行成果が揃った作業を優先度の高い順で委譲します。同点なら到着順です。
+# 待機するたびに aging を加算します。停止・上限の確認は常に委譲より先です。
+dispatch:
+  priority: {repair: 80, review: 60, work: 40, advice: 20}
+  aging: 5
+
+# 監査と報告は全構造で共通です。調査は許可時、ツール作成は Manager の承認時に行います。
+# 単一構成では Generalist が調査を兼務し、ToolMaker を含む途中参加はありません。
+commonRoles:
+  always: [Observer, Reporter]
+  onDemand: [Researcher, ToolMaker]
+
+# definition は画面、監査、担当間の協調指示で共有します。cues は Auto が検出する表現です。
+# roles は編成上の分担例です。実行可能な命題や能力を限定しません。researchTo は調査結果の受取役です。
+# 分担は原則として制作役、統合は受取役が担います。変更する箇所だけ workAs と mergeAs で指定します。
+structures:
+  hierarchical:
+    name: 階層型
+    definition: 責任者が作業を委譲し、成果を統合して最終判断します。
+    topology: tree
+    protocols: [delegation, fanOutIn, review]
+    roles: [Manager, Worker, Integrator, Verifier]
+    researchTo: Manager
+    sources: [organizations, magentic, patterns]
+  swarm:
+    name: スウォーム型
+    definition: 対等な担当が別案を探索し、互いの前提を照合して矛盾を解消します。
+    topology: mesh
+    protocols: [peerReview, handoff]
+    roles: [Proposer, Reviewer]
+    researchTo: Proposer
+    sources: [friday, collaboration]
+  federated:
+    name: フェデレーション型
+    definition: 班ごとに作業を分担し、代表間で仕様を同期して成果を統合します。
+    topology: clustered
+    protocols: [delegation, negotiation]
+    roles: [Delegate, Manager, Worker]
+    researchTo: Delegate
+    workAs: [Delegate]
+    mergeAs: Manager
+    sources: [organizations]
+  team:
+    name: 共同チーム型
+    definition: 共通目標に照らして各担当の確認結果を持ち寄り、合意点をまとめます。
+    cues: [固定チームで合議, 共同チーム型, 共同意思決定]
+    topology: mesh
+    protocols: [consensus, review]
+    roles: [Facilitator, Worker, Reviewer]
+    researchTo: Facilitator
+    sources: [organizations]
+  coalition:
+    name: 臨時連合型
+    definition: 目的に応じて必要な専門能力を一時的に持ち寄り、分担した成果をまとめます。
+    cues: [臨時連合, 一時的な連合, 達成後に解散, coalition]
+    topology: clustered
+    protocols: [negotiation, delegation]
+    roles: [Delegate, Worker]
+    researchTo: Delegate
+    sources: [organizations]
+  holarchy:
+    name: ホラーキー型
+    definition: 各班が内部の成果をまとめ、上位の班に一つの作業単位として渡すことで段階的に統合します。
+    cues: [ホラーキー, ホロン型, 再帰的なチーム, holarchy, holonic]
+    topology: tree
+    protocols: [delegation, negotiation]
+    roles: [Delegate, Manager, Worker]
+    researchTo: Manager
+    sources: [organizations]
+  matrix:
+    name: マトリクス型
+    definition: 職能別の条件と案件全体の要件を照合し、両方の責任者の間で優先順位を調整します。
+    cues: [マトリクス組織, マトリクス型, 二重の指揮, 複数の指揮系統, 職能と案件, matrix organization]
+    topology: multiParent
+    protocols: [negotiation, delegation]
+    roles: [Manager, ProjectManager, Worker, Mediator]
+    researchTo: ProjectManager
+    workAs: [Manager, ProjectManager]
+    mergeAs: Mediator
+    sources: [organizations]
+  market:
+    name: 市場型
+    definition: 必要な能力を満たす候補から見積もりを集め、費用を比較して担当を決めます。
+    cues: [入札で担当, 競争入札, 入札で選, 契約ネット, オークションで割り当て, contract net]
+    topology: star
+    protocols: [contractNet]
+    roles: [Auctioneer, Bidder, Contractor]
+    researchTo: Bidder
+    mergeAs: Auctioneer
+    sources: [organizations, contract]
+  congregation:
+    name: 関心別集団型
+    definition: 共通の関心や能力で担当をまとめ、関連する成果を必要な担当に配信します。
+    cues: [関心別集団, 関心ごとに自発的, congregation]
+    topology: clustered
+    protocols: [publishSubscribe, negotiation]
+    roles: [Broker, Worker]
+    researchTo: Broker
+    sources: [organizations]
+  society:
+    name: 社会型
+    definition: 参加者ごとの能力と権限を確認し、共通の規則に従って成果を統合します。
+    cues: [エージェント社会, 自由参加と離脱, agent society]
+    topology: sparse
+    protocols: [publishSubscribe, negotiation]
+    roles: [Worker, Mediator, Auditor]
+    researchTo: Mediator
+    sources: [organizations]
+  independent:
+    name: 独立並列型
+    definition: 各担当は互いの途中結果を参照せず独立に回答し、集約時に各案の根拠を比較します。
+    cues: [互いの結果を見ず, 独立回答, 独立した回答, 個別に回答して投票]
+    topology: isolated
+    protocols: [fanOutIn, vote]
+    roles: [Proposer, Aggregator]
+    researchTo: Aggregator
+    sources: [scaling, patterns]
+  hybrid:
+    name: 複合型
+    definition: 設計と統合は責任者が管理し、作業中は担当同士で中間成果を照合します。
+    cues: [階層型とスウォーム, 集中管理と分散, ハイブリッド編成, hybrid fleet]
+    topology: clustered
+    protocols: [delegation, peerReview, review]
+    roles: [Manager, Worker, Reviewer, Integrator]
+    researchTo: Integrator
+    sources: [organizations, scaling]
+  single:
+    name: 単一構成
+    definition: 総合担当 1 個体が必要な調査と作業を順に進めます。途中参加はありません。作業ごとにモデルを選び、固定試験は別に行います。
+    cues: [単一エージェント, 単一のエージェント, 単独エージェント, 1エージェントで, エージェント1個体, エージェント1人, エージェント1名, 1個体で, 1人のエージェント, 一人のエージェント, 単独で実行, single agent]
+    topology: solo
+    protocols: [sequential]
+    roles: [Generalist, Verifier]
+    researchTo: Generalist
+    sources: [friday, scaling]
+
+# 通信経路。どの担当同士がやり取りするかを表します。
+topologies:
+  solo: {name: 単一, definition: 担当間の通信は発生しません。, sources: [scaling]}
+  isolated: {name: 独立, definition: 各担当の出力は集計先にだけ渡します。, sources: [scaling]}
+  chain: {name: 鎖型, definition: 直前の担当の出力を次へ渡します。, sources: [macnet]}
+  star: {name: 星型, definition: 中央の窓口を経由します。, sources: [macnet]}
+  tree: {name: 木型, definition: 複数の階層にまたがる親子関係に沿って渡します。, sources: [macnet]}
+  mesh: {name: メッシュ型, definition: 担当間の直接通信を許します。, sources: [macnet]}
+  layered: {name: 層型, definition: 前段の複数の案を次の層が参照します。, sources: [mixture, macnet]}
+  sparse: {name: 疎結合グラフ, definition: 必要な担当の組だけに辺を置きます。, sources: [macnet]}
+  clustered: {name: クラスタ型, definition: 班内と班間の経路を分けます。, sources: [organizations]}
+  multiParent: {name: 複数親, definition: 一人の担当が複数の責任者と直接通信します。, sources: [organizations]}
+  sharedBoard: {name: 共有黒板, definition: 共有状態を介して専門担当が間接的に連携します。, sources: [blackboard]}
+
+# 協調方法。作業の進行や判断の規則を組み合わせます。
+# sync は inputs (必要な成果を待つ)、serial (逐次)、isolated (独立回答) です。
+# exchange は相互査読、代表間の共有、購読、合議に使います。通常は依存先へ直接届けます。
+protocols:
+  delegation: {name: 委譲, definition: 責任者が作業と受入条件を定めて依頼します。, sources: [magentic]}
+  sequential: {name: 逐次処理, sync: serial, definition: 先行成果がそろった順に次へ進みます。, sources: [workflows]}
+  fanOutIn: {name: 並列分担と合流, sync: inputs, definition: 独立した作業を並列起動し必須結果を待ち合わせます。, sources: [patterns]}
+  handoff: {name: 引き継ぎ, definition: 文脈と次の処理の主導権を引き渡します。, sources: [workflows]}
+  review: {name: 評価と修正, definition: 受入条件で検証し不合格箇所を差し戻します。, sources: [patterns]}
+  peerReview: {name: 相互査読, exchange: peer, definition: 担当同士で案を交換し改善します。, sources: [collaboration]}
+  vote: {name: 投票, sync: isolated, definition: 個別の判定を所定の集計規則でまとめます。, sources: [patterns]}
+  consensus: {name: 合意形成, exchange: team, definition: 相違点を調整し所定の合意条件を満たすまで協議します。, sources: [collaboration]}
+  negotiation: {name: 交渉, exchange: delegate, definition: 担当間の制約や責任範囲を調整します。, sources: [organizations]}
+  contractNet: {name: 契約ネット, definition: 公告・入札・割当・結果報告を行います。, sources: [contract]}
+  publishSubscribe: {name: 発行と購読, exchange: topic, definition: 関連する成果やイベントを購読先に届けます。, sources: [metagpt]}
+  debate: {name: 討論と裁定, definition: 賛否の主張を分け独立の判定者が結論を出します。, sources: [debate]}
+  synthesis: {name: 多段統合, definition: 複数の提案を参照して新しい案を組み立てます。, sources: [mixture]}
+  blackboard: {name: 黒板方式, definition: 共有状態の変化を受け次に働く専門担当を決めます。, sources: [blackboard]}
+
+# 命題と編成に関する語彙。能力の参照先は agents.yaml の capabilities です。
+concepts:
+  mission.dev:
+    name: ソフトウェア開発
+    # 製品名は成果物の種類を判別する語彙です。題材で編成・予算・要件を決めません。
+    aliases: [
+      アプリ, ソフトウェア, ツール, サービス, システム, 実装, 開発, ダッシュボード, 電卓, 計算機, タイマー,
+      ToDo, To-do リスト, やることリスト, タスクボード,
+      application, software, dashboard, calculator, timer, to-do list, task manager, task tracker, task management
+    ]
+    definition: 実行可能な成果物を作成します。
+  mission.web:
+    name: Web アプリ開発
+    parent: mission.dev
+    aliases: [Web アプリ, ブラウザアプリ, Web app, Web サイト, website]
+    definition: ブラウザで利用するアプリを作成します。
+  mission.study:
+    name: 調査・比較
+    aliases: [調査, 比較, 評価, 分析, 検討, リサーチ, research, compare, analyze]
+    definition: 複数の案を検討し評価します。
+  mission.document:
+    name: 文書作成
+    aliases: [記事, 原稿, 要約, 報告書, 仕様書, 提案書, 企画書, 議事録, マニュアル, レポート, 文書, 下書き, 案内文, report, summarize]
+    definition: 情報を整理して文章にまとめます。
+  mission.general:
+    name: 一般作業
+    definition: 分野を問わず、依頼の目的と制約に沿った回答を作ります。
+  mission.compute:
+    name: データ処理と検証
+    definition: 入力から必要な値を計算し、照合できる成果物と根拠を残します。
+  # 何について書くか (題材) と、何を渡すか (依頼の目的) を分けます。
+  # definition は設計・執筆・検討・編集の全員が参照します。
+  intent.translate:
+    name: 翻訳
+    aliases: [英訳, 和訳, 日本語訳, 訳して, translate, translation]
+    definition: 指定された言語で訳文を提示します。原文の意味、数値、固有名詞、段落を保ちます。
+  intent.rewrite:
+    name: 文章の推敲
+    aliases: [推敲, 添削, 校正, 書き直, 書き換え, 言い換え, リライト, rewrite, proofread, rephrase]
+    definition: 元の事実を保ち、指定された読者や文体に合わせて修正後の本文を提示します。
+  intent.summary:
+    name: 要点の整理
+    aliases: [要点, まとめて, サマリー, 箇条書き, summarise, summary]
+    definition: 資料の要点を抽出します。決定事項、未決事項、担当や期限は記載があるものだけを示します。
+  intent.extract:
+    name: 情報の抽出
+    aliases: [抽出, 抜き出, 取り出, extract]
+    definition: 指定の項目を原文から抜き出します。資料にない値は補わず、欠落を区別します。
+  intent.compare:
+    name: 比較・検討
+    aliases: [違い, 相違点, 比べて, 比較表, メリットとデメリット, differences, pros and cons]
+    definition: 同じ観点で各候補を比較し、条件ごとの利点、制約、選び方を示します。
+  intent.review:
+    name: 内容のレビュー
+    aliases: [レビュー, 査読, 問題点, 改善点, review, critique]
+    definition: 対象を根拠に、重要な指摘から順に該当箇所、影響、具体的な修正案を示します。
+  intent.explain:
+    name: 質問への回答
+    aliases: [説明, 解説, 教えて, 使い方, 作り方, とは何, なぜ, どうすれば, explain, how to, how do, what is, why]
+    definition: 最初に質問に直接答え、読み手に合わせて理由や具体例を添えます。
+  intent.plan:
+    name: 計画・手順
+    aliases: [計画, 旅程, プラン, 手順, スケジュール, ロードマップ, plan, itinerary, roadmap]
+    definition: 目的と制約に沿って、順序、所要時間、確認すべき条件を具体化します。
+  intent.ideas:
+    name: アイデアの提案
+    aliases: [アイデア, アイディア, 考案, 発想, ネーミング, ブレスト, brainstorm, ideas, suggest]
+    definition: 指定の条件や件数に合わせて異なる案を挙げ、各案の狙いを示します。
+  intent.code:
+    name: コード例
+    aliases: [コード例, サンプルコード, スクリプト, ソースコード, code example, script, snippet]
+    definition: 指定言語のコードをテキストとして提示します。実行や動作確認を行ったとは記載しません。
+  intent.convert:
+    name: 形式変換
+    aliases: [変換, 整形, convert, reformat]
+    definition: 元データの内容と順序を保ちながら、指定された形式に変換します。
+  intent.brief:
+    name: 制作指示書
+    definition: 用途、対象、構成と表現上の条件を整理し、制作担当がそのまま使える具体的な指示書を作ります。
+  intent.procedure:
+    name: 実行手順書
+    definition: 前提条件、実行方法、期待される結果、結果を確かめる手順を説明します。実測した結果とは区別します。
+  coordination.peers:
+    name: ピア間協働
+    aliases: [対等, ピア間, 並列探索, 分散探索, スウォーム, swarm, peer-to-peer]
+    definition: 対等な担当が探索や相互評価を行います。
+  coordination.groups:
+    name: 組織間連携
+    aliases: [組織横断, 部門横断, 部署横断, 各部署, 各部門, 各チーム, 班ごとに分担, 班同士で連携, フェデレーション, 連合型, federated, independent teams, across teams]
+    definition: 独立したグループ間で各責任者が情報を同期します。
+
+# 出典
+sources:
+  friday: {name: Friday, url: ../README.md}
+  organizations: {name: Horling & Lesser, url: https://mas.cs.umass.edu/Documents/bhorling/horling-paradigms.pdf}
+  collaboration: {name: Tran et al., url: https://arxiv.org/abs/2501.06322}
+  scaling: {name: Kim et al., url: https://arxiv.org/abs/2512.08296}
+  macnet: {name: MacNet, url: https://arxiv.org/abs/2406.07155}
+  blackboard: {name: Blackboard Systems, url: https://www.cs.uni.edu/~wallingf/teaching/162/readings/blackboard-systems.pdf}
+  contract: {name: Contract Net, url: https://publications.gc.ca/collections/collection_2025/rddc-drdc/D68-18-2-1982-eng.pdf}
+  magentic: {name: Magentic-One, url: https://arxiv.org/abs/2411.04468}
+  metagpt: {name: MetaGPT, url: https://arxiv.org/abs/2308.00352}
+  mixture: {name: Mixture-of-Agents, url: https://arxiv.org/abs/2406.04692}
+  debate: {name: Multiagent Debate, url: https://arxiv.org/abs/2305.19118}
+  workflows: {name: Microsoft Agent Framework, url: https://learn.microsoft.com/en-us/agent-framework/workflows/orchestrations/}
+  patterns: {name: Building Effective Agents, url: https://www.anthropic.com/research/building-effective-agents}
+  research: {name: Anthropic Research System, url: https://www.anthropic.com/research/multi-agent-research-system}
+  search: {name: OpenAI Web Search, url: https://developers.openai.com/api/docs/guides/tools-web-search}
