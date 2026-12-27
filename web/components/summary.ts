@@ -3,7 +3,7 @@ import {initialEstimate} from '../../src/shared/metrics.ts';
 import {memberLabel, roleLabel} from '../../src/shared/roles.ts';
 import {$, link, make} from '../dom.ts';
 import {userChecks} from '../fleet/audit-details.ts';
-import {members, statusLabels, usd} from '../fleet/observatory.ts';
+import {eventLabel, members, statusLabels, usd} from '../fleet/observatory.ts';
 import type {Frame} from '../fleet/types.ts';
 import {answerView, downloadLink, researchReport} from './artifacts.ts';
 import {retainedView} from './report.ts';
@@ -50,6 +50,14 @@ export function renderResult(seen: RunEvent[], run: string, frame: Frame) {
 
 export function renderCounters(frame: Frame, follow: boolean, atEnd: boolean, questionUsage?: Ledger) {
   const {plan, current, status} = frame;
+  const scope = $('telemetryScope');
+  scope.dataset.view = follow ? (current ? 'latest' : 'estimate') : 'replay';
+  scope.textContent = !follow
+    ? 'REPLAY · ' + eventLabel({seq: current?.seq ?? 0}) + ' 時点'
+    : current
+      ? 'LATEST · ' + eventLabel(current) + ' · ' + statusLabels[status]
+      : 'ESTIMATE · 推定結果';
+  $('telemetryLatest').hidden = follow;
   const prior = plan.config.planning;
   const input = current?.inputTotal ?? prior?.usage.reduce((n, row) => n + row.input, 0) ?? 0;
   const output = current?.outputTotal ?? prior?.usage.reduce((n, row) => n + row.output, 0) ?? 0;
@@ -76,7 +84,7 @@ export function renderCounters(frame: Frame, follow: boolean, atEnd: boolean, qu
         ? '推計推論費・検索料'
         : '推計推論費'
       : '模擬コスト';
-  if (questions) $('costLabel').textContent += '(質問含む)';
+  if (questions > held) $('costLabel').textContent += '(質問費含む)';
   $('scope').textContent = plan.local
     ? 'LOCAL · この端末で計算します。外部送信はありません。'
     : plan.catalog.live

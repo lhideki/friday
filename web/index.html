@@ -22,10 +22,14 @@
       <select id="history" aria-label="実行履歴"><option value="">新しい実行</option></select>
       <button id="deleteRun" class="small" disabled aria-haspopup="dialog">履歴を削除</button>
     </div>
-    <section class="telemetry" aria-label="表示時点のトークンと費用">
+    <section class="telemetry" aria-label="表示時点のトークンと費用" aria-describedby="telemetryScope">
+      <header class="telemetry-state">
+        <span id="telemetryScope" data-view="estimate" tabindex="-1">ESTIMATE · 推定前</span>
+        <button type="button" id="telemetryLatest" class="subtle" hidden>↑ 最新へ</button>
+      </header>
       <div><small>INPUT TOKENS</small><strong id="inputTokens">0</strong><em>入力・累積</em></div>
       <div><small>OUTPUT TOKENS</small><strong id="outputTokens">0</strong><em>出力・累積</em></div>
-      <div><small>TOTAL TOKENS</small><strong id="totalTokens">0</strong><em>入出力合計</em></div>
+      <div><small>TOTAL TOKENS</small><strong id="totalTokens">0</strong><em title="推定と実行の入力・出力トークンを集計します。質問時のトークンは含みません。">質問トークン除く</em></div>
       <div><small>TOTAL COST · USD</small><strong id="cost">$0.000000</strong><em id="costLabel">推計推論費</em></div>
       <div><small>BUDGET LEFT</small><strong id="balance">—</strong><em>予算残・予約額控除後</em></div>
     </section>

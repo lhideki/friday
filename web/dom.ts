@@ -27,6 +27,7 @@ export const controlIds = {
     'catalogButton',
     'forecast',
     'streamLatest',
+    'telemetryLatest',
     'askFleet',
     'pause',
     'reportSummary',
