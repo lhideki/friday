@@ -77,9 +77,9 @@ h2,h3{font-size:13px;font-weight:700;letter-spacing:.3px}
 #fileError:not(:empty),#fileHint:not(:empty){margin:4px 0;overflow-wrap:anywhere}
 .mission small{font:10px/1.4 var(--mono);color:var(--cyan);min-height:14px}
 #missionHint{color:var(--muted)}
-#plan{color:var(--cyan);border-color:#387b7c;background:#123337;font-weight:650;min-width:150px}
-.setup[data-pending] #plan{color:#08161c;background:var(--cyan);border-color:var(--cyan)}
-.setup[data-pending] #start{background:#182437;color:var(--text);border-color:#334257}
+.setup-actions{display:flex;gap:7px;align-items:center;flex:none}
+#plan{color:var(--cyan);border-color:#387b7c;background:#123337;font-weight:650;min-width:60px}
+#start{min-width:110px}
 #beforeEstimate,#comparison{margin-bottom:12px;padding:14px 16px}
 #beforeEstimate h2{font-size:12px;color:var(--cyan)}
 #beforeEstimate ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 32px;padding:0;margin:12px 0 4px;list-style:none;counter-reset:steps}
@@ -479,7 +479,8 @@ th{position:sticky;top:0;background:#16283b;color:var(--muted)}
   .telemetry-state{padding-inline:8px}
   .mission,.summary-line{gap:7px}
   .mission button{flex:auto;padding-inline:6px}
-  .mission #plan{flex-basis:100%}
+  .mission .setup-actions{flex:1 1 100%;display:grid;grid-template-columns:1fr 2fr}
+  .setup-actions #plan,.setup-actions #start{min-width:0}
   .strategy-wrap{flex:1 1 140px}
   .budget-wrap{width:116px}
   .budget-wrap .eyebrow{letter-spacing:.7px}
