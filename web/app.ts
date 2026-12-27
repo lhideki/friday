@@ -90,7 +90,7 @@ function syncJoins(plan?: Plan) {
 function updateSummary() {
   const c = config();
   const d = info.live?.discovery;
-  $('start').textContent = c.live ? '実行' : 'モック実行';
+  $('start').textContent = planning ? '推定して実行' : c.live ? '実行' : 'モック実行';
   $('start').setAttribute('aria-haspopup', c.live ? 'dialog' : 'false');
   $('provider').textContent = c.live
     ? d?.error || (c.model ? '生成モデル指定 · ' + c.model : '')
@@ -447,7 +447,7 @@ function clearPlan() {
 function cancelEstimate() {
   estimateRequest?.abort();
   estimateRequest = null;
-  $('plan').textContent = 'Strategy・予算・時間を推定';
+  $('plan').textContent = '推定';
 }
 
 // Only the explicit estimate action can turn edited input into a runnable plan.
@@ -486,7 +486,9 @@ function invalidateEstimate(field?: string) {
   controls.toggleAttribute('data-pending', true);
   controls.setAttribute('aria-busy', String(attachments.busy));
   $('plan').disabled = empty || waiting;
-  $('start').disabled = $('showBudget').disabled = true;
+  $('start').disabled =
+    empty || waiting || !$('seconds').validity.valid || (!autoBudget && !$('budget').validity.valid);
+  $('showBudget').disabled = true;
   $('modeBadge').textContent = liveForm() ? '実モデル · 推定前' : 'モック · 推定前';
   $('modeBadge').classList.remove('live');
   $('costLabel').textContent = liveForm() ? '推計推論費' : '模擬コスト';
@@ -500,7 +502,7 @@ function invalidateEstimate(field?: string) {
       : '添付を読み込んでいます。'
     : empty
       ? '命題を入力するか、資料を添付してください。'
-      : '「Strategy・予算・時間を推定」を押すと編成案、費用と時間上限を確認できます。';
+      : '編成案を確認するには「推定」、そのまま進むには「推定して実行」を選びます。';
   if (!field) {
     $('attach').disabled = false;
     for (const input of controls.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
@@ -574,10 +576,16 @@ async function estimate() {
   updateSummary();
   renderComparison(p, strategyLabels);
   render();
+  return true;
 }
 
 bind('start', async () => {
-  if (planning || active() || $('runDialog').open) return;
+  if (active() || $('runDialog').open || $('start').disabled || estimateRequest) return;
+  if (planning) {
+    // Explicit single action, never re-estimate merely because controls changed.
+    if (!(await estimate())) return;
+    if (planning || active() || !draft || $('start').disabled) return;
+  }
   // Submit exactly the amount currently shown, even if the model list or
   // recent success rates change between planning and launch.
   const data: LaunchInput = {

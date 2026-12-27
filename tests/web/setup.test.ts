@@ -30,7 +30,8 @@ test('途中参加の許可を切り替え、Single の選択で無効化し、�
   assert.equal(await joins.isChecked(), true);
   await estimate(page);
   await joins.uncheck();
-  assert.equal(await page.isDisabled('#start'), true);
+  assert.equal(await page.isEnabled('#start'), true);
+  assert.equal(await page.innerText('#start'), '推定して実行');
   await page.selectOption('#strategy', 'single');
   await page.selectOption('#strategy', 'hierarchical');
   assert.equal(await joins.isChecked(), false);
@@ -183,7 +184,8 @@ test('推定ボタンを押したときだけ編成と予算を比較し、入�
   await page.waitForTimeout(350);
   assert.equal(requests, 0);
   assert.equal(await page.inputValue('#budget'), '');
-  assert.ok(await page.isDisabled('#start'));
+  assert.ok(await page.isEnabled('#start'));
+  assert.equal(await page.innerText('#start'), '推定して実行');
   assert.ok(await page.isHidden('#forecast'));
   assert.ok(await page.isHidden('#comparison'));
   await estimate(page);
@@ -202,7 +204,7 @@ test('推定ボタンを押したときだけ編成と予算を比較し、入�
   assert.ok((await page.innerText('#breakdown')).includes(price));
   await page.click('#closeBudget');
   await page.fill('#budget', '0');
-  assert.ok(await page.isDisabled('#start'));
+  assert.ok(await page.isEnabled('#start'));
   assert.ok(await page.isHidden('#comparison'));
   assert.equal(requests, 1);
   await estimate(page);
@@ -211,7 +213,7 @@ test('推定ボタンを押したときだけ編成と予算を比較し、入�
   assert.equal(await page.innerText('#forecast .forecast-total b'), price);
   await page.click('#autoBudget');
   assert.equal(await page.inputValue('#budget'), '');
-  assert.ok(await page.isDisabled('#start'));
+  assert.ok(await page.isEnabled('#start'));
   await estimate(page);
   assert.ok(await page.isHidden('#forecast .forecast-limit'));
   const mission = page.locator('#mission');
@@ -236,7 +238,8 @@ test('推定ボタンを押したときだけ編成と予算を比較し、入�
   await page.waitForTimeout(350);
   assert.equal(requests, before);
   assert.ok(await page.isEnabled('#plan'));
-  assert.ok(await page.isDisabled('#start'));
+  assert.ok(await page.isEnabled('#start'));
+  assert.equal(await page.innerText('#start'), '推定して実行');
   await estimate(page);
   assert.equal(requests, before + 1);
   assert.match(await page.innerText('#strategy option:checked'), /スウォーム/);
@@ -310,7 +313,8 @@ test('添付を選択・取り外し・貼り付け・ドロップした後に�
     await page.locator('#plan:enabled').waitFor();
     await page.waitForTimeout(350);
     assert.equal(requested, false);
-    assert.ok(await page.isDisabled('#start'));
+    assert.ok(await page.isEnabled('#start'));
+    assert.equal(await page.innerText('#start'), '推定して実行');
     page.off('request', listen);
     await estimate(page);
   };
@@ -403,4 +407,42 @@ test('生成モデルを指定しても Decisions API の担当と見積もり�
   );
   assert.ok(decisions.every(c => c.model === 'gpt-6-luna'));
   assert.ok(chats.every(c => c.model === 'gpt-5.4-mini'));
+});
+
+test('編成・予算を変更後、推定して実行の1操作で最新条件の実行確認へ進みます', async t => {
+  const {provider, chats} = await fakeProvider();
+  const {base, page, runtime} = await dashboard(t, {provider, pace: 0});
+  await page.goto(base);
+  await page.locator('#plan:enabled').waitFor();
+  assert.equal(await page.innerText('#plan'), '推定');
+  assert.equal(await page.innerText('#start'), '推定して実行');
+  await estimate(page);
+  assert.equal(await page.innerText('#start'), '実行');
+  const initial = chats.length;
+  await page.selectOption('#strategy', 'single');
+  await page.fill('#budget', '1');
+  await page.waitForTimeout(300);
+  assert.equal(chats.length, initial);
+  assert.equal(await page.innerText('#start'), '推定して実行');
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({width, height: 900});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  if (process.env.FR_SETUP_SCREENSHOT) await page.screenshot({path: process.env.FR_SETUP_SCREENSHOT});
+  await page.click('#start');
+  await page.locator('#runDialog[open]').waitFor();
+  assert.equal(runtime.list().length, 0);
+  assert.match(await page.innerText('#runBudget'), /1\.000000/);
+  assert.match(await page.innerText('#runTerms'), /役割の途中参加なし/);
+  assert.equal(chats.filter(c => c.task === 'ESTIMATE').length, 2);
+  await page.click('#cancelRun');
+  assert.equal(runtime.list().length, 0);
+  await page.click('#start');
+  await page.locator('#runDialog[open]').waitFor();
+  assert.equal(chats.filter(c => c.task === 'ESTIMATE').length, 2);
+  await page.click('#confirmRun');
+  await page.locator('#streamState').filter({hasText: '完了'}).waitFor();
+  const [run] = runtime.list();
+  assert.equal(runtime.state(run.id).plan.resolved, 'single');
+  assert.equal(runtime.state(run.id).plan.config.budget, 1000000);
 });

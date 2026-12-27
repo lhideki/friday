@@ -47,7 +47,6 @@
         </div>
         <small id="missionHint" role="status">命題を入力してから、編成と予算を推定してください。</small>
       </div>
-      <button id="plan" type="button" aria-controls="comparison forecast" disabled>Strategy・予算・時間を推定</button>
       <label class="strategy-wrap"><span class="eyebrow">STRATEGY / 編成方式</span>
         <select id="strategy" aria-describedby="strategyName">
           <option value="auto" id="autoStrategy">Auto(自動選択)</option>
@@ -62,7 +61,10 @@
         <input id="budget" type="number" step="0.000001" min="0" max="10" placeholder="推定前" required aria-describedby="budgetHint">
         <small id="budgetHint" aria-live="polite">上限を指定できます</small>
       </label>
-      <button id="start" class="primary" disabled>実行</button>
+      <div class="setup-actions">
+        <button id="plan" type="button" aria-controls="comparison forecast" disabled>推定</button>
+        <button id="start" class="primary" disabled>推定して実行</button>
+      </div>
       <button id="intervene" class="intervene" disabled>✦ 途中介入</button>
       <button id="reset" title="履歴を残して再生位置を先頭へ戻す">↺ リセット</button>
     </div>
