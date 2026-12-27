@@ -2,35 +2,95 @@
 
 ## 概要
 
-Friday (Fleet Remix System — Day One) は、依頼に応じて AI エージェントを自動編成し、作業を実行・検証するローカルアプリです。
+Friday (Fleet Remix System — Day One) は、依頼に応じて AI エージェントを自動編成し、作業の実行から成果物の検証までを行うローカルアプリです。
+
+- **編成方式の自動選択** — 依頼に合う編成方式を 13 種類から選びます。手動でも指定できます。
+- **作業ごとのモデル選択** — 各作業に必要な能力に応じて AI モデルを割り当てます。
+- **予算と時間の管理** — 実行前に費用と所要時間を見積もり、予算と時間の上限を設定できます。
+- **作業の並列実行** — 売上報告書の執筆とデータ分析のように、分担できる作業を同時に進めます。
+- **進捗の可視化** — Fleet Pipeline で各担当の進捗と成果の受け渡しを追えます。実行中に指示を追加することもできます。
+- **成果物の検証** — 成果物が要件を満たすかを検査し、必要に応じて予算と時間の範囲内で修正と再検査を行います。
+
+![Fleet Pipeline の編成例。売上報告書の執筆と分析を並行して進め、統括責任者が結果をまとめて検証担当に渡します。](docs/images/friday-concept.png)
+
+## 動作イメージ
+
+![Fleet Pipeline で執筆と分析を並行して進め、統括責任者が成果をまとめ、検証担当が検査結果を渡す様子です。](docs/images/friday-demo.gif)
 
 ## 動作環境
 
 - macOS
-- Node.js 24.4.0 以上、npm
+- Node.js 24.4.0 以上と npm
 - [Task](https://taskfile.dev/) v3
-- OpenAI API キー (通常の利用に必須)
+- OpenAI API キー (実モデルの利用に必要です)
 
-API キーが未登録の場合はモックで起動します。処理の流れは確認できますが、実モデルの応答や生成した成果物の品質は検証できません。
+## インストールと初期設定
 
-## インストール
+リポジトリのルートで次のコマンドを順に実行します。
 
-1. `task setup` で依存パッケージと画面テスト用の Chromium をインストールします。
-2. `task key:set` で OpenAI API キーを macOS のキーチェーンに登録します。
+```sh
+task setup
+task key:set
+```
+
+`task setup` は依存パッケージと Playwright 用の Chromium をインストールします。`task key:set` で OpenAI API キーを入力すると、macOS のキーチェーンに保存されます。登録状況は `task key:status` で確認できます。
 
 ## 使い方
 
-`task start` を実行し、ブラウザーで [Friday](http://127.0.0.1:8787/) を開きます。
+`task start` でサーバーを起動し、ブラウザーで [管制画面](http://127.0.0.1:8787/) を開きます。起動後に API キーを登録・変更した場合は、サーバーを再起動してください。
 
-OpenAI API の利用には料金がかかります。実行前の推定やエージェントへの質問も課金対象です。
+**実行前の推定やエージェントへの質問にも OpenAI API の利用料金がかかります。**
 
-### モデル設定の更新
+1. 「MISSION / 命題」に依頼内容を入力します。必要に応じて「添付」から資料を追加します。
+2. 「STRATEGY / 編成方式」で Auto または任意の編成方式を選びます。予算に上限がある場合は「BUDGET / 予算 USD」に入力します。
+3. 「Strategy・予算・時間を推定」を押し、編成案、費用、時間上限を確認します。「予算の内訳」には作業ごとの見積もりが表示されます。
+4. 「実行」を押します。確認画面が表示されたら、初回の推定費用と予算上限を確認し、「費用を確認して実行」を押します。
+5. Fleet Pipeline で作業の進捗を追います。完了後は「レポートを開く」から検査結果を確認し、実行レポートを Markdown または PDF で保存できます。
 
-`task models` で API キーから参照できる登録モデルを公式資料と照合します。差分を確認して `y` を入力すると、`config/openai.json` の標準単価とトークン上限を更新します。差分の確認だけなら `task models -- --dry-run`、確認なしで反映する場合は `task models -- --update` を使います。変更は次回起動時に反映されます。
+## Fleet Strategy (編成方式)
+
+編成方式は 13 種類あります。どの方式でも同じ依頼を扱えますが、作業の分担、情報を共有するタイミング、成果のまとめ方が異なります。選択を任せる場合は Auto を使います。
+
+たとえば、複数の案を比較するとき、途中で互いの案を読んで改善するなら **スウォーム型**、各案を独立に作って最後に比べるなら **独立並列型** を選びます。
+
+| 編成方式           | 設定 ID        | 概要                                                                               | 出典                                                                               | 出典の概要                                                                                                 |
+| ------------------ | -------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Auto (自動選択)    | `auto`         | 依頼内容と実行条件に合う編成方式を自動で選びます。                                 | —                                                                                 | —                                                                                                         |
+| 単一構成           | `single`       | 1 体の総合担当が調査と作業を順に進めます。途中参加はなく、固定試験は別に行います。 | [Kim ほか][scaling]                                                                | 単独で作業する場合と、複数のエージェントが協調する 4 方式の性能を比較しています。                          |
+| 階層型             | `hierarchical` | 責任者が作業を割り振り、各担当の成果を統合して最終判断します。                     | [Horling & Lesser][organizations]、[Magentic-One][magentic]、[Anthropic][patterns] | Horling と Lesser は階層組織を、ほかの 2 文献は統括役による作業の分解と委譲を解説しています。              |
+| スウォーム型       | `swarm`        | 対等な担当が別々の案を出し、互いの前提を確かめながら矛盾を解消します。             | [Tran ほか][collaboration]                                                         | エージェント同士の協調を、対等な関係での直接通信や統括役を介した連携などに分類しています。                 |
+| フェデレーション型 | `federated`    | 班ごとに作業を分担し、各班の代表が仕様をすり合わせて成果をまとめます。             | [Horling & Lesser][organizations]                                                  | 各集団の代表が窓口となり、メンバーの能力や依頼内容を他の集団に伝える仕組みを解説しています。               |
+| 共同チーム型       | `team`         | 各担当が確認結果を持ち寄り、共通の目標に照らして合意点をまとめます。               | [Horling & Lesser][organizations]                                                  | 目標や計画を共有し、個々の判断がチーム全体に及ぼす影響を考慮する仕組みを扱っています。                     |
+| 臨時連合型         | `coalition`    | 必要な専門知識を持つ担当が一時的に集まり、分担した成果をまとめます。               | [Horling & Lesser][organizations]                                                  | 特定の目的のために結成し、役割を終えると解散する組織を解説しています。                                     |
+| ホラーキー型       | `holarchy`     | 各班が成果をまとめて上位の班に渡し、同じ手順を繰り返して段階的に統合します。       | [Horling & Lesser][organizations]                                                  | 自律的に活動する集団が、より大きな集団の一員にもなる入れ子構造を解説しています。                           |
+| マトリクス型       | `matrix`       | 職能別の責任者と案件全体の責任者が、双方の要件を照合して優先順位を調整します。     | [Horling & Lesser][organizations]                                                  | 一人の担当が複数の責任者から指示を受け、異なる目標を調整する組織を扱っています。                           |
+| 市場型             | `market`       | 必要な能力を持つ候補から見積もりを集め、費用を比較して担当を決めます。             | [Horling & Lesser][organizations]、[Contract Net][contract]                        | Horling と Lesser は市場での競争を、Contract Net は入札と交渉で作業を割り当てる手順を扱っています。        |
+| 関心別集団型       | `congregation` | 関心や能力が共通する担当をグループに分け、成果を必要な担当にだけ配信します。       | [Horling & Lesser][organizations]                                                  | 能力が似ている、または互いに補い合えるエージェントが集まり、協力相手を探す仕組みを扱っています。           |
+| 社会型             | `society`      | 参加者の能力と権限を確認し、共通の規則に従って成果を統合します。                   | [Horling & Lesser][organizations]                                                  | 参加者が自由に出入りする組織で、共通の規則が果たす役割を論じています。                                     |
+| 独立並列型         | `independent`  | 各担当が互いの途中結果を見ずに回答を作り、集約担当が各案の根拠を比較します。       | [Kim ほか][scaling]、[Anthropic][patterns]                                         | Kim ほかは独立並列型の性能を評価し、Anthropic は同じ課題を並列に解いて回答を集める方法を紹介しています。   |
+| 複合型             | `hybrid`       | 責任者が設計と統合を担い、作業中は担当同士で途中結果を照合します。                 | [Horling & Lesser][organizations]、[Kim ほか][scaling]                             | Horling と Lesser は組織形態の併用を、Kim ほかは中央の統括と担当間の連携を組み合わせた構成を扱っています。 |
+
+## モデル設定の更新
+
+`task models` は、登録した API キーで利用できるモデルについて、`config/openai.json` の標準単価とトークン上限を OpenAI の公式資料と照合します。次のコマンドはいずれも外部に接続しますが、モデルによる推論は行いません。
+
+**設定を更新すると、停止中の実行を再開できなくなる場合があります。** 再開予定がある場合は、先に差分だけを確認してください。
+
+| コマンド | 動作 |
+| --- | --- |
+| `task models -- --dry-run` | 差分を表示し、設定は保存しません。 |
+| `task models` | 差分を表示し、確認時に `y` を入力すると保存します。 |
+| `task models -- --update` | 確認を省略して差分を保存します。 |
+
+変更は `config/openai.json` に保存され、次回のサーバー起動時に反映されます。
 
 ## テスト
 
-`task check` でコードの検査とテストを実行します。設定だけを検査するには `task taxonomy:check` を使います。
+| コマンド | 検査内容 |
+| --- | --- |
+| `task check` | コードの書式、型、設定間の参照を検査し、全テストを実行します。 |
+| `task test` | 全テストを実行します。 |
+| `task taxonomy:check` | 役割、編成方式、モデル設定の参照関係を検査します。 |
 
 ## フォルダ構成
 
@@ -41,6 +101,7 @@ friday/
 │   ├── fleet-strategy.yaml  # フリートの編成戦略と協調方法
 │   ├── model-policy.yaml    # モデルの選択方針と推論量
 │   └── openai.json          # OpenAI モデルの対応機能と単価
+├── docs/images/             # 概念図と動作イメージ
 ├── src/                     # フリートの編成、実行、検証、報告
 ├── web/                     # 命題の入力、進捗の可視化、レポート表示
 ├── tests/                   # 自動テストとテスト用データ
@@ -49,6 +110,22 @@ friday/
 
 ローカルのデータセットを使う場合は `data/catalog.yaml` に登録します。実行履歴は `.friday/` に自動保存されます。どちらも Git の管理対象外です。
 
+## 参考文献
+
+- Bryan Horling, Victor Lesser. [A Survey of Multi-Agent Organizational Paradigms][organizations] (PDF)
+- Adam Fourney ほか. [Magentic-One: A Generalist Multi-Agent System for Solving Complex Tasks][magentic]
+- Anthropic. [Building Effective Agents][patterns]
+- Khanh-Tung Tran ほか. [Multi-Agent Collaboration Mechanisms: A Survey of LLMs][collaboration]
+- R. G. Smith. [The Contract Net Protocol: High-Level Communication and Control in a Distributed Problem Solver][contract] (PDF)
+- Yubin Kim ほか. [Towards a Science of Scaling Agent Systems][scaling]
+
 ## ライセンス
 
 Friday には [MIT License](LICENSE) を適用します。
+
+[organizations]: https://mas.cs.umass.edu/Documents/bhorling/horling-paradigms.pdf
+[magentic]: https://arxiv.org/abs/2411.04468
+[patterns]: https://www.anthropic.com/research/building-effective-agents
+[collaboration]: https://arxiv.org/abs/2501.06322
+[contract]: https://publications.gc.ca/collections/collection_2025/rddc-drdc/D68-18-2-1982-eng.pdf
+[scaling]: https://arxiv.org/abs/2512.08296
