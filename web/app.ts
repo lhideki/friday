@@ -1,5 +1,6 @@
 import {maxSeconds} from '../src/shared/time.ts';
 import {toolIntent} from '../src/shared/tool-intent.ts';
+import {questionLedgerVersion} from '../src/shared/question-ledger.ts';
 import type {DashboardInfo, Ledger, Plan, ResumeReview, Run, RunEvent} from '../src/contracts/index.ts';
 import {canJoin} from '../src/shared/roles.ts';
 import {api, messageFor} from './api.ts';
@@ -294,8 +295,9 @@ function pollEvents(ms = state?.status === 'paused' ? 1000 : 220) {
 }
 async function refresh(changesOnly = false) {
   clearTimeout(poll);
-  const token = generation;
-  const result = await api.read(run, events.length, changesOnly);
+  const token = generation,
+    requestedAccount = questionLedgerVersion(questionUsage);
+  const result = await api.read(run, events.length, changesOnly, questionUsage);
   if (token !== generation) return;
   if (result.unchanged) {
     if (stream.offline && frame) stream.render(frame, events.slice(0, cursor), selection, follow, events.length);
@@ -303,11 +305,25 @@ async function refresh(changesOnly = false) {
     return;
   }
   if (result.state.seq < events.length) return;
+  const receivedAccount = questionLedgerVersion(result.questionUsage),
+    currentAccount = questionLedgerVersion(questionUsage);
+  // A delayed poll must not undo a question response already shown here.
+  if (requestedAccount !== currentAccount && receivedAccount === requestedAccount) {
+    pollEvents(0);
+    return;
+  }
+  const accountChanged = currentAccount !== receivedAccount;
   const before = events.length,
     wasPaused = state?.status === 'paused';
   state = result.state;
   questionUsage = result.questionUsage;
-  if (resumeReview?.seq !== result.resumeReview?.seq) $('allowExtra').checked = false;
+  if (
+    resumeReview?.seq !== result.resumeReview?.seq ||
+    resumeReview?.remaining !== result.resumeReview?.remaining ||
+    resumeReview?.reserve !== result.resumeReview?.reserve ||
+    resumeReview?.estimate !== result.resumeReview?.estimate
+  )
+    $('allowExtra').checked = false;
   resumeReview = result.resumeReview;
   for (const e of result.events) if (e.seq === events.length + 1) events.push(e);
   if (follow) cursor = events.length;
@@ -318,6 +334,10 @@ async function refresh(changesOnly = false) {
       for (const e of events.slice(before)) fresh.add(e.seq);
     }
     render(fresh);
+  } else if (accountChanged && frame) {
+    // Keep event rows, animation and the replay cursor intact.
+    renderCounters(frame, follow, cursor === events.length, questionUsage);
+    renderControls();
   }
   pollEvents();
   if (!wasPaused && follow && resumeReview?.manager && !document.querySelector('dialog[open]')) {
