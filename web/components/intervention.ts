@@ -3,9 +3,15 @@ import {memberLabel, roleLabel} from '../../src/shared/roles.ts';
 import {$, make} from '../dom.ts';
 import {members, usd} from '../fleet/observatory.ts';
 
-export function renderIntervention(isActive: boolean, state: Run | null, resumeReview?: ResumeReview | null) {
+export function renderIntervention(
+  isActive: boolean,
+  state: Run | null,
+  resumeReview?: ResumeReview | null,
+  pending = false
+) {
   $('pause').hidden = state?.status !== 'running';
-  $('intervene').disabled = !isActive;
+  $('pause').disabled = pending;
+  $('intervene').disabled = !isActive || pending;
   $('intervene').textContent = state?.status === 'paused' ? '✦ 介入・再開' : '✦ 途中介入';
   $('pendingInstructions').hidden = !state?.pending.length;
   $('pendingList').replaceChildren(
@@ -18,7 +24,9 @@ export function renderIntervention(isActive: boolean, state: Run | null, resumeR
       )
     )
   );
-  $('undo').disabled = state?.status !== 'paused';
+  $('undo').disabled = pending || state?.status !== 'paused';
+  $('declineResearch').disabled = pending;
+  $('allowExtra').disabled = pending || (!!resumeReview && resumeReview.reserve > resumeReview.remaining);
   $('searchReview').hidden = !resumeReview;
   if (resumeReview) {
     const {additional, targets, fees, estimate, remaining, reserve, manager} = resumeReview;
@@ -47,13 +55,13 @@ export function renderIntervention(isActive: boolean, state: Run | null, resumeR
       (reserve > remaining
         ? '予約額 ' + usd(reserve) + ' が残予算を超えます。指示を取り消すか新しい実行で予算を見直してください。'
         : '');
-    $('allowExtra').disabled = reserve > remaining;
   }
   $('resume').disabled =
-    state?.status !== 'paused' || (!!resumeReview && (!$('allowExtra').checked || $('allowExtra').disabled));
-  $('cancel').disabled = $('steer').disabled = !isActive;
-  $('interventionState').textContent =
-    state?.status === 'paused'
+    pending || state?.status !== 'paused' || (!!resumeReview && (!$('allowExtra').checked || $('allowExtra').disabled));
+  $('cancel').disabled = $('steer').disabled = !isActive || pending;
+  $('interventionState').textContent = pending
+    ? '操作の応答を待っています。次の指示は入力できます。'
+    : state?.status === 'paused'
       ? '一時停止中 · 未反映の指示 ' + state.pending.length + ' 件'
       : isActive
         ? '進行中の作業が合流するまで待機します。'
