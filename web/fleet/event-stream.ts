@@ -4,6 +4,30 @@ import {$, make} from '../dom.ts';
 import {activity, eventLabel, statusLabels, usd} from './observatory.ts';
 import type {Frame, Seek, Selection} from './types.ts';
 
+// Only supplement the recorded event with information already in its payload.
+function recordedSummary(e: RunEvent, detail: string) {
+  const lines: string[] = [];
+  const add = (label: string, value?: string) => {
+    const text = value?.replace(/\s+/g, ' ').trim();
+    if (text && !detail.replace(/\s+/g, ' ').includes(text)) lines.push(label + '：' + text);
+  };
+  if (e.type === 'start' || e.type === 'effort_change' || e.type === 'model_change')
+    add('配分理由（ルール）', e.effortReason);
+  add('判定概要（記録）', e.assessment?.text);
+  const confidence = e.assessment?.confidence;
+  if (
+    e.assessment?.status === 'ok' &&
+    confidence != null &&
+    Number.isFinite(confidence) &&
+    confidence >= 0 &&
+    confidence <= 1
+  )
+    add('判定の確信度（記録）', Math.round(confidence * 100) + '%');
+  add('審査理由（記録）', e.review?.reason ?? e.review?.brief);
+  add('所見（記録）', e.opinion?.note ?? e.support?.note);
+  return lines.join('　·　');
+}
+
 function rowFor(e: RunEvent, frame: Frame, seek: Seek) {
   const {id, action} = activity(e);
   const row = make('button', '', 'event');
@@ -25,12 +49,19 @@ function rowFor(e: RunEvent, frame: Frame, seek: Seek) {
   const label = e.type !== 'retry' && sources?.length ? 'READ ← ' + sources.join(' + ') : action;
   const actor =
     action === 'HUMAN' ? 'USER' : action === 'ESTIMATE' ? roleLabel('Manager') : n?.title || e.agent || e.type;
-  row.title = actor + ' · ' + label + ' · ' + detail;
+  const summary = recordedSummary(e, detail);
+  const message = make('span', detail, 'msg');
+  if (summary) {
+    const note = make('span', summary, 'event-context');
+    note.title = summary;
+    message.append(note);
+  }
+  row.title = actor + ' · ' + label + ' · ' + detail + (summary ? '\n' + summary : '');
   row.append(
     make('span', (e.ms / 1000).toFixed(2) + 's · ' + eventLabel(e), 'stamp'),
     make('span', actor, 'actor'),
     make('span', label, 'etype'),
-    make('span', detail, 'msg'),
+    message,
     make('span', e.cost ? usd(e.cost) : '—', 'money')
   );
   row.onclick = () => seek(e.seq);

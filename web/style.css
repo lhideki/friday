@@ -302,7 +302,8 @@ h2,h3{font-size:13px;font-weight:700;letter-spacing:.3px}
 .event .etype{color:var(--cyan);font-size:10px}
 .event .actor{font-weight:600;color:var(--accent);white-space:normal;overflow-wrap:anywhere}
 .event span{overflow:hidden;text-overflow:ellipsis}
-.event .msg{color:#cad7e6}
+.event .msg{color:#cad7e6;min-width:0}
+.event .event-context{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#9eafc6;font-size:10px;line-height:1.35;margin-top:2px}
 .summary{gap:12px;font:10px var(--mono);color:var(--muted)}
 .summary b{color:var(--green)}
 .summary b.warn{color:var(--amber)}
