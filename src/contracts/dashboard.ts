@@ -1,5 +1,5 @@
 import type {Registry} from './fleet.ts';
-import type {Catalog, Observation} from './models.ts';
+import type {Catalog, Observation, TraceKind} from './models.ts';
 import type {ResumeReview, Snapshot} from './run.ts';
 
 export interface AttachmentLimits {
@@ -23,4 +23,13 @@ export interface Control {
   approval?: Partial<ResumeReview>;
 }
 
-export type RunUpdate = (Snapshot & {unchanged?: false}) | {unchanged: true};
+export interface LiveTrace {
+  id: number;
+  anchor: number;
+  ms: number;
+  agent: string;
+  task: string;
+  kind: TraceKind;
+  text: string;
+}
+export type RunUpdate = ((Snapshot & {unchanged?: false}) | {unchanged: true}) & {trace?: LiveTrace[]};

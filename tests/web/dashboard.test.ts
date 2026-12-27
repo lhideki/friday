@@ -5,7 +5,7 @@ import {expectValue} from '../fixtures/assertions.ts';
 import {dashboard, estimate} from '../fixtures/dashboard.ts';
 import {fakeProvider} from '../fixtures/research-fixture.ts';
 
-test('Event Stream はグラフの直下で並列作業を追跡し、履歴の閲覧中も高さと読んでいる行を保ちます', async t => {
+test('Event Stream は通信図の直上で並列作業を追跡し、履歴の閲覧中も高さと読んでいる行を保ちます', async t => {
   const {provider} = await fakeProvider();
   const gate = Promise.withResolvers<void>();
   const complete = provider.complete.bind(provider);
@@ -18,9 +18,16 @@ test('Event Stream はグラフの直下で並列作業を追跡し、履歴の�
   const id = runtime.start({iterations: 1, budget: 100000});
   t.after(() => gate.resolve());
   await page.goto(base);
-  const stream = page.locator('#metrics + #eventStream');
+  const stream = page.locator('#eventStream:has(+ .main)');
   await stream.getByText(/2 件を並列処理.*T2 成果物の作成.*T3 受入試験の設計/).waitFor();
   assert.equal(await page.isDisabled('#allowJoins'), true);
+  assert.equal(await page.isVisible('#graph'), true);
+  await page.setViewportSize({width: 1440, height: 900});
+  const initialFold = await page.locator('#graph').boundingBox();
+  assert.ok(initialFold && initialFold.y < 900, '通信図の先頭が初期画面内にあります');
+  assert.equal(await page.isVisible('#metricsLink'), true);
+  assert.equal(await page.getAttribute('#metricsLink', 'href'), '#metrics');
+  assert.equal(await page.locator('.main + #metrics').count(), 1);
   assert.equal(await page.isChecked('#allowJoins'), true);
   assert.equal(
     await stream.locator('.event .actor').evaluateAll(nodes => nodes.some(n => n.scrollWidth > n.clientWidth + 1)),
@@ -91,9 +98,15 @@ test('Event Stream は一時停止中も別の画面からの再開と完了を�
   await Promise.all([page.goto(base), controller.goto(base)]);
   await page.locator('#streamState').filter({hasText: '一時停止'}).waitFor();
   const time = await page.innerText('#streamTime');
-  const ping = await page.waitForResponse(r => r.url().endsWith('/' + id + '?after=' + paused.seq + '&changes=1'), {
-    timeout: 3500
-  });
+  const ping = await page.waitForResponse(
+    r =>
+      new URL(r.url()).pathname === '/api/runs/' + id &&
+      new URL(r.url()).searchParams.get('after') === String(paused.seq) &&
+      new URL(r.url()).searchParams.get('changes') === '1',
+    {
+      timeout: 3500
+    }
+  );
   assert.deepEqual(await ping.json(), {unchanged: true});
   assert.equal(await page.innerText('#streamTime'), time);
   assert.equal(await page.locator('#log .event').count(), paused.seq);

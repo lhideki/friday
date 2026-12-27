@@ -4,6 +4,7 @@ import {exportSnapshot} from '../reporting/report-files.ts';
 import {reportPdf} from '../reporting/report-pdf.ts';
 import {questionView} from '../reporting/report-questions.ts';
 import {ledger} from '../runtime/consultations.ts';
+import {questionLedgerVersion} from '../shared/question-ledger.ts';
 import {resumeReview} from '../runtime/replan.ts';
 import type {Runtime} from '../runtime/runtime.ts';
 import {replyTo} from './http.ts';
@@ -45,16 +46,24 @@ export function historyRoutes(runtime: Runtime) {
 
     if (audit) res.setHeader('Content-Disposition', 'attachment; filename="friday-' + id + '.json"');
     const after = audit ? 0 : Number(url.searchParams.get('after')) || 0;
+    const rows =
+      !audit && url.searchParams.has('trace')
+        ? runtime.traces.read(id, Number(url.searchParams.get('trace')) || 0)
+        : [];
+    const trace = rows.length ? {trace: rows} : {};
     // A long model call may span many polls. No snapshot or report
     // needs to be read or transferred until another event commits.
+    const charges = ledger(runtime.db, 'question:' + id);
+    // Keep the cheap poll for unchanged events AND consultation accounts.
+    // Questions reserve and settle independently of the mission event log.
     if (
       after > 0 &&
       url.searchParams.get('changes') === '1' &&
+      questionLedgerVersion(charges) === (url.searchParams.get('questions') ?? '') &&
       runtime.db.prepare('SELECT max(seq) AS seq FROM events WHERE run=?').get(id)?.seq === after
     )
-      return reply(200, {unchanged: true});
+      return reply(200, {unchanged: true, ...trace});
     const result = runtime.read(id, after);
-    const charges = ledger(runtime.db, 'question:' + id);
     if (charges.count) result.questionUsage = charges;
     // Show the verified brief for completed runs from before the
     // report UI upgrade. Leave their persisted events and audit intact.
@@ -68,6 +77,6 @@ export function historyRoutes(runtime: Runtime) {
       if (event) event.report = result.state.report = runtime.report(id, saved.seq);
     }
     if (!audit) result.resumeReview = resumeReview(runtime, result.state);
-    return reply(200, result);
+    return reply(200, {...result, ...trace});
   };
 }

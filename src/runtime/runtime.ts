@@ -35,6 +35,7 @@ import {releaseUnsent} from './inference.ts';
 import {finishRefinement} from './refinement.ts';
 import {applyChanges, checkSteeredRoles, checkToolChange, offerResearch, resumeReview} from './replan.ts';
 import {advance} from './scheduler.ts';
+import {LiveTraceBuffer} from './live-trace.ts';
 import {createRun} from './state.ts';
 
 export class Runtime {
@@ -42,6 +43,8 @@ export class Runtime {
   readonly active = new Map<string, Run>();
   readonly aborters = new Map<string, AbortController>();
   readonly agents = new AgentFleet();
+  readonly traces = new LiveTraceBuffer();
+  liveTrace = false;
   readonly observations: Observations;
   readonly provider: RuntimeOptions['provider'];
   readonly pace: number;
@@ -93,9 +96,11 @@ export class Runtime {
   }
   deleteRun(id: string) {
     this.store.deleteRun(id);
+    this.traces.delete(id);
   }
   deleteRuns(ids: string[]) {
     this.store.deleteRuns(ids);
+    for (const id of ids) this.traces.delete(id);
   }
   read(id: string, after = 0): Snapshot {
     return this.store.read(id, after);
@@ -362,6 +367,7 @@ export class Runtime {
     if (action === 'cancel') this.aborters.get(id)?.abort();
   }
   close() {
+    this.traces.clear();
     this.agents.clear();
     this.observations.close();
     this.db.close();

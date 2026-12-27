@@ -22,10 +22,14 @@
       <select id="history" aria-label="実行履歴"><option value="">新しい実行</option></select>
       <button id="deleteRun" class="small" disabled aria-haspopup="dialog">履歴を削除</button>
     </div>
-    <section class="telemetry" aria-label="表示時点のトークンと費用">
+    <section class="telemetry" aria-label="表示時点のトークンと費用" aria-describedby="telemetryScope">
+      <header class="telemetry-state">
+        <span id="telemetryScope" data-view="estimate" tabindex="-1">ESTIMATE · 推定前</span>
+        <button type="button" id="telemetryLatest" class="subtle" hidden>↑ 最新へ</button>
+      </header>
       <div><small>INPUT TOKENS</small><strong id="inputTokens">0</strong><em>入力・累積</em></div>
       <div><small>OUTPUT TOKENS</small><strong id="outputTokens">0</strong><em>出力・累積</em></div>
-      <div><small>TOTAL TOKENS</small><strong id="totalTokens">0</strong><em>入出力合計</em></div>
+      <div><small>TOTAL TOKENS</small><strong id="totalTokens">0</strong><em title="推定と実行の入力・出力トークンを集計します。質問時のトークンは含みません。">質問トークン除く</em></div>
       <div><small>TOTAL COST · USD</small><strong id="cost">$0.000000</strong><em id="costLabel">推計推論費</em></div>
       <div><small>BUDGET LEFT</small><strong id="balance">—</strong><em>予算残・予約額控除後</em></div>
     </section>
@@ -101,10 +105,9 @@
     <p id="comparisonBasis" class="dim"></p>
   </details>
   <button type="button" id="forecast" aria-haspopup="dialog" aria-controls="budgetDialog" hidden></button>
-  <section id="metrics" class="chart-grid" aria-label="実行状況のグラフ" hidden></section>
   <section class="panel event-panel" id="eventStream" aria-labelledby="streamTitle" hidden>
     <div class="panel-title">
-      <div class="events-head"><h2 id="streamTitle">EVENT STREAM</h2><span class="pill" id="eventCount">0 events</span><small id="runId"></small></div>
+      <div class="events-head"><h2 id="streamTitle">EVENT STREAM</h2><span class="pill" id="eventCount">0 events</span><small id="runId"></small><a class="view-link" href="#fleetPipeline">通信図へ ↓</a><a class="view-link" id="metricsLink" href="#metrics" hidden>実行指標 ↓</a><a class="view-link" id="coordinationLink" href="#coordination" hidden>連携記録 ↓</a></div>
       <div class="summary"><span>POLICY <b id="policyStatus">—</b></span><span>TASKS <b id="completed">0/0</b></span><a class="small" id="download" hidden>↓ 監査 JSON 出力</a></div>
     </div>
     <div class="stream-bar">
@@ -115,15 +118,11 @@
     </div>
     <div id="log" aria-label="実行イベントログ" role="region" tabindex="0"></div>
   </section>
-  <details id="coordination" class="panel" hidden>
-    <summary></summary>
-    <div></div>
-  </details>
   <main class="main" hidden>
-    <section class="panel stage">
+    <section class="panel stage" id="fleetPipeline" aria-labelledby="pipelineTitle">
       <div class="panel-title">
         <div>
-          <h2>FLEET PIPELINE <span id="status" class="pill" role="status"></span> <span class="pill" id="iteration"></span> <span class="pill" id="instances" hidden></span></h2>
+          <h2 id="pipelineTitle">FLEET PIPELINE <span id="status" class="pill" role="status"></span> <span class="pill" id="iteration"></span> <span class="pill" id="instances" hidden></span></h2>
           <small id="reason"></small>
         </div>
         <div class="legend" id="legend"></div>
@@ -161,6 +160,11 @@
       <div id="details" class="inspect-body"></div>
     </aside>
   </main>
+  <section id="metrics" class="chart-grid" aria-label="実行状況のグラフ" hidden></section>
+  <details id="coordination" class="panel" hidden>
+    <summary></summary>
+    <div></div>
+  </details>
   <div id="result"></div>
   <footer><span id="scope"></span><span>Friday / Mission → Fleet → Observe → Audit</span></footer>
 </div>

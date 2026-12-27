@@ -1,5 +1,6 @@
 import {maxSeconds} from '../src/shared/time.ts';
 import {toolIntent} from '../src/shared/tool-intent.ts';
+import {questionLedgerVersion} from '../src/shared/question-ledger.ts';
 import type {DashboardInfo, Ledger, Plan, ResumeReview, Run, RunEvent} from '../src/contracts/index.ts';
 import {canJoin} from '../src/shared/roles.ts';
 import {api, messageFor} from './api.ts';
@@ -48,6 +49,7 @@ let draftId = crypto.randomUUID(),
   cachedEstimate: string | undefined,
   joinPreference = true;
 let questionUsage: Ledger | undefined;
+let controlInFlight: {id: string} | null = null;
 const liveForm = () => $('engine').value !== 'mock';
 
 function error(e: unknown) {
@@ -128,7 +130,7 @@ function renderControls() {
     input.disabled = isActive || (input.id === 'fault' && liveForm());
   }
   syncJoins(frame.plan);
-  renderIntervention(isActive, state, resumeReview);
+  renderIntervention(isActive, state, resumeReview, controlInFlight?.id === run);
   $('play').disabled = $('follow').disabled = $('position').disabled = !run;
   $('step').disabled = cursor === events.length;
   $('play').textContent = playback ? 'Ⅱ 停止' : cursor && cursor === events.length ? '↺ 再生' : '▶ 再生';
@@ -159,7 +161,9 @@ function render(fresh: ReadonlySet<number> = new Set()) {
   questionsPanel.update();
   renderForecast($('forecast'), run || planning ? null : plan);
   renderMetrics($('metrics'), frame, seen, frame.report ? () => $('reportDialog').showModal() : undefined, showNode);
+  $('metricsLink').hidden = $('metrics').hidden;
   renderCoordination($('coordination'), frame.trace, seek);
+  $('coordinationLink').hidden = $('coordination').hidden;
   renderUpdates(frame, showNode);
   if (run) {
     if (document.activeElement !== $('mission')) $('mission').value = plan.config.mission;
@@ -251,6 +255,7 @@ function reset(id: string) {
   clearTimeout(poll);
   cancelEstimate();
   generation++;
+  controlInFlight = null;
   planning = false;
   sessionStorage.setItem('selectedRun', id);
   const url = new URL(location.href);
@@ -294,20 +299,37 @@ function pollEvents(ms = state?.status === 'paused' ? 1000 : 220) {
 }
 async function refresh(changesOnly = false) {
   clearTimeout(poll);
-  const token = generation;
-  const result = await api.read(run, events.length, changesOnly);
+  const token = generation,
+    requestedAccount = questionLedgerVersion(questionUsage);
+  const result = await api.read(run, events.length, changesOnly, questionUsage, stream.traceCursor);
   if (token !== generation) return;
+  stream.receiveTraces(result.trace ?? []);
   if (result.unchanged) {
     if (stream.offline && frame) stream.render(frame, events.slice(0, cursor), selection, follow, events.length);
+    else stream.renderTraces(follow, cursor);
     pollEvents();
     return;
   }
   if (result.state.seq < events.length) return;
+  const receivedAccount = questionLedgerVersion(result.questionUsage),
+    currentAccount = questionLedgerVersion(questionUsage);
+  // A delayed poll must not undo a question response already shown here.
+  if (requestedAccount !== currentAccount && receivedAccount === requestedAccount) {
+    pollEvents(0);
+    return;
+  }
+  const accountChanged = currentAccount !== receivedAccount;
   const before = events.length,
     wasPaused = state?.status === 'paused';
   state = result.state;
   questionUsage = result.questionUsage;
-  if (resumeReview?.seq !== result.resumeReview?.seq) $('allowExtra').checked = false;
+  if (
+    resumeReview?.seq !== result.resumeReview?.seq ||
+    resumeReview?.remaining !== result.resumeReview?.remaining ||
+    resumeReview?.reserve !== result.resumeReview?.reserve ||
+    resumeReview?.estimate !== result.resumeReview?.estimate
+  )
+    $('allowExtra').checked = false;
   resumeReview = result.resumeReview;
   for (const e of result.events) if (e.seq === events.length + 1) events.push(e);
   if (follow) cursor = events.length;
@@ -318,7 +340,12 @@ async function refresh(changesOnly = false) {
       for (const e of events.slice(before)) fresh.add(e.seq);
     }
     render(fresh);
+  } else if (accountChanged && frame) {
+    // Keep event rows, animation and the replay cursor intact.
+    renderCounters(frame, follow, cursor === events.length, questionUsage);
+    renderControls();
   }
+  stream.renderTraces(follow, cursor);
   pollEvents();
   if (!wasPaused && follow && resumeReview?.manager && !document.querySelector('dialog[open]')) {
     await intervene('fleet');
@@ -372,6 +399,11 @@ async function load(id: string): Promise<void> {
     render();
   }
 }
+function resetTelemetryScope() {
+  $('telemetryScope').textContent = 'ESTIMATE · 推定前';
+  $('telemetryScope').dataset.view = 'estimate';
+  $('telemetryLatest').hidden = true;
+}
 function clearPlan() {
   frame = draft = null;
   document.querySelector<HTMLElement>('.main')!.hidden = true;
@@ -381,6 +413,8 @@ function clearPlan() {
   $('comparisonRows').replaceChildren();
   renderForecast($('forecast'), null);
   $('metrics').hidden = true;
+  $('metricsLink').hidden = true;
+  $('coordinationLink').hidden = true;
   $('coordination').hidden = true;
   $('coordination').open = false;
   $('metrics').replaceChildren();
@@ -390,6 +424,7 @@ function clearPlan() {
   stream.clear();
   for (const id of ['details', 'result', 'reason', 'runId', 'breakdown']) $(id).replaceChildren();
   for (const id of ['inputTokens', 'outputTokens', 'totalTokens']) $(id).textContent = '0';
+  resetTelemetryScope();
   $('balance').textContent = $('policyStatus').textContent = '—';
   $('time').textContent = '0.00 s';
   $('cost').textContent = usd(0);
@@ -436,6 +471,7 @@ function invalidateEstimate(field?: string) {
   if (field === 'budget') autoBudget = !$('budget').value && !$('budget').validity.badInput;
   planning = true;
   if (frame || draft || !field) clearPlan();
+  resetTelemetryScope();
   $('notice').textContent = $('historyNotice').textContent = '';
   $('autoStrategy').textContent = 'Auto(自動選択)';
   $('strategyName').textContent = '';
@@ -496,6 +532,7 @@ async function estimate() {
   $('notice').textContent = '';
   $('history').value = '';
   clearPlan();
+  $('telemetryScope').textContent = 'ESTIMATE · 推定中';
   $('estimateStep').textContent = '編成と予算を推定しています';
   $('missionHint').textContent = '各編成で役割とモデルを割り当て、並列処理と改善に必要な費用を検算しています。';
   let p;
@@ -605,35 +642,54 @@ async function launch(data: LaunchInput, confirm: boolean) {
 }
 bind('plan', estimate);
 async function control(action: string) {
-  if (!state) return;
-  const field = $('message');
-  if (action === 'steer' && !field.value.trim()) {
+  if (!state || controlInFlight?.id === run) return;
+  const field = $('message'),
+    message = field.value,
+    target = $('target').value;
+  if (action === 'steer' && !message.trim()) {
     field.setCustomValidity('追加指示を入力してください。');
     field.reportValidity();
     return;
   }
+  if (action === 'steer' && !target) throw Error('指示先を選択してください。');
   const approval =
     action === 'declineResearch'
       ? {seq: state.seq}
       : action === 'resume' && $('allowExtra').checked
         ? (resumeReview ?? undefined)
         : undefined;
-  await api.control(run, {action, message: field.value, target: $('target').value, approval});
-  if (action === 'steer') {
-    const intent = toolIntent(field.value);
-    field.value = '';
-    $('interventionNotice').textContent =
-      intent === 'request'
-        ? '再開後に Manager がツールの依頼内容を確認します。参加の可否と理由は Fleet Pipeline に表示されます。'
-        : intent === 'consider'
-          ? '再開後に ToolMaker の参加を検討します。結果は Fleet Pipeline に表示されます。'
-          : '指示を記録しました。再開すると反映されます。';
+  const request = {id: run},
+    ticket = generation;
+  controlInFlight = request;
+  $('interventionNotice').textContent = '';
+  renderControls();
+  try {
+    await api.control(request.id, {action, message, target, approval});
+    if (ticket !== generation) return;
+    if (action === 'steer') {
+      const intent = toolIntent(message);
+      // The user may already have entered another instruction while waiting.
+      if (field.value === message && $('target').value === target) field.value = '';
+      $('interventionNotice').textContent =
+        intent === 'request'
+          ? '再開後に Manager がツールの依頼内容を確認します。参加の可否と理由は Fleet Pipeline に表示されます。'
+          : intent === 'consider'
+            ? '再開後に ToolMaker の参加を検討します。結果は Fleet Pipeline に表示されます。'
+            : '指示を記録しました。再開すると反映されます。';
+    }
+    if (action === 'undo') $('interventionNotice').textContent = '直前の指示を取り消しました。';
+    if (['cancel', 'resume', 'declineResearch'].includes(action)) $('interventionDialog').close();
+    halt();
+    follow = true;
+    await refresh();
+  } catch (e) {
+    if (ticket === generation) throw e;
+  } finally {
+    if (controlInFlight === request) {
+      controlInFlight = null;
+      if (ticket === generation) renderControls();
+    }
   }
-  if (action === 'undo') $('interventionNotice').textContent = '直前の指示を取り消しました。';
-  if (['cancel', 'resume', 'declineResearch'].includes(action)) $('interventionDialog').close();
-  halt();
-  follow = true;
-  await refresh();
 }
 function instruct(node: string, target: string) {
   selection = {node, pinned: true};
@@ -701,6 +757,10 @@ function showLatest() {
 }
 bind('follow', showLatest);
 bind('streamLatest', showLatest);
+bind('telemetryLatest', () => {
+  showLatest();
+  $('telemetryScope').focus({preventScroll: true});
+});
 function schedule() {
   playback = setTimeout(
     () => {
