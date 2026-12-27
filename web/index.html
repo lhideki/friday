@@ -101,10 +101,9 @@
     <p id="comparisonBasis" class="dim"></p>
   </details>
   <button type="button" id="forecast" aria-haspopup="dialog" aria-controls="budgetDialog" hidden></button>
-  <section id="metrics" class="chart-grid" aria-label="実行状況のグラフ" hidden></section>
   <section class="panel event-panel" id="eventStream" aria-labelledby="streamTitle" hidden>
     <div class="panel-title">
-      <div class="events-head"><h2 id="streamTitle">EVENT STREAM</h2><span class="pill" id="eventCount">0 events</span><small id="runId"></small></div>
+      <div class="events-head"><h2 id="streamTitle">EVENT STREAM</h2><span class="pill" id="eventCount">0 events</span><small id="runId"></small><a class="view-link" href="#fleetPipeline">通信図へ ↓</a><a class="view-link" id="metricsLink" href="#metrics" hidden>実行指標 ↓</a><a class="view-link" id="coordinationLink" href="#coordination" hidden>連携記録 ↓</a></div>
       <div class="summary"><span>POLICY <b id="policyStatus">—</b></span><span>TASKS <b id="completed">0/0</b></span><a class="small" id="download" hidden>↓ 監査 JSON 出力</a></div>
     </div>
     <div class="stream-bar">
@@ -115,15 +114,11 @@
     </div>
     <div id="log" aria-label="実行イベントログ" role="region" tabindex="0"></div>
   </section>
-  <details id="coordination" class="panel" hidden>
-    <summary></summary>
-    <div></div>
-  </details>
   <main class="main" hidden>
-    <section class="panel stage">
+    <section class="panel stage" id="fleetPipeline" aria-labelledby="pipelineTitle">
       <div class="panel-title">
         <div>
-          <h2>FLEET PIPELINE <span id="status" class="pill" role="status"></span> <span class="pill" id="iteration"></span> <span class="pill" id="instances" hidden></span></h2>
+          <h2 id="pipelineTitle">FLEET PIPELINE <span id="status" class="pill" role="status"></span> <span class="pill" id="iteration"></span> <span class="pill" id="instances" hidden></span></h2>
           <small id="reason"></small>
         </div>
         <div class="legend" id="legend"></div>
@@ -161,6 +156,11 @@
       <div id="details" class="inspect-body"></div>
     </aside>
   </main>
+  <section id="metrics" class="chart-grid" aria-label="実行状況のグラフ" hidden></section>
+  <details id="coordination" class="panel" hidden>
+    <summary></summary>
+    <div></div>
+  </details>
   <div id="result"></div>
   <footer><span id="scope"></span><span>Friday / Mission → Fleet → Observe → Audit</span></footer>
 </div>

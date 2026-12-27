@@ -159,7 +159,9 @@ function render(fresh: ReadonlySet<number> = new Set()) {
   questionsPanel.update();
   renderForecast($('forecast'), run || planning ? null : plan);
   renderMetrics($('metrics'), frame, seen, frame.report ? () => $('reportDialog').showModal() : undefined, showNode);
+  $('metricsLink').hidden = $('metrics').hidden;
   renderCoordination($('coordination'), frame.trace, seek);
+  $('coordinationLink').hidden = $('coordination').hidden;
   renderUpdates(frame, showNode);
   if (run) {
     if (document.activeElement !== $('mission')) $('mission').value = plan.config.mission;
@@ -381,6 +383,8 @@ function clearPlan() {
   $('comparisonRows').replaceChildren();
   renderForecast($('forecast'), null);
   $('metrics').hidden = true;
+  $('metricsLink').hidden = true;
+  $('coordinationLink').hidden = true;
   $('coordination').hidden = true;
   $('coordination').open = false;
   $('metrics').replaceChildren();
