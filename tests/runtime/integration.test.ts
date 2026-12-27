@@ -171,8 +171,24 @@ test('OpenAI の HTTP 通信をローカルで模擬し並列実行・使用量�
   assert.doesNotMatch(JSON.stringify(r.read(s.id)), /local-test/);
 });
 
-test('管制画面から実行、介入、再生、再接続、監査、生成アプリの起動', async t => {
+test('管制画面から実行、介入、再生、再接続、監査、生成アプリの起動', {timeout: 60000}, async t => {
   const provider = await providerWithMissingDueDate();
+  // Pause while the first design is still being generated. Otherwise the
+  // viewport and click timing can consume the deliberately broken T2 reply
+  // before the new revision, and the retry assertion becomes nondeterministic.
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const complete = provider.complete!.bind(provider);
+  let firstDesign = true;
+  provider.complete = async req => {
+    if (firstDesign && req.task === 'T1') {
+      firstDesign = false;
+      entered.resolve();
+      await gate.promise;
+    }
+    return complete(req);
+  };
+  t.after(() => gate.resolve());
   const r = new Runtime({dir: ':memory:', pace: 120, provider});
   t.after(() => r.close());
   const base = await listen(createDashboard(r), t);
@@ -199,7 +215,11 @@ test('管制画面から実行、介入、再生、再接続、監査、生成�
   await page.click('#plan');
   await page.click('#start');
   await page.click('#confirmRun');
+  await entered.promise;
+  const pauseAccepted = page.waitForResponse(r => r.url().endsWith('/control') && r.request().method() === 'POST');
   await page.click('#pause');
+  assert.ok((await pauseAccepted).ok());
+  gate.resolve();
   await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#resume')!.disabled);
   await page.fill('#message', 'タスクに期限を追加');
   await page.click('#steer');
