@@ -1,6 +1,7 @@
 import type {ModelCall, ModelReply, Send} from '../contracts/index.ts';
 import {isRecord} from '../shared/guards.ts';
 import {shellFunction, shellReply} from '../tools/shell/sdk.ts';
+import {responseBody} from './stream.ts';
 import {httpFailure} from './http-error.ts';
 
 function attachment(part: object) {
@@ -17,7 +18,7 @@ function attachment(part: object) {
 // Each request is self-contained, with no remote state or implicit continuation.
 export async function generateResponse(
   send: Send,
-  {model, prompt, parts = [], limit, signal, effort, shell, format}: ModelCall
+  {model, prompt, parts = [], limit, signal, effort, shell, format, onTrace}: ModelCall
 ): Promise<ModelReply> {
   const input = parts.length
     ? [{role: 'user', content: [{type: 'input_text', text: prompt}, ...parts.map(attachment)]}]
@@ -29,14 +30,15 @@ export async function generateResponse(
       model,
       input,
       store: false,
-      reasoning: effort ? {effort} : undefined,
+      reasoning: effort ? {effort, ...(onTrace && effort !== 'none' ? {summary: 'auto'} : {})} : undefined,
       text: format ? {format: {type: format.type, ...format.json_schema}} : undefined,
       ...(shell ? {tools: [shellFunction], parallel_tool_calls: false} : {}),
-      max_output_tokens: limit
+      max_output_tokens: limit,
+      ...(onTrace ? {stream: true} : {})
     })
   });
   if (!response.ok) throw await httpFailure(response, 'responses', model);
-  const {output, usage, status} = await response.json();
+  const {output, usage, status} = await responseBody(response, onTrace);
   // Preserve metering even on refusals and truncated replies. Never run a
   // partial command, a second command, or a command mixed with other output.
   const reply: ModelReply = {

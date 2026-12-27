@@ -43,10 +43,15 @@ export const api = {
   control: (id: string, control: Control) => request<{ok: true}>('runs/' + id + '/control', control),
   history: (all = false) => request<RunSummary[]>(all ? 'runs?all=1' : 'runs'),
   remove: (ids: string[]) => request<{deleted: string[]}>('runs/delete', {ids, confirm: true}),
-  read: (id: string, after: number, changes: boolean, account?: Ledger) => {
+  read: (id: string, after: number, changes: boolean, account?: Ledger, trace?: number) => {
     const version = questionLedgerVersion(account);
     return request<RunUpdate>(
-      'runs/' + id + '?after=' + after + (changes ? (version ? '&questions=' + version : '') + '&changes=1' : '')
+      'runs/' +
+        id +
+        '?after=' +
+        after +
+        (trace == null ? '' : '&trace=' + trace) +
+        (changes ? (version ? '&questions=' + version : '') + '&changes=1' : '')
     );
   },
   questions: (id: string, at: number) => request<QuestionView>('runs/' + id + '/questions?at=' + at),

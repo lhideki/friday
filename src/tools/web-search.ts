@@ -10,6 +10,7 @@ import type {
   Send,
   Task
 } from '../contracts/index.ts';
+import {responseBody} from '../models/stream.ts';
 import {httpFailure} from '../models/http-error.ts';
 import {modelPolicy} from '../fleet/taxonomy.ts';
 import {price} from '../models/selection.ts';
@@ -93,7 +94,10 @@ export function searchRequest(task: Task, plan: {catalog: Catalog; config: {miss
   };
 }
 
-export async function searchWeb(send: Send, {model, prompt, limit, signal, effort}: ModelCall): Promise<ModelReply> {
+export async function searchWeb(
+  send: Send,
+  {model, prompt, limit, signal, effort, onTrace}: ModelCall
+): Promise<ModelReply> {
   const response = await send('/responses', {
     method: 'POST',
     signal,
@@ -101,16 +105,17 @@ export async function searchWeb(send: Send, {model, prompt, limit, signal, effor
       model,
       input: prompt,
       store: false,
-      reasoning: {effort},
+      reasoning: {effort, ...(onTrace && effort && effort !== 'none' ? {summary: 'auto'} : {})},
       tools: [{type: 'web_search', search_context_size: 'low'}],
       tool_choice: 'required',
       parallel_tool_calls: false,
       max_tool_calls: 1,
-      max_output_tokens: limit
+      max_output_tokens: limit,
+      ...(onTrace ? {stream: true} : {})
     })
   });
   if (!response.ok) throw await httpFailure(response, 'responses', model);
-  const {output: raw, usage, status} = await response.json();
+  const {output: raw, usage, status} = await responseBody(response, onTrace);
   const output: SearchOutput[] = raw ?? [];
   // A web_search_call can also describe opening a page or finding text.
   // Count searches separately, retaining an upper estimate for unknown

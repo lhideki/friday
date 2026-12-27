@@ -46,6 +46,13 @@ export function historyRoutes(runtime: Runtime) {
 
     if (audit) res.setHeader('Content-Disposition', 'attachment; filename="friday-' + id + '.json"');
     const after = audit ? 0 : Number(url.searchParams.get('after')) || 0;
+    const rows =
+      !audit && url.searchParams.has('trace')
+        ? runtime.traces.read(id, Number(url.searchParams.get('trace')) || 0)
+        : [];
+    const trace = rows.length ? {trace: rows} : {};
+    // A long model call may span many polls. No snapshot or report
+    // needs to be read or transferred until another event commits.
     const charges = ledger(runtime.db, 'question:' + id);
     // Keep the cheap poll for unchanged events AND consultation accounts.
     // Questions reserve and settle independently of the mission event log.
@@ -55,7 +62,7 @@ export function historyRoutes(runtime: Runtime) {
       questionLedgerVersion(charges) === (url.searchParams.get('questions') ?? '') &&
       runtime.db.prepare('SELECT max(seq) AS seq FROM events WHERE run=?').get(id)?.seq === after
     )
-      return reply(200, {unchanged: true});
+      return reply(200, {unchanged: true, ...trace});
     const result = runtime.read(id, after);
     if (charges.count) result.questionUsage = charges;
     // Show the verified brief for completed runs from before the
@@ -70,6 +77,6 @@ export function historyRoutes(runtime: Runtime) {
       if (event) event.report = result.state.report = runtime.report(id, saved.seq);
     }
     if (!audit) result.resumeReview = resumeReview(runtime, result.state);
-    return reply(200, result);
+    return reply(200, {...result, ...trace});
   };
 }

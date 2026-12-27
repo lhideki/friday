@@ -117,7 +117,23 @@ export async function infer(
           task.instance,
           {
             ...call,
-            signal
+            signal,
+            ...(!first && runtime.liveTrace
+              ? {
+                  onTrace: (kind, text) => {
+                    if (!signal.aborted)
+                      runtime.traces.add(
+                        s.id,
+                        s.seq,
+                        s.ms + (s.clock ? Math.max(0, Date.now() - s.clock) : 0),
+                        task.instance,
+                        task.id,
+                        kind,
+                        text
+                      );
+                  }
+                }
+              : {})
           },
           shell
         );

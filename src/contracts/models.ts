@@ -144,7 +144,10 @@ export interface ModelReply extends Tokens {
   searched?: boolean;
 }
 
+export type TraceKind = 'output' | 'summary' | 'tool';
+
 export interface ModelCall {
+  onTrace?: (kind: TraceKind, text: string) => void;
   shell?: boolean;
   model: string;
   upperInput?: number;
@@ -175,7 +178,10 @@ export interface Provider {
 }
 
 // Narrow transport seam for OpenAI-compatible adapters and offline tests.
-export type Send = (url: string, options: RequestInit) => Promise<Pick<Response, 'ok' | 'status' | 'json'>>;
+export type Send = (
+  url: string,
+  options: RequestInit
+) => Promise<Pick<Response, 'ok' | 'status' | 'json'> & Partial<Pick<Response, 'headers' | 'body'>>>;
 
 export interface DecisionOutcome {
   status: string;

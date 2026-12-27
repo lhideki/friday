@@ -98,9 +98,15 @@ test('Event Stream は一時停止中も別の画面からの再開と完了を�
   await Promise.all([page.goto(base), controller.goto(base)]);
   await page.locator('#streamState').filter({hasText: '一時停止'}).waitFor();
   const time = await page.innerText('#streamTime');
-  const ping = await page.waitForResponse(r => r.url().endsWith('/' + id + '?after=' + paused.seq + '&changes=1'), {
-    timeout: 3500
-  });
+  const ping = await page.waitForResponse(
+    r =>
+      new URL(r.url()).pathname === '/api/runs/' + id &&
+      new URL(r.url()).searchParams.get('after') === String(paused.seq) &&
+      new URL(r.url()).searchParams.get('changes') === '1',
+    {
+      timeout: 3500
+    }
+  );
   assert.deepEqual(await ping.json(), {unchanged: true});
   assert.equal(await page.innerText('#streamTime'), time);
   assert.equal(await page.locator('#log .event').count(), paused.seq);

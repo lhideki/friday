@@ -6,6 +6,7 @@ import {availability, openAIModels, openAIVersion} from './catalog.ts';
 import {decide} from './decisions.ts';
 import {httpFailure} from './http-error.ts';
 import {responseFormat} from './request.ts';
+import {chatBody} from './stream.ts';
 import {generateResponse} from './responses.ts';
 
 const source = 'https://api.openai.com';
@@ -48,11 +49,12 @@ export async function loadProvider(readKey = openAIKey.read, request: Send = fet
           reasoning_effort: effort,
           response_format: format,
           messages: [{role: 'user', content}],
-          max_completion_tokens: limit
+          max_completion_tokens: limit,
+          ...(call.onTrace ? {stream: true, stream_options: {include_usage: true}} : {})
         })
       });
       if (!result.ok) throw await httpFailure(result, 'chat', model);
-      const {choices, usage} = await result.json();
+      const {choices, usage} = await chatBody(result, call.onTrace);
       return {
         text: choices?.[0]?.message?.content,
         input: usage?.prompt_tokens,

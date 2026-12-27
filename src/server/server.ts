@@ -17,6 +17,7 @@ const assets = dashboardAssets();
 const idPattern = '[0-9a-f-]{36}';
 
 export function createDashboard(runtime: Runtime) {
+  runtime.liveTrace = true;
   const history = historyRoutes(runtime);
   let starting = false;
   const server = createServer(async (req, res) => {

@@ -1,8 +1,32 @@
-import type {RunEvent} from '../../src/contracts/index.ts';
+import type {LiveTrace, RunEvent} from '../../src/contracts/index.ts';
 import {roleLabel} from '../../src/shared/roles.ts';
 import {$, make} from '../dom.ts';
 import {activity, eventLabel, statusLabels, usd} from './observatory.ts';
 import type {Frame, Seek, Selection} from './types.ts';
+
+// Only supplement the recorded event with information already in its payload.
+function recordedSummary(e: RunEvent, detail: string) {
+  const lines: string[] = [];
+  const add = (label: string, value?: string) => {
+    const text = value?.replace(/\s+/g, ' ').trim();
+    if (text && !detail.replace(/\s+/g, ' ').includes(text)) lines.push(label + '：' + text);
+  };
+  if (e.type === 'start' || e.type === 'effort_change' || e.type === 'model_change')
+    add('配分理由（ルール）', e.effortReason);
+  add('判定概要（記録）', e.assessment?.text);
+  const confidence = e.assessment?.confidence;
+  if (
+    e.assessment?.status === 'ok' &&
+    confidence != null &&
+    Number.isFinite(confidence) &&
+    confidence >= 0 &&
+    confidence <= 1
+  )
+    add('判定の確信度（記録）', Math.round(confidence * 100) + '%');
+  add('審査理由（記録）', e.review?.reason ?? e.review?.brief);
+  add('所見（記録）', e.opinion?.note ?? e.support?.note);
+  return lines.join('　·　');
+}
 
 function rowFor(e: RunEvent, frame: Frame, seek: Seek) {
   const {id, action} = activity(e);
@@ -25,12 +49,19 @@ function rowFor(e: RunEvent, frame: Frame, seek: Seek) {
   const label = e.type !== 'retry' && sources?.length ? 'READ ← ' + sources.join(' + ') : action;
   const actor =
     action === 'HUMAN' ? 'USER' : action === 'ESTIMATE' ? roleLabel('Manager') : n?.title || e.agent || e.type;
-  row.title = actor + ' · ' + label + ' · ' + detail;
+  const summary = recordedSummary(e, detail);
+  const message = make('span', detail, 'msg');
+  if (summary) {
+    const note = make('span', summary, 'event-context');
+    note.title = summary;
+    message.append(note);
+  }
+  row.title = actor + ' · ' + label + ' · ' + detail + (summary ? '\n' + summary : '');
   row.append(
     make('span', (e.ms / 1000).toFixed(2) + 's · ' + eventLabel(e), 'stamp'),
     make('span', actor, 'actor'),
     make('span', label, 'etype'),
-    make('span', detail, 'msg'),
+    message,
     make('span', e.cost ? usd(e.cost) : '—', 'money')
   );
   row.onclick = () => seek(e.seq);
@@ -50,6 +81,56 @@ export class EventStream {
   follow: boolean = false;
   offline: boolean = false;
   count: number = 0;
+  traceCursor = 0;
+  private traces: LiveTrace[] = [];
+  private traceSignature = '';
+
+  receiveTraces(rows: LiveTrace[]) {
+    const fresh = rows.filter(row => row.id > this.traceCursor);
+    if (!fresh.length) return;
+    this.traceCursor = fresh.at(-1)!.id;
+    this.traces = [...this.traces, ...fresh].slice(-240);
+  }
+
+  renderTraces(follow: boolean, cursor: number) {
+    const visible = follow ? this.traces.filter(row => row.anchor <= cursor) : [];
+    const signature = visible.map(row => row.id).join(',');
+    if (signature === this.traceSignature) return;
+    this.traceSignature = signature;
+    const log = this.log,
+      top = log.scrollTop,
+      height = log.scrollHeight;
+    const existing = new Map(
+      Array.from(log.querySelectorAll<HTMLElement>('.live-trace')).map(el => [Number(el.dataset.traceId), el])
+    );
+    const keep = new Set(visible.map(row => row.id));
+    for (const [id, el] of existing) if (!keep.has(id)) el.remove();
+    for (const trace of visible.toReversed()) {
+      const anchor = log.querySelector('#row-' + trace.anchor);
+      if (!anchor || existing.has(trace.id)) continue;
+      const row = make('div', '', 'live-trace');
+      const type = trace.kind === 'summary' ? 'SUMMARY' : trace.kind === 'tool' ? 'TOOL' : 'OUTPUT';
+      row.dataset.traceId = String(trace.id);
+      row.dataset.anchor = String(trace.anchor);
+      row.title = trace.agent + ' · ' + trace.task + ' · ' + trace.text;
+      row.append(
+        make('span', (trace.ms / 1000).toFixed(2) + 's · LIVE', 'stamp'),
+        make('span', trace.agent + ' · ' + trace.task, 'actor'),
+        make('span', type, 'etype'),
+        make('span', trace.text, 'msg'),
+        make('span', '—', 'money')
+      );
+      // Older trace rows may already sit before this committed event.
+      const before = Array.from(log.querySelectorAll<HTMLElement>('.live-trace')).find(
+        el => Number(el.dataset.anchor) === trace.anchor && Number(el.dataset.traceId) < trace.id
+      );
+      (before ?? anchor).before(row);
+    }
+    if (top > 1 || (log.contains(document.activeElement) && document.activeElement !== log))
+      log.scrollTop = top + log.scrollHeight - height;
+    else log.scrollTop = 0;
+    this.updateButton();
+  }
 
   constructor(root: HTMLElement, seek: Seek) {
     this.root = root;
@@ -68,6 +149,9 @@ export class EventStream {
     this.root.hidden = true;
     this.log.replaceChildren();
     this.count = 0;
+    this.traceCursor = 0;
+    this.traces = [];
+    this.traceSignature = '';
     this.selected = null;
   }
   updateButton() {
@@ -106,6 +190,7 @@ export class EventStream {
 
     // Keep older rows and keyboard focus intact while new events arrive.
     const log = this.log;
+    if (!follow || this.count > seen.length) this.renderTraces(false, seen.length);
     const oldTop = log.scrollTop,
       oldHeight = log.scrollHeight,
       changed = this.count !== seen.length;
@@ -138,5 +223,6 @@ export class EventStream {
       log.scrollTop = oldTop + log.scrollHeight - oldHeight;
     } else if (changed) log.scrollTop = 0;
     this.updateButton();
+    this.renderTraces(follow, seen.length);
   }
 }

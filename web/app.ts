@@ -301,10 +301,12 @@ async function refresh(changesOnly = false) {
   clearTimeout(poll);
   const token = generation,
     requestedAccount = questionLedgerVersion(questionUsage);
-  const result = await api.read(run, events.length, changesOnly, questionUsage);
+  const result = await api.read(run, events.length, changesOnly, questionUsage, stream.traceCursor);
   if (token !== generation) return;
+  stream.receiveTraces(result.trace ?? []);
   if (result.unchanged) {
     if (stream.offline && frame) stream.render(frame, events.slice(0, cursor), selection, follow, events.length);
+    else stream.renderTraces(follow, cursor);
     pollEvents();
     return;
   }
@@ -343,6 +345,7 @@ async function refresh(changesOnly = false) {
     renderCounters(frame, follow, cursor === events.length, questionUsage);
     renderControls();
   }
+  stream.renderTraces(follow, cursor);
   pollEvents();
   if (!wasPaused && follow && resumeReview?.manager && !document.querySelector('dialog[open]')) {
     await intervene('fleet');
