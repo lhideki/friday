@@ -43,7 +43,7 @@
         </div>
         <small id="missionHint" role="status">命題を入力してから、編成と予算を推定してください。</small>
       </div>
-      <button id="plan" type="button" aria-controls="comparison forecast" disabled>Strategy・予算・時間を推定</button>
+      <button id="plan" type="button" aria-controls="comparison forecast" disabled><span id="planLabel">Strategy・予算・時間を推定</span><small id="estimateCharge"></small></button>
       <label class="strategy-wrap"><span class="eyebrow">STRATEGY / 編成方式</span>
         <select id="strategy" aria-describedby="strategyName">
           <option value="auto" id="autoStrategy">Auto(自動選択)</option>
@@ -190,11 +190,12 @@
       <label for="questionText">質問</label>
       <textarea id="questionText" maxlength="560" rows="2" required placeholder="今、誰が何をしていますか？" aria-describedby="questionHint" aria-autocomplete="list" aria-controls="mentionList" autocomplete="off"></textarea>
       <div id="mentionList" role="listbox" aria-label="メンションの候補" hidden></div>
+      <p id="questionCharge" class="dim"></p>
       <div class="question-tools">
         <div id="suggestQuestions"></div>
-        <button type="submit" class="primary" id="sendQuestion">質問を送る</button>
+        <button type="submit" class="primary" id="sendQuestion" aria-describedby="questionCharge">質問を送る</button>
       </div>
-      <p class="dim">回答費はこの実行の残予算から差し引きます。質問と回答は履歴に保存します。個人情報や秘密情報は入力しないでください。</p>
+      <p class="dim">質問と回答は履歴に保存します。個人情報や秘密情報は入力しないでください。</p>
     </form>
     <p id="questionStatus" role="status"></p>
     <div id="questionLog" aria-live="polite" aria-label="質問と回答"></div>

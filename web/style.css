@@ -72,7 +72,8 @@ h2,h3{font-size:13px;font-weight:700;letter-spacing:.3px}
 #fileError:not(:empty),#fileHint:not(:empty){margin:4px 0;overflow-wrap:anywhere}
 .mission small{font:10px/1.4 var(--mono);color:var(--cyan);min-height:14px}
 #missionHint{color:var(--muted)}
-#plan{color:var(--cyan);border-color:#387b7c;background:#123337;font-weight:650;min-width:150px}
+#plan{color:var(--cyan);border-color:#387b7c;background:#123337;font-weight:650;min-width:150px;flex-direction:column;gap:1px;white-space:normal;text-align:center}
+#estimateCharge{color:inherit;font:10px/1.4 var(--mono);max-width:205px;overflow-wrap:anywhere}
 .setup[data-pending] #plan{color:#08161c;background:var(--cyan);border-color:var(--cyan)}
 .setup[data-pending] #start{background:#182437;color:var(--text);border-color:#334257}
 #beforeEstimate,#comparison{margin-bottom:12px;padding:14px 16px}
@@ -527,6 +528,7 @@ th{position:sticky;top:0;background:#16283b;color:var(--muted)}
 #askForm textarea{resize:vertical;min-height:65px}
 #questionTarget{width:100%;max-width:100%;text-overflow:ellipsis}
 #questionHint{margin:5px 0}
+#questionCharge{margin:8px 0 0;font-size:12px}
 #mentionList{max-height:190px;overflow:auto;overscroll-behavior:contain;border-radius:6px;border:1px solid var(--line);margin:3px 0}
 #mentionList [role=option]{padding:9px 10px;font-size:12px;cursor:pointer;overflow-wrap:anywhere}
 #mentionList [aria-selected=true],#mentionList [role=option]:hover{background:var(--bg);color:var(--cyan)}

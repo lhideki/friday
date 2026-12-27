@@ -17,6 +17,7 @@ test('途中参加の許可を切り替え、Single の選択で無効化し、�
   await page.goto(base);
   await page.locator('#plan:enabled').waitFor();
   assert.match(await page.innerText('#provider'), /task key:set/);
+  assert.match(await page.innerText('#estimateCharge'), /端末内で推定・課金なし/);
   assert.doesNotMatch(await page.innerText('#provider'), /\.env|OPENAI_API_KEY/);
   assert.equal(await page.textContent('#autoStrategy'), 'Auto(自動選択)');
   const joins = page.locator('#allowJoins');
@@ -115,6 +116,9 @@ test('LLM で推定しても個体名、設定した上限と実行前の確認�
   assert.equal(await page.locator('#engine option[value=mock]').count(), 0);
   assert.doesNotMatch(await page.innerText('#provider'), /task key:set/);
   await page.fill('#mission', '検証標本のデータセットで最高性能を目指してください。');
+  await page.fill('#budget', '0');
+  assert.match(await page.innerText('#estimateCharge'), /予算 0 USD・追加課金なし/);
+  assert.equal(chats.length, 0);
   await page.fill('#budget', '1');
   await estimate(page);
   assert.equal(chats[0].task, 'ESTIMATE');

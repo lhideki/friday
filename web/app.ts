@@ -94,6 +94,13 @@ function updateSummary() {
     ? d?.error || (c.model ? '生成モデル指定 · ' + c.model : '')
     : 'モック · OpenAI を使うには、端末で task key:set を実行し、サーバーを再起動してください。';
   $('autoBudget').hidden = autoBudget || active();
+  $('estimateCharge').textContent = !c.live
+    ? '端末内で推定・課金なし'
+    : cachedEstimate
+      ? '推定結果を利用・追加課金なし'
+      : c.budget === 0
+        ? '予算 0 USD・追加課金なし'
+        : '実行前でも課金される場合があります';
 }
 
 bind('showBudget', () => {
@@ -195,7 +202,7 @@ function showNode(id: string) {
 bind('reportSummary', () => $('reportDialog').showModal());
 const questionsPanel = questionPanel(
   seek,
-  () => frame?.report && {...frame.report, follow},
+  () => frame?.report && {...frame.report, follow, live: Boolean(frame.plan.catalog.live)},
   () => renderReport(frame?.report, seek),
   (id, account) => {
     if (run !== id) return;
@@ -412,7 +419,7 @@ function clearPlan() {
 function cancelEstimate() {
   estimateRequest?.abort();
   estimateRequest = null;
-  $('plan').textContent = 'Strategy・予算・時間を推定';
+  $('planLabel').textContent = 'Strategy・予算・時間を推定';
 }
 
 // Only the explicit estimate action can turn edited input into a runnable plan.
@@ -492,7 +499,7 @@ async function estimate() {
   controls.setAttribute('aria-busy', 'true');
   controls.toggleAttribute('data-pending', true);
   $('start').disabled = $('showBudget').disabled = $('plan').disabled = true;
-  $('plan').textContent = '推定中…';
+  $('planLabel').textContent = '推定中…';
   $('notice').textContent = '';
   $('history').value = '';
   clearPlan();

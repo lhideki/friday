@@ -241,6 +241,11 @@ export function questionPanel(
         select.value = choice;
         if (!select.value) throw Error('この時点の質問先を選べません。');
       }
+      $('questionCharge').textContent =
+        selected.live === false
+          ? '保存した記録から回答します。外部モデルの利用料金は発生しません。'
+          : '実モデルで回答する場合は利用料金が発生し、この実行の残予算から差し引きます。';
+      $('questionCharge').classList.toggle('warn', selected.live !== false);
       $('questionScope').textContent =
         (!request.follow
           ? '履歴を再生中です。表示時点までの記録を使います。'
@@ -286,7 +291,7 @@ export function questionPanel(
     $('questionTitle').hidden = false;
     dialog.setAttribute('aria-labelledby', 'questionTitle');
     $('reportContent').hidden = true;
-    $('questionScope').textContent = '';
+    $('questionScope').textContent = $('questionCharge').textContent = '';
     if (!dialog.open) dialog.showModal();
     status.textContent = '記録を確認しています…';
     showAccount();

@@ -94,6 +94,7 @@ test('質問の @ 候補をキーボードとクリックで選び、曖昧な�
   await page.goto(base + '/?run=' + s.id);
   await page.click('#askFleet');
   await page.locator('#sendQuestion:enabled').waitFor();
+  assert.match(await page.innerText('#questionCharge'), /外部モデルの利用料金は発生しません/);
   await page.fill('#questionText', '@Worker');
   const matches = page.locator('#mentionList [role=option]');
   assert.equal(await matches.count(), 2);
@@ -230,6 +231,12 @@ test('推定と回答は確認なしで LLM を呼び、実行時だけ費用を
   await page.goto(base);
   await page.fill('#mission', '一般的なタスク管理ツールを作成してください。追加の査読は不要です。');
   assert.equal(chats.length + decisions.length, 0);
+  assert.match(await page.innerText('#estimateCharge'), /実行前でも課金される場合/);
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({width, height: 900});
+    assert.ok(await page.locator('#plan').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
   await page.click('#plan');
   await page.locator('#start:enabled').waitFor();
   assert.deepEqual(
@@ -246,6 +253,7 @@ test('推定と回答は確認なしで LLM を呼び、実行時だけ費用を
   assert.match(await page.innerText('#breakdown'), /150%[\s\S]*Observer[\s\S]*Reporter/);
   await page.click('#closeBudget');
   await page.fill('#budget', '0.100000');
+  assert.match(await page.innerText('#estimateCharge'), /推定結果を利用・追加課金なし/);
   await page.click('#plan');
   await page.locator('#start:enabled').waitFor();
   assert.equal(chats.length, 1);
@@ -287,6 +295,9 @@ test('推定と回答は確認なしで LLM を呼び、実行時だけ費用を
   await page.locator('#sendQuestion:enabled').waitFor();
   assert.equal(await page.locator('#questionTarget option[value="Router"]').count(), 1);
   assert.equal(await page.locator('#questionTarget option[value="Verifier"]').count(), 1);
+  assert.match(await page.innerText('#questionCharge'), /実モデルで回答する場合.*残予算/);
+  assert.equal(await page.getAttribute('#sendQuestion', 'aria-describedby'), 'questionCharge');
+  assert.equal(chats.filter(c => c.task === 'QUESTION').length, 0);
   await page.fill('#questionText', '検査結果は？');
   assert.ok(state.report);
   answer.sources = [state.report.seq];
