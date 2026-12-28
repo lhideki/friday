@@ -70,7 +70,9 @@ export class RunStore {
     const row = this.db.prepare('SELECT state FROM runs WHERE id=?').get(id);
     if (!row) throw Object.assign(Error('実行が見つかりません'), {status: 404});
     const state = readJson<Run>(row.state);
-    if (state.status === 'paused') syncQuestions(this.db, state);
+    // Consultations can finish after the last mission event. Keep the
+    // current ledger separate from the amounts frozen at that checkpoint.
+    if (state.status === 'paused' || state.status === 'cancelled') syncQuestions(this.db, state);
     return state;
   }
   deleteRun(id: string) {

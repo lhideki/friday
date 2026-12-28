@@ -50,7 +50,12 @@ export function historyRoutes(runtime: Runtime) {
       !audit && url.searchParams.has('trace')
         ? runtime.traces.read(id, Number(url.searchParams.get('trace')) || 0)
         : [];
-    const trace = rows.length ? {trace: rows} : {};
+    // A cancelled run can still receive meters from requests already sent.
+    // This is a transient polling hint, never part of the saved audit.
+    const updates = {
+      ...(rows.length ? {trace: rows} : {}),
+      ...(!audit && runtime.settling(id) ? {settling: true} : {})
+    };
     // A long model call may span many polls. No snapshot or report
     // needs to be read or transferred until another event commits.
     const charges = ledger(runtime.db, 'question:' + id);
@@ -62,7 +67,7 @@ export function historyRoutes(runtime: Runtime) {
       questionLedgerVersion(charges) === (url.searchParams.get('questions') ?? '') &&
       runtime.db.prepare('SELECT max(seq) AS seq FROM events WHERE run=?').get(id)?.seq === after
     )
-      return reply(200, {unchanged: true, ...trace});
+      return reply(200, {unchanged: true, ...updates});
     const result = runtime.read(id, after);
     if (charges.count) result.questionUsage = charges;
     // Show the verified brief for completed runs from before the
@@ -77,6 +82,6 @@ export function historyRoutes(runtime: Runtime) {
       if (event) event.report = result.state.report = runtime.report(id, saved.seq);
     }
     if (!audit) result.resumeReview = resumeReview(runtime, result.state);
-    return reply(200, {...result, ...trace});
+    return reply(200, {...result, ...updates});
   };
 }

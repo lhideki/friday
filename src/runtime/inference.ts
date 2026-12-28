@@ -76,9 +76,11 @@ export async function infer(
           return {task, kind, event_id: s.results[task], ...(message ? {message} : {})};
         });
       if ((unsent[task.id] ?? -1) < cap + (allowance?.follow ?? 0)) throw Error('呼び出しの予約額が不足しています。');
-      unsent[task.id] -= cap;
     }
-    runtime.record(s, 'model_call', task.id + ' · ' + (first ? '判定' : '生成') + ' · ' + call.model, meta);
+    const beforeSend = () => {
+      if (catalog.live) unsent[task.id] -= cap;
+      runtime.record(s, 'model_call', task.id + ' · ' + (first ? '判定' : '生成') + ' · ' + call.model, meta);
+    };
     // An event's cap is a monetary reservation. The observations database
     // groups by the task capability (e.g. cap.author) instead.
     const observed = {...task, ...meta, cap: task.cap};
@@ -89,12 +91,13 @@ export async function infer(
         if (!runtime.provider) throw Error('推論先が未設定です。');
         const model = catalog.models.find(m => m.id === call.model);
         if (!model) throw Error('モデル構成が変わりました。');
+        const measure = (reply: ModelReply) => metered(model, call, task, reply, Math.round(performance.now() - begin));
         const shell =
           allowance &&
           new ShellSession({
             execute: executeChore(runtime, s, task, signal, batch),
             settle(reply) {
-              const partial = metered(model, call, task, reply, Math.round(performance.now() - begin));
+              const partial = measure(reply);
               runtime.settle(s, meta, partial, cap);
               runtime.observations.add(s, {...observed, id: task.id + '/shell'}, batch, partial.latencyMs, 1, partial);
               if (partial.cost > cap) throw Error('予約額超過');
@@ -118,6 +121,8 @@ export async function infer(
           {
             ...call,
             signal,
+            beforeSend,
+            onCancelled: reply => runtime.settle(s, meta, measure(reply), cap),
             ...(!first && runtime.liveTrace
               ? {
                   onTrace: (kind, text) => {
@@ -137,12 +142,11 @@ export async function infer(
           },
           shell
         );
-        signal.throwIfAborted();
-        if (allowance && unsent[task.id] === allowance.follow) {
+        if (!signal.aborted && allowance && unsent[task.id] === allowance.follow) {
           unsent[task.id] = 0;
           s.reserved -= allowance.follow;
         }
-        usage = metered(model, call, task, result, Math.round(performance.now() - begin));
+        usage = measure(result);
       } catch (error) {
         if (signal.aborted) throw error;
         runtime.observations.add(s, observed, batch, Math.round(performance.now() - begin), 0);
@@ -166,6 +170,7 @@ export async function infer(
         throw error;
       }
     } else {
+      beforeSend();
       usage = {
         latencyMs: 0,
         input: first ? (call.input ?? 0) : task.input + (task.attachmentTokens ?? 0),
@@ -174,8 +179,10 @@ export async function infer(
         cost: call.expected
       };
     }
-    if (first) usage.assessment = result ? interpretDecision(result, call.model) : mockDecision(task);
+    if (first && !signal.aborted)
+      usage.assessment = result ? interpretDecision(result, call.model) : mockDecision(task);
     runtime.settle(s, meta, usage, cap);
+    signal.throwIfAborted();
     if (usage.cost > cap) throw Error('予約額超過');
     if (first) {
       const answer = usage.assessment!;

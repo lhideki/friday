@@ -88,17 +88,22 @@ export async function consultRouter(runtime: Runtime, s: Run, attachments: Attac
     () => controller.abort(),
     Math.max(0, config.seconds * 1000 - s.ms - (Date.now() - s.clock))
   );
-  s.reserved += cap;
-  runtime.record(s, 'model_call', 'Router がモデル配分を判定します。', meta);
   const start = performance.now();
   try {
     const result = await runtime.agents.invoke(runtime.provider, s.id, role, agent, {
       ...binding,
       task,
       body,
-      signal: controller.signal
+      signal: controller.signal,
+      beforeSend() {
+        s.reserved += cap;
+        runtime.record(s, 'model_call', 'Router がモデル配分を判定します。', meta);
+      },
+      onCancelled: reply =>
+        runtime.settle(s, meta, metered(model, binding, {}, reply, Math.round(performance.now() - start)), cap)
     });
     const usage = metered(model, binding, {}, result, Math.round(performance.now() - start));
+    if (controller.signal.aborted) return runtime.settle(s, meta, usage, cap);
     const answer = result.answers?.[0];
     const invalid =
       !Array.isArray(result.answers) ||

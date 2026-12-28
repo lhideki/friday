@@ -110,12 +110,16 @@ export async function consult<T>(
     'pending',
     JSON.stringify(bill)
   );
-  if (run) syncQuestions(db, runtime.active.get(run));
+  const controller = new AbortController();
+  if (run) {
+    syncQuestions(db, runtime.active.get(run));
+    runtime.questionAborters.set(run, controller);
+  }
   try {
     const data = await runLanguage(provider, job, {
       agents: runtime.agents,
       scope: run ?? scope,
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.any([AbortSignal.timeout(90000), controller.signal]),
       before(meta) {
         sent = meta.cap;
       },
@@ -129,13 +133,17 @@ export async function consult<T>(
         bill.denied = meta.httpStatus;
       }
     });
+    controller.signal.throwIfAborted();
     bill.assessment = interpret(data);
   } catch (error) {
     if (error instanceof ModelHttpError) failure = error;
-    bill.fallback =
-      kind === 'estimate'
+    bill.fallback = controller.signal.aborted
+      ? '実行を中止したため、確認できた記録を使用します。'
+      : kind === 'estimate'
         ? 'モデルの提案を検証できなかったため、端末内の推定を使用します。'
         : 'モデルの回答を検証できなかったため、確認できた記録を使用します。';
+  } finally {
+    if (run) runtime.questionAborters.delete(run);
   }
   if (!run || !runtime.active.has(run)) runtime.agents.release(run ?? scope);
   const unknown = sent !== undefined || spent > job.ceiling || usage.some(row => row.cost > row.cap);
@@ -150,6 +158,7 @@ export async function consult<T>(
     requestId
   );
   if (run) syncQuestions(db, runtime.active.get(run));
-  runtime.observations.language(requestId, provider.catalog, 1, usage, !!bill.assessment);
+  if (!controller.signal.aborted)
+    runtime.observations.language(requestId, provider.catalog, 1, usage, !!bill.assessment);
   return {bill, id: requestId, unknown};
 }

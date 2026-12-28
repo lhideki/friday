@@ -345,7 +345,7 @@ export async function consultModel(
   } finally {
     clearTimeout(timer);
     runtime.aborters.delete(s.id);
-    runtime.observations.language(s.id, catalog, batch, measured, valid);
+    if (!controller.signal.aborted) runtime.observations.language(s.id, catalog, batch, measured, valid);
   }
   return valid;
 }

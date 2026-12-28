@@ -177,6 +177,12 @@ export interface Provider {
   refresh?: (force?: boolean) => Promise<Catalog>;
 }
 
+// Local accounting callbacks belong to the SDK turn, never to the provider.
+export interface AgentCall extends ModelCall {
+  beforeSend?: () => void;
+  onCancelled?: (reply: ModelReply) => void;
+}
+
 // Narrow transport seam for OpenAI-compatible adapters and offline tests.
 export type Send = (
   url: string,
@@ -242,7 +248,7 @@ export interface LanguageOptions {
   skip: (meta: CallMeta) => void;
   denied?: string[];
   agents?: {
-    invoke(provider: Provider, scope: string, role: string, instance: string, call: ModelCall): Promise<ModelReply>;
+    invoke(provider: Provider, scope: string, role: string, instance: string, call: AgentCall): Promise<ModelReply>;
   };
   scope?: string;
 }

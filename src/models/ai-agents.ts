@@ -1,7 +1,7 @@
 import type {Model as SDKModel} from '@openai/agents-core';
 import {Agent, Runner, setTracingDisabled, Usage} from '@openai/agents-core';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import type {ModelCall, ModelReply, Provider} from '../contracts/index.ts';
+import type {AgentCall, ModelCall, ModelReply, Provider} from '../contracts/index.ts';
 import {roleLabel} from '../shared/roles.ts';
 import type {ShellSession} from '../tools/shell/sdk.ts';
 
@@ -15,6 +15,7 @@ interface AgentTurn {
   input: string;
   result?: ModelReply;
   shell?: ShellSession;
+  beforeSend?: () => void;
 }
 
 // Friday owns the journal and budget. SDK tracing, implicit model selection,
@@ -62,15 +63,17 @@ function createAgent(role: string, instance: string) {
       const binding = {...call, signal: call.signal, instance, role, agentName: request.systemInstructions};
       call.signal?.throwIfAborted();
       const follow = current.sent;
-      const suffix = follow ? current.shell!.finish(input[1], input[2]) : '';
-      current.sent = true;
       if (decision ? !provider.decide : !provider.complete) throw Error('モデルの接続を確認してください。');
+      const suffix = follow ? current.shell!.finish(input[1], input[2]) : '';
+      if (!follow) current.beforeSend?.();
+      current.sent = true;
       const result = decision
         ? await provider.decide!({...binding, body: JSON.parse(input[0].content)})
         : await provider.complete!({...binding, prompt: input[0].content + suffix, shell: !!current.shell && !follow});
       // Preserve the original meter, including missing usage, tool costs,
       // decision probabilities and citations. The SDK only sees the reply.
       current.result = result;
+      call.signal?.throwIfAborted();
       const reply = decision ? JSON.stringify(result.answers ?? []) : result.text;
       const usage = new Usage({
         requests: 1,
@@ -79,6 +82,9 @@ function createAgent(role: string, instance: string) {
         totalTokens: (result.input ?? 0) + (result.output ?? 0)
       });
       if (current.shell && !follow && result.shellCall) {
+        // begin() owns this meter. It must never stand in for a missing
+        // follow-up reply if the SDK aborts during or after the tool.
+        delete current.result;
         return {usage, output: [current.shell.begin(result)]};
       }
       return {
@@ -118,7 +124,7 @@ export class AgentFleet {
     scope: string,
     role: string,
     instance: string,
-    call: ModelCall,
+    {beforeSend, onCancelled, ...call}: AgentCall,
     shell?: ShellSession
   ): Promise<ModelReply> {
     const actor = this.agent(scope, role, instance);
@@ -126,13 +132,21 @@ export class AgentFleet {
     const input = decision ? JSON.stringify(call.body) : call.prompt;
     if (typeof input !== 'string') throw Error('エージェントへの入力が必要です。');
     if (shell && (decision || call.webSearch)) throw Error('この呼び出しではシェルを使用できません。');
-    const current: AgentTurn = {provider, role, instance, call, decision, input, sent: false, shell};
-    const run = await turn.run(current, () =>
-      this.#runner.run(actor, input, {maxTurns: shell ? 2 : 1, signal: call.signal})
-    );
-    if (run.lastAgent !== actor || !current.result) throw Error('エージェントの出力を確認できません。');
-    if (decision || typeof current.result.text !== 'string') return current.result;
-    return {...current.result, text: run.finalOutput};
+    const current: AgentTurn = {provider, role, instance, call, decision, input, sent: false, shell, beforeSend};
+    try {
+      const run = await turn.run(current, () =>
+        this.#runner.run(actor, input, {maxTurns: shell ? 2 : 1, signal: call.signal})
+      );
+      call.signal?.throwIfAborted();
+      if (run.lastAgent !== actor || !current.result) throw Error('エージェントの出力を確認できません。');
+      if (decision || typeof current.result.text !== 'string') return current.result;
+      return {...current.result, text: run.finalOutput};
+    } catch (error) {
+      // The SDK can reject a cancelled turn after the provider has already
+      // returned its meter. Settle it without accepting the output.
+      if (call.signal?.aborted && current.result) onCancelled?.(current.result);
+      throw error;
+    }
   }
   release(scope: string) {
     this.#scopes.delete(scope);
