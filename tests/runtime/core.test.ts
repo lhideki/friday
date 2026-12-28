@@ -328,3 +328,70 @@ test('送信後の中断で使用量が不明なときは予約額を保持し�
   assert.equal(calls, 1);
   assert.equal(r.active.size, 0);
 });
+
+test('送信前に中断した担当は未送信の予約と検索枠だけを戻し、明示した再開で1回ずつ実行します', async t => {
+  for (const searches of [0, 2]) {
+    const {provider, decisions, chats, searches: requests} = await fakeProvider();
+    const source = fixture(t, {provider, pace: 100});
+    const mission = searches
+      ? 'Researcher 2名で Web 検索して公式資料を調査してください。'
+      : '一般的なタスク管理ツールを作成してください。追加の査読は不要です。';
+    const id = source.start({mission, strategy: 'hierarchical', budget: 1000000, iterations: 1});
+    const before = source.read(id);
+    assert.equal(before.events.at(-1)?.type, 'start');
+    assert.ok(before.state.reserved > 0);
+    assert.equal(before.state.searchUsed, searches);
+    const r = checkpoint(t, source);
+    source.control(id, 'cancel');
+    await source.wait(id);
+    const recovered = r.read(id);
+    assert.equal(recovered.state.status, 'paused');
+    assert.deepEqual(recovered.state.inflight, []);
+    assert.equal(recovered.state.reserved, 0);
+    assert.equal(recovered.state.searchUsed, 0);
+    assert.equal(recovered.state.searchLimit, searches);
+    assert.equal(r.active.size, 0);
+    assert.deepEqual([decisions.length, chats.length, requests.length], [0, 0, 0]);
+    assert.deepEqual(recovered.events.slice(0, -1), before.events);
+    r.control(id, 'resume');
+    const done = await r.wait(id);
+    assert.equal(done.status, 'completed');
+    assert.equal(done.searchUsed, searches);
+    assert.equal(done.reserved, 0);
+    assert.equal(requests.length, searches);
+    assert.equal(decisions.length, searches || 4);
+    assert.equal(chats.length, searches ? 0 : 4);
+  }
+});
+
+test('並列起動の記録途中でも検索枠を復元し、1件でも判定を送った後は再開しません', async t => {
+  const mission = 'Researcher 2名で Web 検索して公式資料を調査してください。';
+  const {provider, searches} = await fakeProvider();
+  const source = fixture(t, {provider});
+  const save = source.record.bind(source);
+  const checkpoints = new Map<string, Runtime>();
+  t.mock.method(source, 'record', (...args: Parameters<Runtime['record']>) => {
+    save(...args);
+    const [, type, , detail] = args;
+    if (detail?.task === 'R1' && ['start', 'model_call', 'usage'].includes(type) && !checkpoints.has(type))
+      checkpoints.set(type, checkpoint(t, source));
+  });
+  const id = source.start({mission, strategy: 'hierarchical', budget: 1000000, iterations: 1});
+  assert.equal((await source.wait(id)).status, 'completed');
+  const first = expectValue(checkpoints.get('start'));
+  assert.equal(first.read(id).events.filter(e => e.type === 'start').length, 1);
+  assert.equal(first.state(id).searchUsed, 0);
+  assert.equal(first.state(id).status, 'paused');
+  for (const stage of ['model_call', 'usage']) {
+    const r = expectValue(checkpoints.get(stage));
+    const {state, events} = r.read(id);
+    assert.equal(state.status, 'blocked');
+    assert.equal(state.reserved, stage === 'usage' ? 0 : events.at(-2)?.cap);
+    assert.equal(state.cost, stage === 'usage' ? 10 : 0);
+    assert.throws(() => r.control(id, 'resume'));
+  }
+  assert.equal(searches.length, 2);
+  first.control(id, 'resume');
+  assert.equal((await first.wait(id)).status, 'completed');
+  assert.equal(searches.length, 4);
+});

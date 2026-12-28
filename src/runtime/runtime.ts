@@ -34,7 +34,7 @@ import {evaluate} from './evaluation.ts';
 import {releaseUnsent} from './inference.ts';
 import {finishRefinement} from './refinement.ts';
 import {applyChanges, checkSteeredRoles, checkToolChange, offerResearch, resumeReview} from './replan.ts';
-import {advance} from './scheduler.ts';
+import {advance, recoverUnsent} from './scheduler.ts';
 import {LiveTraceBuffer} from './live-trace.ts';
 import {createRun} from './state.ts';
 
@@ -77,6 +77,7 @@ export class Runtime {
     for (const s of this.store.interrupted()) {
       if (!terminal.includes(s.status) && s.status !== 'paused') {
         s.clock = 0;
+        recoverUnsent(this, s);
         s.running = [];
         releaseUnsent(s);
         s.pool = {};
