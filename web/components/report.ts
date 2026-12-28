@@ -6,6 +6,7 @@ import {apiLabel, usd} from '../fleet/observatory.ts';
 import type {Seek} from '../fleet/types.ts';
 import {answerView, downloadLink, researchReport} from './artifacts.ts';
 import {reportCharts} from './visuals.ts';
+import {proseView} from './document-prose.ts';
 
 const eventNo = (n: number) => 'E' + String(n).padStart(3, '0');
 
@@ -252,7 +253,7 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
           section.append(answerView(base, report.brief, {only: part.asset}));
           selected.omit.push(part.asset);
         } else continue;
-      } else if (part.kind === 'text') section.append(make('p', part.body));
+      } else if (part.kind === 'text') section.append(...proseView(part.body));
       else if (part.kind === 'chart') {
         const chart = make('figure', '', 'comparison');
         const max = Math.max(...part.items.map(item => item.value));

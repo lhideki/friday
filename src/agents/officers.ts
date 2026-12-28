@@ -66,6 +66,7 @@ const profiles: Record<string, LanguageProfile> = {
       'note は監査と次の確認事項の短い総括です。document は JSON 文字列で、title、summary、sections を持ちます。' +
       '各 section は heading、sources (提供された deliverables の id の配列)、kind を持ちます。' +
       'kind は text (body)、list (items)、flow (順序に意味のある steps を items に)、table (columns と rows、定性的比較や対応関係)、asset (asset に提供された id) のいずれかです。' +
+      '表は text の body に Markdown を埋め込まず、table の columns と rows に分けます。本文は段落として記述します。' +
       '同じ単位と条件で比較できる実測値が資料に明記されている場合だけ chart (unit と items、各 item は name、value: 資料と同じ十進数の文字列、source: id、quote: 名称・単一の値・単位を含む原文の連続部分) も選べます。換算や推定、定性的な評価の数値化はしないでください。' +
       '読み手と目的に合わせて要点、順序、情報量、表や流れ図、既存の画像・数値グラフの使用を選択してください。' +
       '根拠が不足する場合は明記し、裏付けのない数値・因果・出典・URL・画像を作らないでください。無意味な図表や監査数値の重複を避け、最大8節とします。' +

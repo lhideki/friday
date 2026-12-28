@@ -27,7 +27,7 @@ export function documentEvidence(s: Run, files: Artifacts): DocumentEvidence[] {
   const hasAttachments = !!s.plan.attachments?.length;
   const answer = read<Answer>('answer.json');
   if (
-    s.plan.outputs.includes('answer.json') &&
+    s.plan.tasks.some(task => s.done.includes(task.id) && task.files.includes('answer.json')) &&
     answer &&
     typeof answer.summary === 'string' &&
     Array.isArray(answer.sections)

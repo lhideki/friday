@@ -725,3 +725,9 @@ button.chart-card:hover{border-color:#548481}
 .report-authored .comparison>div{grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto}
 .report-authored .comparison meter{width:100%;min-width:0}
 .report-authored .report-table-wrap table{min-width:0}
+
+/* Qualitative tables embedded in document prose should wrap, not expand the dialog. */
+.prose-table{margin:8px 0;max-width:100%;overflow:auto}
+.prose-table table{width:100%;min-width:360px;border-collapse:collapse;table-layout:fixed}
+.prose-table :is(th,td){white-space:normal;text-align:left;vertical-align:top;overflow-wrap:anywhere;padding:8px 10px}
+.prose-table th{position:static;color:var(--cyan);background:var(--panel)}
