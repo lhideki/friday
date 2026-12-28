@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Runtime} from '../../src/runtime/runtime.ts';
-import {coversReload, requiresReload} from '../../src/tools/verification/criteria.ts';
+import {reloadAssertions, requiresReload} from '../../src/tools/verification/criteria.ts';
 import {counter} from '../fixtures/artifact-fixture.ts';
 import {fakeProvider} from '../fixtures/research-fixture.ts';
 
@@ -47,6 +47,7 @@ test('操作と再読み込みと結果確認が同じ状態で行われる試�
   const source = {op: 'includes', id: '', value: 'storage'};
   const chain = {op: 'continue', id: '', value: ''};
   const criterion = (...steps: typeof original.steps) => ({requirement: original.requirement, steps});
+  const coversReload = (criteria: typeof counter.T3.criteria) => reloadAssertions(criteria).size > 0;
   assert.ok(coversReload([original]));
   assert.ok(coversReload([criterion(click, check), criterion(chain, reload, check)]));
   assert.ok(!coversReload([criterion(click, check), criterion(reload, check)]));
@@ -64,6 +65,97 @@ test('初回操作しか確認しない試験で、再読み込み後の保持�
   assert.ok(s.reports.some(c => !c.ok && c.target === 'T3' && c.name.includes('reload')));
   assert.ok(!chats.some(c => c.task === 'REPORTER'));
   assert.equal(s.reserved, 0);
+});
+
+test('最初から成立する再読み込み後の条件は試験担当に戻し、制作と報告を繰り返しません', async t => {
+  const [click, reload, check] = original.steps;
+  for (const [T2, after] of [
+    [broken, {op: 'visible', id: 'count', value: ''}],
+    [broken, {op: 'visible', id: 'total', value: ''}],
+    [broken, {...check, value: '0'}],
+    [counter.T2, {...check, value: '0'}]
+  ] as const) {
+    const T3 = {criteria: [{...original, steps: [click, check, reload, after]}]};
+    const {provider, chats} = await fakeProvider(undefined, {T2, T3});
+    const r = new Runtime({dir: ':memory:', provider});
+    t.after(() => r.close());
+    const s = await r.wait(r.start({...options, iterations: 1}));
+    assert.equal(s.status, 'limit', after.id);
+    assert.deepEqual(
+      s.reports.filter(c => !c.ok).map(c => c.target),
+      ['T3']
+    );
+    assert.ok(s.reports.some(c => !c.ok && c.name.includes('操作前')));
+    assert.equal(chats.filter(c => c.task === 'T2').length, 1);
+    assert.ok(!chats.some(c => c.task === 'REPORTER'));
+    assert.ok(!s.reserved && s.cost <= options.budget);
+  }
+});
+
+test('次の試験に引き継いだ値と、一度変更して初期値に戻した状態を検証できます', async t => {
+  const [click, reload, check] = original.steps;
+  const button = {op: 'visible', id: 'count', value: ''};
+  const chain = {op: 'continue', id: '', value: ''};
+  const toggle = {content: counter.T2.content.replace('localStorage.n=++n', 'localStorage.n=n=1-n')};
+  for (const [T2, criteria] of [
+    [
+      counter.T2,
+      [
+        {...original, steps: [click, check]},
+        {...original, steps: [chain, reload, button, check]}
+      ]
+    ],
+    [toggle, [{...original, steps: [click, reload, check, click, reload, {...check, value: '0'}]}]]
+  ] as const) {
+    const {provider, chats} = await fakeProvider(undefined, {T2, T3: {criteria}});
+    const r = new Runtime({dir: ':memory:', provider});
+    t.after(() => r.close());
+    const s = await r.wait(r.start({...options, iterations: 1}));
+    assert.equal(s.status, 'completed');
+    assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
+    assert.equal(s.reserved, 0);
+  }
+});
+
+test('初期値を期待する誤った試験とその続きは、試験の修正だけで再検査します', async t => {
+  const [click, reload, check] = original.steps;
+  const criteria = [
+    {...original, steps: [click, check, reload, {...check, value: '0'}]},
+    {
+      ...original,
+      steps: [
+        {op: 'continue', id: '', value: ''},
+        {op: 'visible', id: 'count', value: ''}
+      ]
+    }
+  ];
+  const {provider, chats} = await fakeProvider();
+  const complete = provider.complete;
+  let first = true;
+  provider.complete = async req => {
+    const result = await complete(req);
+    if (req.task !== 'T3' || !first) return result;
+    first = false;
+    return {...result, text: JSON.stringify({criteria})};
+  };
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(r.start({...options, iterations: 2}));
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(
+    r
+      .read(s.id)
+      .events.filter(e => e.type === 'retry')
+      .map(e => e.targets),
+    [['T3']]
+  );
+  assert.deepEqual(
+    chats.filter(c => c.task === 'T3').map(c => c.effort),
+    ['none', 'low']
+  );
+  assert.equal(chats.filter(c => c.task === 'T2').length, 1);
+  assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
+  assert.ok(!s.reserved && s.cost <= options.budget);
 });
 
 test('同じ文の別の制約を否定しても、保持要件に必要な手順は省略できません', async t => {

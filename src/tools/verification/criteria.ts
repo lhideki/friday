@@ -59,21 +59,30 @@ export function requiresReload(mission: string) {
   return false;
 }
 
-export function coversReload(criteria: Criterion[]) {
+export function reloadAssertions(criteria: Criterion[]) {
+  const assertions = new Map<Criterion, Step[]>();
+  let start = criteria[0];
   let changed = false;
   let reloaded = false;
   for (const criterion of criteria) {
     // Match the runner's storage reset between independent tests.
-    if (criterion.steps[0]?.op !== 'continue') changed = reloaded = false;
+    if (criterion.steps[0]?.op !== 'continue') {
+      start = criterion;
+      changed = reloaded = false;
+    }
     for (const step of criterion.steps) {
       if (action(step)) {
         changed = true;
         reloaded = false;
       } else if (step.op === 'reload') reloaded = changed;
-      else if (reloaded && expectation(step) && !sourceCheck(step)) return true;
+      else if (reloaded && expectation(step) && !sourceCheck(step)) {
+        const checks = assertions.get(start) ?? [];
+        checks.push(step);
+        assertions.set(start, checks);
+      }
     }
   }
-  return false;
+  return assertions;
 }
 
 const step = z
