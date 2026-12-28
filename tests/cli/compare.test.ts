@@ -4,8 +4,11 @@ import {mkdtempDisposableSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import test from 'node:test';
-import {comparisonCosts} from '../../src/cli/compare.ts';
+import {comparisonCosts, trialConditions} from '../../src/cli/compare.ts';
 import type {Snapshot} from '../../src/contracts/index.ts';
+import {Runtime} from '../../src/runtime/runtime.ts';
+import {initialEstimate} from '../../src/shared/metrics.ts';
+import {fakeProvider} from '../fixtures/research-fixture.ts';
 
 test('compare の3構成・各2回で、検索料を含む総額と費用の内訳が各実行の監査に一致します', t => {
   const dir = mkdtempDisposableSync(join(tmpdir(), 'friday-compare-'));
@@ -29,6 +32,13 @@ test('compare の3構成・各2回で、検索料を含む総額と費用の内�
     const usage = events.filter(e => e.type === 'usage');
     const tools = usage.reduce((n, e) => n + (e.toolCost ?? 0), 0);
     assert.ok(tools > 0);
+    assert.equal(row.strategy, state.plan.resolved);
+    assert.equal(row.execution, 'mock');
+    assert.equal(row.recipe.searches, state.plan.searches);
+    assert.equal(row.recipe.delivery, 'research');
+    assert.deepEqual(row.recipe.reporter, {contract: null, authored: false});
+    assert.equal(row.recipe.usage.length, usage.filter(e => e.model !== 'code').length);
+
     assert.equal(row.estimatedUSD, state.cost / 1e6);
     assert.equal(row.inferenceUSD, (state.cost - tools) / 1e6);
     assert.equal(row.toolUSD, tools / 1e6);
@@ -36,6 +46,9 @@ test('compare の3構成・各2回で、検索料を含む総額と費用の内�
   }
   for (const group of report) {
     const first = results.find((r: {mode: string}) => r.mode === group.mode);
+    assert.equal(group.strategy, group.mode === 'single' ? 'single' : 'hierarchical');
+    assert.equal(group.execution, 'mock');
+    assert.equal(group.status, 'completed');
     assert.equal(group.passed, 2);
     assert.equal(group.costPerSuccess, first.estimatedUSD);
     assert.equal(group.inferencePerSuccess, first.inferenceUSD);
@@ -56,4 +69,162 @@ test('成功単価は失敗分も含め、未精算や成功なしの場合は�
   assert.deepEqual(comparisonCosts([failed]), {passed: 0, ...missing});
   assert.deepEqual(comparisonCosts([ok, {...failed, unsettled: 1}]), {passed: 1, ...missing});
   assert.equal(comparisonCosts([ok]).toolPerSuccess, 0);
+});
+
+test('compare は割当方式と実際の戦略を分け、本文を作らない実行を成果の達成と区別します', t => {
+  const dir = mkdtempDisposableSync(join(tmpdir(), 'friday-compare-solo-'));
+  t.after(() => dir.remove());
+  const stdout = execFileSync(
+    process.execPath,
+    [resolve('src/cli/cli.ts'), 'compare', '--mock', '簡単な案内を作ってください。'],
+    {
+      cwd: dir.path,
+      env: {},
+      encoding: 'utf8'
+    }
+  );
+  const folder = join(dir.path, 'output');
+  const files = readdirSync(folder).filter(name => name.startsWith('compare-'));
+  assert.equal(files.length, 1);
+  const {scope, results, report} = JSON.parse(readFileSync(join(folder, files[0]), 'utf8'));
+  assert.match(stdout, /strategy/);
+  assert.match(stdout, /preview/);
+  assert.match(stdout, /すべて同じ編成/);
+  assert.match(stdout, /成果物を生成しません/);
+  assert.match(scope, /完了率/);
+  assert.match(scope, /品質/);
+  assert.deepEqual(
+    report.map((group: {mode: string}) => group.mode),
+    ['single', 'uniform', 'fleet']
+  );
+  for (const group of report) {
+    assert.equal(group.strategy, 'single');
+    assert.equal(group.execution, 'preview');
+    assert.equal(group.runs, 2);
+    assert.equal(group.successRate, 1);
+  }
+  assert.equal(results.length, 6);
+  for (const row of results) {
+    const {state, events}: Snapshot = JSON.parse(readFileSync(join(folder, row.id, 'audit.json'), 'utf8'));
+    const {plan} = state;
+    assert.equal(row.strategy, plan.resolved);
+    assert.equal(row.strategy, 'single');
+    assert.equal(plan.delivery.previewOnly, true);
+    assert.equal(row.execution, 'preview');
+    assert.equal(row.recipe.requestedStrategy, 'auto');
+    assert.equal(row.recipe.suggestedStrategy, plan.suggestedStrategy);
+    assert.equal(row.recipe.fault, true);
+    assert.equal(row.recipe.decisions, plan.config.decisions);
+    assert.equal(row.recipe.allowJoins, false);
+    assert.deepEqual(row.recipe.category, plan.category);
+    assert.equal(row.recipe.delivery, plan.delivery.kind);
+    assert.equal(row.recipe.taxonomyVersion, plan.taxonomyVersion);
+    assert.equal(row.recipe.catalogVersion, plan.catalog.version);
+    assert.equal(row.recipe.budgetUSD, plan.config.budget / 1e6);
+    assert.equal(row.recipe.seconds, plan.config.seconds);
+    assert.equal(row.recipe.iterations, plan.config.iterations);
+    const actual = events.filter(e => e.type === 'usage' && e.model !== 'code');
+    assert.equal(row.recipe.usage.length, actual.length);
+    assert.ok(actual.some(e => e.iteration === 2));
+    for (const [i, e] of actual.entries()) {
+      assert.deepEqual(row.recipe.usage[i], {
+        seq: e.seq,
+        rev: e.rev,
+        iteration: e.iteration,
+        task: e.task ?? null,
+        instance: e.instance ?? null,
+        purpose: e.purpose ?? null,
+        api: e.api ?? null,
+        system: e.system ?? null,
+        model: e.model ?? null,
+        effort: e.effort ?? null
+      });
+    }
+  }
+});
+
+test('実行条件ではローカル計算と制作の模擬実行を分け、予算停止時に未実施の生成を数えません', async t => {
+  const r = new Runtime({dir: ':memory:', pace: 0});
+  t.after(() => r.close());
+  const local = await r.wait(
+    r.start({mission: '文章の文字数と頻出語を調べてください。\n原文：sample sample text', budget: 0})
+  );
+  assert.equal(local.status, 'completed');
+  const calc = trialConditions(r.read(local.id));
+  assert.equal(calc.execution, 'local');
+  assert.equal(calc.recipe.catalogVersion, null);
+  assert.deepEqual(calc.recipe.usage, []);
+  assert.ok(!JSON.stringify(calc).includes('sample'));
+  const simulation = await r.wait(
+    r.start({mission: 'カウンターアプリを作ってください。', budget: 50000, iterations: 3})
+  );
+  assert.equal(simulation.status, 'completed');
+  assert.equal(trialConditions(r.read(simulation.id)).execution, 'simulation');
+
+  const {provider, chats, decisions} = await fakeProvider();
+  const limited = new Runtime({dir: ':memory:', provider, pace: 0});
+  t.after(() => limited.close());
+  const s = await limited.wait(
+    limited.start({mission: '簡単な案内を作ってください。', budget: 30000, languageRoles: true, iterations: 1})
+  );
+  assert.equal(s.status, 'limit');
+  assert.equal(chats.length, 0);
+  assert.ok(decisions.length > 0);
+  const {recipe, execution} = trialConditions(limited.read(s.id));
+  assert.equal(execution, 'live');
+  assert.equal(recipe.budgetUSD, 0.03);
+  assert.equal(recipe.usage.length, decisions.length);
+  assert.ok(recipe.usage.every(u => u.purpose === 'decision'));
+});
+
+test('比較で Reporter の執筆契約と、実際に採用された報告書を区別します', async t => {
+  const report = JSON.stringify({
+    title: '調査結果',
+    summary: '確認できた内容です。',
+    sections: [{kind: 'text', heading: '資料', body: '公開資料の内容を確認しました。', sources: ['research-1']}]
+  });
+  for (const [budget, document, contract, authored] of [
+    [500000, report, 'checkpoint', false],
+    [1000000, report, 'document', true],
+    [1000000, '', 'document', false]
+  ] as const) {
+    const {provider, chats} = await fakeProvider(undefined, {REPORTER: {note: '確認しました。', document}});
+    const r = new Runtime({dir: ':memory:', pace: 0, provider});
+    t.after(() => r.close());
+    const s = await r.wait(
+      r.start({mission: 'Web 検索で調査', budget, mode: 'single', iterations: 1, languageRoles: true})
+    );
+    assert.equal(s.status, 'completed');
+    const call = chats.find(c => c.task === 'REPORTER');
+    assert.ok(call);
+    assert.equal(!!call.schema.properties.document, contract === 'document');
+    const {recipe} = trialConditions(r.read(s.id));
+    assert.deepEqual(recipe.reporter, {contract, authored});
+    assert.ok(!JSON.stringify(recipe).includes('公開資料の内容'));
+  }
+});
+
+test('比較は初回推定に使った候補実績の有無を残し、精算額や次の割当と混同しません', async t => {
+  const {provider} = await fakeProvider();
+  const r = new Runtime({dir: ':memory:', provider, pace: 0});
+  t.after(() => r.close());
+  const input = {mission: 'Web 検索で調査', mode: 'single', iterations: 1, languageRoles: true};
+  for (const [budget, observed] of [
+    [1000000, false],
+    [30000, true]
+  ] as const) {
+    const options = {...input, budget};
+    const preview = r.preview(options);
+    const s = await r.wait(r.start(options));
+    const audit = r.read(s.id);
+    const {recipe} = trialConditions(audit);
+    assert.deepEqual(recipe.initial, {
+      strategy: preview.resolved,
+      estimateUSD: initialEstimate(preview) / 1e6,
+      hasRankingSamples: observed
+    });
+    assert.notEqual(recipe.initial?.estimateUSD, s.cost / 1e6);
+    assert.equal(s.status, observed ? 'limit' : 'completed');
+    assert.equal(trialConditions({...audit, events: []}).recipe.initial, null);
+  }
 });
