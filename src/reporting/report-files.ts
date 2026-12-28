@@ -83,9 +83,16 @@ function retainedVersion(db: DatabaseSync, report: Report, message?: string): Re
   if (format === 'text' && !outputs.some(o => o.name === 'answer.json' && o.iteration === iteration)) return;
   const code = message?.match(/\bHTTP [45]\d{2}\b/)?.[0];
   const objective = reports.find(r => r.objective)?.objective;
+  const preview =
+    (format === 'file' || format === 'app') &&
+    event.files?.includes('preview.png') &&
+    !!db
+      .prepare("SELECT 1 FROM artifacts WHERE run=? AND rev=? AND iteration=? AND name='preview.png'")
+      .get(id, rev, iteration);
   return {
     source: Number(proof.seq),
     iteration,
+    ...(preview ? {preview: true} : {}),
     format,
     kind,
     downloads,

@@ -188,6 +188,10 @@ export function roleChart(rows: Metrics['roles'], mode: Mode = 'dark') {
     items = rows.toSorted((a, b) => b.cost - a.cost);
   const max = Math.max(1, items[0].cost);
   const labels = items.map(r => roleLabel(r.role) + ' ' + money(r.cost));
+  const paper = mode === 'paper',
+    width = paper ? 660 : 318,
+    left = paper ? 195 : 106,
+    span = paper ? 340 : 117;
   const pitch = 31,
     height = Math.max(100, items.length * pitch + 6);
   const bars = items
@@ -196,13 +200,13 @@ export function roleChart(rows: Metrics['roles'], mode: Mode = 'dark') {
       return (
         text(0, y + 11, role, c.ink, 11, 'start', 600) +
         text(0, y + 24, roleName(role), c.muted, 10) +
-        rect(106, y + 9, 117, 11, c.grid) +
-        rect(106, y + 9, (117 * cost) / max, 11, i ? c.blue : c.fill) +
-        text(316, y + 19, money(cost), c.ink, 12, 'end', 600)
+        rect(left, y + 9, span, 11, c.grid) +
+        rect(left, y + 9, (span * cost) / max, 11, i ? c.blue : c.fill) +
+        text(width - 2, y + 19, money(cost), c.ink, 12, 'end', 600)
       );
     })
     .join('');
-  return chart(318, height, '役割別費用。' + labels.join('、'), bars);
+  return chart(width, height, '役割別費用。' + labels.join('、'), bars);
 }
 
 export function testChart(tests: Metrics['tests'], mode: Mode = 'dark') {

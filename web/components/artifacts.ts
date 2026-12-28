@@ -1,4 +1,5 @@
 import type {Answer, Brief, Research} from '../../src/contracts/index.ts';
+import {answerLayout} from '../../src/shared/report-layout.ts';
 import {link, make} from '../dom.ts';
 import {fileUrl} from '../fleet/observatory.ts';
 import type {Artifact} from '../fleet/types.ts';
@@ -80,45 +81,58 @@ export function answerView(base: string, {kind, file, downloads = []}: Pick<Brie
       if (answer.notice) body.append(make('p', answer.notice, 'warn'));
       if (answer.simulated && !answer.previewOnly && !answer.convert)
         body.append(make('small', 'モックで作成した下書きです。外部の事実確認は行っていません。', 'dim'));
-      if (!answer.tableBody)
-        for (const {heading, body: text} of answer.sections) body.append(make('h4', heading), make('p', text));
-      const content = answer.table ?? answer.preview;
-      if (!content) return;
-      if (answer.preview)
-        body.append(make('h4', 'データの先頭 ' + content.rows.length + ' 行(全 ' + answer.preview.count + ' 行)'));
-      if (answer.comparison) {
-        const {title, items} = answer.comparison;
-        const chart = make('figure', '', 'comparison');
-        chart.append(make('figcaption', title));
-        for (const {name, value} of items) {
-          const line = make('div');
-          const meter = make('meter');
-          meter.max = answer.comparison.scale ?? Math.max(1, ...items.map(item => item.value));
-          meter.value = value;
-          meter.setAttribute('aria-label', name);
-          line.append(make('span', name), meter, make('b', value.toLocaleString('ja-JP', {maximumFractionDigits: 6})));
-          chart.append(line);
+      for (const part of answerLayout(answer)) {
+        if (part === 'prose') {
+          const prose = make('section', '', 'answer-prose');
+          for (const {heading, body: text} of answer.sections) prose.append(make('h4', heading), make('p', text));
+          body.append(prose);
+          continue;
         }
-        body.append(chart);
+        if (part === 'comparison') {
+          const {title, items, scale} = answer.comparison!;
+          const chart = make('figure', '', 'comparison');
+          chart.append(make('figcaption', title));
+          for (const {name, value} of items) {
+            const line = make('div');
+            const meter = make('meter');
+            meter.max = scale ?? Math.max(...items.map(item => item.value), Number.EPSILON);
+            meter.value = value;
+            meter.setAttribute('aria-label', name);
+            line.append(
+              make('span', name),
+              meter,
+              make('b', value.toLocaleString('ja-JP', {maximumFractionDigits: 6}))
+            );
+            chart.append(line);
+          }
+          body.append(chart);
+          continue;
+        }
+        const content = part === 'table' ? answer.table! : answer.preview!;
+        const heading =
+          part === 'table'
+            ? (answer.table?.title ?? '集計結果の表')
+            : 'データの先頭 ' + content.rows.length + ' 行(全 ' + answer.preview!.count + ' 行)';
+        body.append(make('h4', heading));
+        const wrap = make('div', '', 'answer-table');
+        wrap.tabIndex = 0;
+        wrap.setAttribute('aria-label', heading);
+        const table = make('table'),
+          head = table.createTHead().insertRow();
+        for (const column of content.columns) {
+          const cell = make('th', column);
+          cell.scope = 'col';
+          head.append(cell);
+        }
+        const rows = table.createTBody();
+        for (const values of content.rows) {
+          const row = rows.insertRow();
+          for (const value of values) row.insertCell().textContent = value;
+        }
+        wrap.append(table);
+        body.append(wrap);
+        if (part === 'table' && answer.table?.note) body.append(make('small', answer.table.note, 'dim'));
       }
-      const wrap = make('div', '', 'answer-table');
-      wrap.tabIndex = 0;
-      wrap.setAttribute('aria-label', answer.table?.title ?? (answer.preview ? '出力内容の表' : '集計結果の表'));
-      const table = make('table'),
-        head = table.createTHead().insertRow();
-      for (const column of content.columns) {
-        const cell = make('th', column);
-        cell.scope = 'col';
-        head.append(cell);
-      }
-      const rows = table.createTBody();
-      for (const values of content.rows) {
-        const row = rows.insertRow();
-        for (const value of values) row.insertCell().textContent = value;
-      }
-      wrap.append(table);
-      body.append(wrap);
-      if (answer.table?.note) body.append(make('small', answer.table?.note, 'dim'));
     })
     .catch(() => {
       body.textContent = '回答を取得できませんでした。';

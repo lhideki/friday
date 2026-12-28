@@ -3,6 +3,7 @@ import {costChart, fundingLabel, ratingChart, roleChart, testChart} from '../sha
 import {escapeMarkdown} from '../shared/markup.ts';
 import {apiNames, ratingRows, money as usd} from '../shared/metrics.ts';
 import {roleLabel} from '../shared/roles.ts';
+import {answerLayout, reportLayout, type ReportPart} from '../shared/report-layout.ts';
 import {briefFor} from './report-content.ts';
 
 type TextBlock = {kind: 'text'; value: string; style: string};
@@ -195,31 +196,43 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
     const blocks = [text(answer.summary)];
     if (answer.simulated && !answer.previewOnly && !answer.convert)
       blocks.push(text('モックで作成した下書きです。外部の事実確認は行っていません。', 'note'));
-    if (!answer.tableBody)
-      for (const section of answer.sections) blocks.push(text(section.heading, 'heading'), text(section.body));
     add('answer-body', answer.title, ...blocks);
-    if (answer.preview) {
-      const {rows, columns, count} = answer.preview;
-      add('data', 'データの先頭 ' + rows.length + ' 行(全 ' + count + ' 行)', table(columns, rows));
+    for (const part of answerLayout(answer)) {
+      if (part === 'prose') {
+        add(
+          'answer-detail',
+          '結果の説明',
+          ...answer.sections.flatMap(section => [text(section.heading, 'heading'), text(section.body)])
+        );
+      } else if (part === 'preview') {
+        const {rows, columns, count} = answer.preview!;
+        add('data', 'データの先頭 ' + rows.length + ' 行(全 ' + count + ' 行)', table(columns, rows));
+      } else if (part === 'comparison') {
+        add('data', answer.comparison!.title, comparisonChart(answer.comparison!));
+      } else {
+        const {title, columns, rows, note} = answer.table!;
+        add(
+          'data',
+          title ?? '集計表',
+          table(columns, rows),
+          text(note ?? '件数は空欄を除いた値です。小数は第6位まで表示します。', 'note')
+        );
+      }
     }
-    if (answer.table)
-      add(
-        'data',
-        answer.table.title ?? '集計表',
-        ...(answer.comparison ? [comparisonChart(answer.comparison)] : []),
-        table(answer.table.columns, answer.table.rows),
-        text(answer.table.note ?? '件数は空欄を除いた値です。小数は第6位まで表示します。', 'note')
-      );
   }
-  const picture =
-    ((complete && brief.preview) || report.retained?.format === 'file' || report.retained?.format === 'app') &&
-    previewImage(files['preview.png']);
-  const mobile = picture && brief.mobile && previewImage(files['mobile.png']);
+  const picture = ((complete && brief.preview) || report.retained?.preview) && previewImage(files['preview.png']);
+  const mobile = picture && !report.retained && brief.mobile && previewImage(files['mobile.png']);
   if (picture)
     add(
       'screen',
-      '完成した画面',
-      figure('PC での表示です。内容は試験用データです。', picture, 'screen'),
+      report.retained ? '直前の合格版の画面 · 反復 ' + report.retained.iteration : '完成した画面',
+      figure(
+        report.retained
+          ? '反復 ' + report.retained.iteration + ' の検査済み画面です。現在の反復の成果物ではありません。'
+          : 'PC での表示です。内容は試験用データです。',
+        picture,
+        'screen'
+      ),
       ...(mobile
         ? [
             figure(
@@ -239,15 +252,31 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
     table(['確認したこと', '合格 / 全件', '結果'], brief.rows),
     ...brief.changes.map(line => text(line, 'change'))
   );
-  const tests =
-    report.local && report.metrics?.tests?.length === 1 ? undefined : testChart(report.metrics?.tests, 'paper');
+  const checkHistory = report.metrics?.tests ?? [];
+  const singleCheck = checkHistory.length === 1 && brief.rows.length ? checkHistory[0] : undefined;
+  const tests = singleCheck ? undefined : testChart(checkHistory, 'paper');
   const ratings = ratingRows(report);
   const scores = ratingChart(ratings, 'paper');
-  if (tests || scores)
+  if (tests || scores || singleCheck)
     add(
       'quality',
       '検査と改善の結果',
       ...(tests ? [graphic(tests, 'tests')] : []),
+      ...(singleCheck
+        ? [
+            text(
+              '反復 ' +
+                singleCheck.iteration +
+                ' · ' +
+                singleCheck.passed +
+                ' / ' +
+                singleCheck.total +
+                ' 件合格(' +
+                source(singleCheck.seq) +
+                ')'
+            )
+          ]
+        : []),
       ...(scores ? [graphic(scores, 'ratings')] : [])
     );
   const details = [];
@@ -359,6 +388,25 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
     );
   if (o.interventions.length)
     add('funding', '予算への介入', ...o.interventions.map(e => text(source(e.source) + '　' + e.text)));
+  const layout = reportLayout(report);
+  const sectionParts: Record<string, ReportPart> = {
+    'answer-body': 'result',
+    'answer-detail': 'result',
+    data: 'result',
+    retained: 'result',
+    screen: 'result',
+    guide: 'result',
+    screens: 'comparison',
+    checks: 'checks',
+    quality: 'quality',
+    observations: 'quality',
+    research: 'research',
+    notes: 'notes',
+    opinions: 'opinions'
+  };
+  sections.sort(
+    (a, b) => layout.parts.indexOf(sectionParts[a.id] ?? 'audit') - layout.parts.indexOf(sectionParts[b.id] ?? 'audit')
+  );
   const stamp = source(report.seq) + ' / 仕様 v' + report.rev + ' / 反復 ' + report.iteration;
   return {
     title: brief.scope,
@@ -375,6 +423,7 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
     strategy: report.strategy,
     live: report.live,
     local: report.local,
+    layout: layout.kind,
     sections
   };
 }
@@ -428,7 +477,7 @@ export function markdown(report: Report, files: Artifacts = {}, options: {relati
           lines.push(
             item.style === 'question'
               ? '**' + esc(item.value) + '**'
-              : section.id === 'answer-body' && item.style === 'body'
+              : ['answer-body', 'answer-detail'].includes(section.id) && item.style === 'body'
                 ? item.value.split('\n').map(esc).join('  \n')
                 : esc(item.value)
           );

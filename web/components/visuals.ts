@@ -303,7 +303,17 @@ export function reportCharts(report: Report, seek: Seek) {
   const quality = make('div', '', 'chart-grid quality-grid');
   const tests = testChart(metrics?.tests);
   if (tests) {
-    const test = card('反復ごとの合格数', tests, '固定検査と利用者評価を合計しています。緑色が合格、橙色が未達です。');
+    const history = metrics.tests ?? [];
+    // A single check already has an exact value in the results table.
+    // Keep its replay link without drawing an oversized one-bar chart.
+    const test =
+      history.length === 1 && report.brief?.rows.length
+        ? make('section', '', 'chart-card report-test-single')
+        : card('反復ごとの合格数', tests, '固定検査と利用者評価を合計しています。緑色が合格、橙色が未達です。');
+    if (test.classList.contains('report-test-single')) {
+      const row = history[0];
+      test.append(make('strong', '反復 ' + row.iteration + ' · ' + row.passed + ' / ' + row.total + ' 件合格'));
+    }
     const links = make('div', '', 'test-links');
     for (const row of metrics.tests ?? []) {
       const button = make('button', '反復 ' + row.iteration + ' の検査 ↗', 'small');

@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.5;font-va
 th,td{padding:6px 10px;text-align:left;border-bottom:1px solid #d1dfe5}
 th{color:white;background:#203a51;font-weight:500}
 tbody tr:nth-child(even){background:#f0f5f8}
-tr,figure,section:not(.research):not(.funding):not(.repairs):not(.answer-body):not(.data){break-inside:avoid}
+tr,figure,section:not(.research):not(.funding):not(.repairs):not(.answer-body):not(.data):not(.answer-detail):not(.cost):not(.opinions):not(.observations){break-inside:avoid}
 .data table{font-size:11px}
 .data caption{margin:10px 0 4px;text-align:left;color:#475f72;font-weight:600;break-after:avoid}
 .data th,.data td{padding:4px 6px;text-align:right}
@@ -87,3 +87,14 @@ figure.comparison figcaption{font-size:12px;color:#29465c;margin-top:5px}
 .screens figure:last-of-type{align-items:flex-start}
 .screens figcaption{width:196px;font-size:12px;font-weight:600}
 .screens figure:last-of-type figcaption{color:#08766b}
+
+/* Structured result first; long evidence stays readable rather than shrinking. */
+.answer-detail p.heading{font-size:14px;color:#08665a;margin:8px 0 2px}
+.layout-visual figure.screen img{max-height:420px;width:auto;max-width:100%}
+.layout-visual .screen:has(figure.mobile) img{width:100%;max-height:none}
+.cost{display:block;break-inside:auto}
+.cost figure.roles img{width:100%;max-height:none;height:auto}
+.cost figure.trend img{max-height:130px;width:min(100%,420px)}
+.cost figure.roles,.cost figure.trend{margin:8px 0;break-inside:avoid}
+.cost thead{display:table-header-group}
+.data figure.comparison figcaption{display:none}
