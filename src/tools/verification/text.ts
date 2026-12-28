@@ -9,7 +9,7 @@ import type {
   Rating,
   Section
 } from '../../contracts/index.ts';
-import {missionParts} from '../../planning/mission.ts';
+import {missionParts, requiredPhrases} from '../../planning/mission.ts';
 import {answerMarkdown} from '../../workflows/writing.ts';
 import {comparisonFor, csvFor, summarizeTables} from '../computation/tabular.ts';
 import {outputChecks} from '../computation/result.ts';
@@ -88,6 +88,24 @@ export function textChecks(
     });
   }
   check('回答と Markdown が一致します', answerMarkdown(answer) === files['answer.md']);
+  const draft = JSON.parse(files['draft.json']).sections as Section[];
+  if (!delivery.file && !delivery.previewOnly && !answer.simulated && ['general', 'document'].includes(kind)) {
+    const phrases = requiredPhrases(mission);
+    if (phrases.length) {
+      const fields = [answer.title, answer.summary, ...answer.sections.flatMap(s => [s.heading, s.body])];
+      const missing = phrases.filter(value => !fields.some(field => field.includes(value)));
+      // The writer sees the original request, the editor only a masked copy
+      // and prior work. Do not echo any requested phrase in public feedback.
+      if (missing.some(value => !draft.some(s => s.heading.includes(value) || s.body.includes(value))))
+        check('回答に不足した必須語句を原稿に含めてください', false, 'T2');
+      check(
+        missing.length
+          ? '回答に必須語句が不足しています。原稿と照合してください'
+          : '回答に指定された必須語句がすべて含まれています',
+        !missing.length
+      );
+    }
+  }
   if (
     measureCoverage &&
     !delivery.file &&
@@ -103,7 +121,7 @@ export function textChecks(
   const findings: Findings = JSON.parse(files['findings.json']);
   check(
     '原稿の各節に内容があります',
-    (JSON.parse(files['draft.json']).sections as Section[]).every(s => s.body.trim()),
+    draft.every(s => s.body.trim()),
     'T2'
   );
   check(
