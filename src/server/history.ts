@@ -69,6 +69,7 @@ export function historyRoutes(runtime: Runtime) {
     )
       return reply(200, {unchanged: true, ...updates});
     const result = runtime.read(id, after);
+    delete result.state.finalReview?.candidate;
     if (charges.count) result.questionUsage = charges;
     // Show the verified brief for completed runs from before the
     // report UI upgrade. Leave their persisted events and audit intact.

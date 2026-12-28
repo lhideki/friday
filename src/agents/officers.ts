@@ -127,7 +127,7 @@ export function officerQuotes(
 ): OfficerQuote[] {
   const router = decisions ? routerQuote(catalog, mission, approved) : undefined;
   const assessors = Object.keys(profiles).flatMap(role => {
-    const previous = approved?.find(item => item.role === role);
+    const previous = approved?.find(item => !item.reading && item.role === role);
     if (approved && !previous) return [];
     const policy = rolePolicy(catalog, role);
     const options = {
@@ -181,8 +181,14 @@ export function fitVerifier(mission: string, catalog: Catalog, officers: Officer
 
 // Optional joins and extra iterations must leave the approved assessment
 // and final report affordable. Release each allowance once it has settled.
+export function officerPending(s: Run, o: OfficerQuote) {
+  if (o.reading) return s.finalReview?.[o.reading.target]?.verdict !== 'clear';
+  if (o.role === 'Reporter' && s.finalReview?.candidate) return false;
+  return !s.officerNotes?.[o.role];
+}
+
 export function officerReserve(s: Run) {
-  return (s.plan.officers ?? []).reduce((sum, o) => sum + (s.officerNotes?.[o.role] ? 0 : o.ceiling), 0);
+  return (s.plan.officers ?? []).reduce((sum, o) => sum + (officerPending(s, o) ? o.ceiling : 0), 0);
 }
 
 function evidence(s: Run, role: string) {
@@ -252,8 +258,8 @@ function evidence(s: Run, role: string) {
 // A role has one approved assessment per mission. Neither its free text nor
 // its suggested priority can change the ledger, evidence or available tools.
 export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
-  const spec = s.plan.officers?.find(o => o.role === role);
-  if (!spec || s.officerNotes?.[role] || s.status !== 'running') return;
+  const spec = s.plan.officers?.find(o => !o.reading && o.role === role);
+  if (!spec || !officerPending(s, spec) || s.status !== 'running') return;
   const notes = (s.officerNotes ??= {});
   const {config, catalog} = s.plan;
   const agent = role.toLowerCase(),
@@ -284,6 +290,10 @@ export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
   if (s.cost + s.reserved + job.ceiling > workBudget(s) || limit <= 0)
     return skip('残予算または残り時間が不足するため、記録に基づく結果を表示します。');
   const context: OfficerContext = evidence(s, role);
+  if (role === 'Reporter' && s.finalReview?.correction?.target === 'report')
+    context.issues = [
+      '前回の報告書への指摘です。' + s.finalReview.correction.reason + '。根拠と照合し、修正してください。'
+    ];
   if (role === 'Reporter' && spec.document)
     context.deliverables = documentEvidence(s, runtime.files(s.id, s.rev, s.iteration));
   const consulted = await consultModel(runtime, s, job, context, data => {
@@ -299,10 +309,19 @@ export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
       note = '数量は元の記録を確認してください。';
     if (role === 'Reporter' && spec.document && !document)
       note = line(note + ' 報告書の構成を確認できないため、検証済みの記録から報告書を作成します。', 400);
-    notes[role] = {role, model, rev: s.rev, iteration: s.iteration, note, priority, ...(document ? {document} : {})};
+    const opinion = {role, model, rev: s.rev, iteration: s.iteration, note, priority, ...(document ? {document} : {})};
+    // Keep the candidate private until the reading of this exact version
+    // clears. An earlier event must never become a second published report.
+    if (role === 'Reporter' && s.finalReview) {
+      s.finalReview.candidate = {...opinion, source: s.id + '-' + (s.seq + 1)};
+      runtime.record(s, 'report_candidate', '報告書の候補を受け取りました。', {agent, role, task, batch});
+      return;
+    }
+    notes[role] = opinion;
     runtime.record(s, 'role_opinion', note, {agent, role, task, batch, opinion: notes[role]});
   });
-  if (!consulted && s.status === 'running') skip('所見を確認できないため、検証済みの記録を使用します。');
+  if (!consulted && (s.status === 'running' || (s.status === 'pausing' && s.finalReview)))
+    skip('所見を確認できないため、検証済みの記録を使用します。');
 }
 
 // Only invoke a job whose complete quote the caller has already checked.
@@ -326,6 +345,7 @@ export async function consultModel(
   runtime.aborters.set(s.id, controller);
   const timer = setTimeout(() => controller.abort(), limit);
   let pending = false;
+  const reading = ['READANSWER', 'READREPORT', 'REPORTER'].includes(task) ? s.finalReview : undefined;
   const measured: (Usage & CallMeta)[] = [];
   try {
     const data = await runLanguage(runtime.provider, job, {
@@ -344,6 +364,9 @@ export async function consultModel(
       settle(meta, usage) {
         pending = false;
         measured.push({...meta, ...usage});
+        // Usage is durable before the output can be validated. A crash in
+        // this interval must not buy the same reading or candidate twice.
+        if (reading) reading.awaitingResult = true;
         runtime.settle(s, {...meta, batch}, usage, meta.cap);
       },
       skip(meta: CallMeta) {
@@ -352,6 +375,7 @@ export async function consultModel(
         runtime.record(s, 'decision_skipped', '判定 API が利用できないため生成のみ行います。', {...meta, batch});
       }
     });
+    delete reading?.awaitingResult;
     if (String(s.status) === 'cancelled') return false;
     accept(data);
     valid = true;
@@ -377,6 +401,7 @@ export async function consultModel(
       );
     }
   } finally {
+    delete reading?.awaitingResult;
     clearTimeout(timer);
     runtime.aborters.delete(s.id);
     if (!controller.signal.aborted) runtime.observations.language(s.id, catalog, batch, measured, valid);

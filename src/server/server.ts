@@ -8,6 +8,7 @@ import {attachmentLimits} from '../planning/attachments.ts';
 import {sample} from '../planning/scope.ts';
 import {answerWithLanguage} from '../reporting/report-questions.ts';
 import {Runtime} from '../runtime/runtime.ts';
+import {reviewConsent} from '../runtime/consultations.ts';
 import {dashboardAssets} from './assets.ts';
 import {historyRoutes} from './history.ts';
 import {portFor, readBody, replyError, replyTo, sameHost} from './http.ts';
@@ -93,6 +94,7 @@ export function createDashboard(runtime: Runtime) {
           const result = input.compare
             ? await estimateWithLanguage(runtime, input, () => res.destroyed)
             : runtime.preview(input);
+          if (result?.config.finalReview) result.reviewConsent = reviewConsent(result);
           if (result) return reply(200, result);
           return;
         }
@@ -109,6 +111,8 @@ export function createDashboard(runtime: Runtime) {
             if (input.live !== false && runtime.provider?.complete && !runtime.preview(input).local) {
               if (!input.confirm) return reply(400, {error: '有料実行には確認が必要です'});
               await runtime.provider.refresh?.();
+              if (input.finalReview && input.reviewConsent !== reviewConsent(runtime.preview(input)))
+                return reply(409, {error: '最終査読の担当・費用・実行条件をもう一度確認してください。'});
             }
             return reply(201, {id: runtime.start(input)});
           }

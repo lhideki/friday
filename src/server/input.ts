@@ -13,6 +13,8 @@ export const missionInput = z
     confirm: z.boolean(),
     compare: z.boolean(),
     allowJoins: z.boolean(),
+    finalReview: z.enum(['independent', 'self']),
+    reviewConsent: z.string().max(1024),
     budget: z.number(),
     budgetMode: z.string(),
     seconds: z.number(),

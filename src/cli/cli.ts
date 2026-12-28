@@ -23,6 +23,7 @@ const {
   pdf,
   preview,
   allowJoins,
+  finalReview,
   auto,
   resuming,
   quoting,
@@ -117,6 +118,7 @@ if (preview) {
       seconds,
       attachments,
       allowJoins,
+      finalReview,
       languageRoles: true
     };
     const {p} = await estimateForCli(r, options);
@@ -174,6 +176,8 @@ async function saveResult(runtime: Runtime, id: string, mode: string, estimated:
       'quality_result',
       'quality_skipped',
       'role_opinion',
+      'final_review',
+      'report_retry',
       'role_skipped',
       'experiment',
       'experiment_stop',
@@ -255,7 +259,7 @@ try {
         await provider?.refresh?.();
         const useEstimate = auto || (cmd === 'demo' && !live);
         let options: MissionInput = useEstimate
-          ? {mission, strategy, budget, iterations, seconds, attachments, allowJoins, languageRoles: true}
+          ? {mission, strategy, budget, iterations, seconds, attachments, allowJoins, finalReview, languageRoles: true}
           : {
               mode,
               mission,

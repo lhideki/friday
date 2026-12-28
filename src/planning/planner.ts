@@ -65,6 +65,7 @@ export function plan(
       assessFleet,
       ...(requested ? {managerResearch: options.managerResearch} : {}),
       ...(planning ? {planning} : {}),
+      ...(options.finalReview ? {finalReview: options.finalReview} : {}),
       ...(officers.length ? {languageRoles: true, approvedOfficers: officers} : {}),
       ...(adaptive ? {adaptive: true} : {}),
       seconds,

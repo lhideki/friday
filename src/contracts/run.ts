@@ -1,7 +1,7 @@
 import type {DispatchState, RunEvent} from './events.ts';
 import type {Provider} from './models.ts';
 import type {Features, Files, Ledger, Plan, Proposal} from './planning.ts';
-import type {Check, Checkpoint, FuzzyPolicy, Improvement, ImprovementResult, Progress} from './quality.ts';
+import type {Check, Checkpoint, FuzzyPolicy, Improvement, ImprovementResult, Progress, Reading} from './quality.ts';
 import type {ApiTotals, Metrics, Opinion, Report, SearchActivity} from './reports.ts';
 import type {Recommendation} from './requests.ts';
 import type {Instruction, Join} from './tasks.ts';
@@ -77,6 +77,13 @@ export interface Run extends Checkpoint {
   fleetAssessment?: Recommendation;
   requests?: Join[];
   officerNotes?: Record<string, Opinion>;
+  finalReview?: {
+    awaitingResult?: boolean;
+    answer?: Reading;
+    report?: Reading;
+    candidate?: Opinion & {source: string};
+    correction?: Reading;
+  };
   briefRev?: number;
   lastVerificationMs?: number;
   watching?: boolean;

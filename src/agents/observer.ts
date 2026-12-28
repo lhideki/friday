@@ -155,13 +155,26 @@ const reasons: Record<string, string> = {
 // schedule work, switch models or change the run state.
 export function observe(
   s: Run,
-  {phase = 'verification', reports = [], work = [], stop, userChecks = [], enhancement}: ReviewInput = {}
+  {
+    phase = 'verification',
+    reports = [],
+    work = [],
+    stop,
+    userChecks = [],
+    enhancement,
+    finding,
+    buffer = 0
+  }: ReviewInput = {}
 ): Advice {
   const {iterations} = s.plan.config,
     budget = workBudget(s);
   const remaining = budget - s.cost - s.reserved;
-  const required = work.reduce((sum, item) => sum + item.ceiling, 0);
-  const issues = unmet(reports, userChecks).map(({name, target}) => {
+  const required = work.reduce((sum, item) => sum + item.ceiling, buffer);
+  // A substantive finding can require repair without changing the fixed
+  // checks or treating a model's judgment as another deterministic test.
+  const failures = unmet(reports, userChecks);
+  if (finding) failures.push(finding);
+  const issues = failures.map(({name, target}) => {
     const task = s.plan.tasks.find(t => t.id === target);
     return {name, target: target ?? '', instance: task?.instance ?? task?.agent};
   });
@@ -226,7 +239,7 @@ export function observe(
   if (decision === 'enhance') lines.push('合格後の改善　' + enhancement);
   if (decision === 'complete' && s.qualityStop) lines.push(s.qualityStop);
   if (stop) lines.push(reasons[stop]);
-  if (required) lines.push('必要額 ' + usd(required));
+  if (required) lines.push('必要額 ' + usd(required) + (buffer ? ' (うち査読・報告等 ' + usd(buffer) + ')' : ''));
   lines.push('残予算 ' + usd(remaining));
   return {
     phase,

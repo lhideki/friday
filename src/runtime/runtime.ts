@@ -1,4 +1,5 @@
 import {consultRouter} from '../agents/router.ts';
+import {officerPending} from '../agents/officers.ts';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {observe, strategyBrief} from '../agents/observer.ts';
@@ -135,6 +136,7 @@ export class Runtime {
       s.running = [];
       delete s.artifactFacts;
       delete s.criteriaFacts;
+      delete s.finalReview?.candidate;
       releaseUnsent(s);
     }
     const now = Date.now();
@@ -284,7 +286,9 @@ export class Runtime {
           ...tasks
             .filter(t => t.quality)
             .flatMap(t => [t.model, t.models?.generation?.model, t.models?.decision?.model]),
-          ...officers.filter(o => !s.officerNotes?.[o.role]).flatMap(o => o.calls.map(c => c.model))
+          ...officers
+            .filter(o => officerPending(s, o) || (s.plan.config.finalReview && (o.reading || o.role === 'Reporter')))
+            .flatMap(o => o.calls.map(c => c.model))
         ]);
         if (
           !current ||
@@ -463,7 +467,8 @@ export class Runtime {
   retainVerified(s: Run, reason: string) {
     // An optional experiment must not invalidate a delivered result.
     // Unknown usage, an overrun or a cancellation still needs its own status.
-    if (!s.refinement || s.reserved || s.cost > workBudget(s) || s.status === 'cancelled') return false;
+    if (!s.refinement || s.reserved || s.cost > workBudget(s) || s.status === 'cancelled' || s.plan.config.finalReview)
+      return false;
     finishRefinement(this, s, true, reason);
     this.advise(s, {reports: s.reports, userChecks: s.userChecks});
     s.status = 'completed';

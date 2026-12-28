@@ -6,6 +6,7 @@ export const controlIds = {
     'history',
     'strategy',
     'engine',
+    'finalReview',
     'mode',
     'speed',
     'questionTarget',

@@ -77,7 +77,11 @@ export interface Quote extends Binding {
   limit?: number;
 }
 
+export type ReviewTarget = 'answer' | 'report';
+export type ReviewMode = 'independent' | 'self';
+
 export interface OfficerQuote {
+  reading?: {target: ReviewTarget; instance: string};
   document?: boolean;
   task: string;
   role: string;
@@ -160,6 +164,7 @@ export interface Configuration {
   agentTools?: boolean;
   assessFleet: boolean;
   languageRoles?: boolean;
+  finalReview?: ReviewMode;
   decisions: boolean;
   managerResearch?: string;
   planning?: Receipt;
@@ -167,6 +172,7 @@ export interface Configuration {
 }
 
 export interface MissionInput extends Partial<Configuration> {
+  reviewConsent?: string;
   live?: boolean;
   confirm?: boolean;
   attachments?: Upload[];
@@ -204,6 +210,7 @@ export interface StrategyBrief {
 }
 
 export interface Plan {
+  reviewConsent?: string;
   comparison?: {rows: Forecast[]; measured: number; generations: number};
   estimateId?: string;
   draftId?: string;
