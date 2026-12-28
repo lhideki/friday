@@ -72,6 +72,67 @@ test('Router の送信前に中止した場合は呼び出しも予約残もあ�
   assert.ok(!r.read(id).events.some(e => e.type === 'model_call'));
 });
 
+test('Chat の終了通知後に届いた最終使用量は、終端記号を待つ間に中止しても一度だけ精算します', async t => {
+  for (const phase of ['final', 'close', 'unfinished', 'missing', 'invalid', 'disconnect']) {
+    const read = Promise.withResolvers<void>();
+    let calls = 0;
+    const {provider} = await fakeProvider(undefined, {}, undefined, (url, init) => {
+      assert.ok(url.endsWith('/chat/completions'));
+      calls++;
+      const signal = expectValue(init.signal);
+      const frames = [
+        {choices: [{delta: {content: 'private reply'}}]},
+        ...(phase === 'unfinished' ? [] : [{choices: [{delta: {}, finish_reason: 'stop'}]}]),
+        ...(phase === 'missing'
+          ? []
+          : [{choices: [], usage: {prompt_tokens: phase === 'invalid' ? -1 : 120, completion_tokens: 45}}])
+      ];
+      const bytes = new TextEncoder().encode(frames.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''));
+      const body = new ReadableStream(
+        {
+          start(controller) {
+            controller.enqueue(bytes);
+          },
+          // Zero prefetch means the parser has read all frames before cancellation.
+          pull(controller) {
+            if (phase === 'disconnect') controller.close();
+            else
+              signal.addEventListener(
+                'abort',
+                () => (phase === 'close' ? controller.close() : controller.error(signal.reason)),
+                {
+                  once: true
+                }
+              );
+            read.resolve();
+          }
+        },
+        {highWaterMark: 0}
+      );
+      return new Response(body, {headers: {'content-type': 'text/event-stream'}});
+    });
+    const r = setup(t, provider);
+    r.liveTrace = true;
+    const id = r.start({mission, iterations: 1, agentTools: false});
+    await read.promise;
+    if (phase !== 'disconnect') r.control(id, 'cancel');
+    const state = await r.wait(id);
+    const {events} = r.read(id);
+    const known = phase === 'final' || phase === 'close';
+    const call = expectValue(events.find(e => e.type === 'model_call' && e.api === 'chat'));
+    const usage = events.filter(e => e.type === 'usage' && e.api === 'chat');
+    assert.equal(state.status, phase === 'disconnect' ? 'failed' : 'cancelled');
+    assert.equal(calls, 1);
+    assert.equal(state.reserved, known ? 0 : call.cap);
+    assert.deepEqual(
+      usage.map(e => [e.input, e.output]),
+      known ? [[120, 45]] : []
+    );
+    assert.deepEqual(state.done, []);
+    assert.doesNotMatch(JSON.stringify(events), /private reply/);
+  }
+});
+
 test('シェルの初回精算と追送の確定・未確定を区別し、中止後はツールを起動しません', async t => {
   for (const step of ['initial', 'follow', 'unknown', 'rejected']) {
     const {provider} = await fakeProvider();
