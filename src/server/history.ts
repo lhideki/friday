@@ -22,20 +22,20 @@ export function historyRoutes(runtime: Runtime) {
       if (!['md', 'pdf'].includes(format)) return reply(400, {error: '出力形式を確認してください。'});
       const snapshot = exportSnapshot(runtime.db, id, at);
       if (!snapshot) return reply(404, {error: 'この時点の報告はありません。'});
-      const {report, files} = snapshot;
+      const {report, files, activity} = snapshot;
       let body;
       if (format === 'pdf') {
         if (printing) return reply(409, {error: '別の PDF を作成中です。しばらくしてから再度お試しください。'});
         printing = true;
         try {
-          body = await reportPdf(report, files);
+          body = await reportPdf(report, files, activity);
         } catch {
           return reply(500, {error: 'PDF を作成できませんでした。Chromium のセットアップをご確認ください。'});
         } finally {
           printing = false;
         }
         if (!runtime.report(id, at)) return reply(404, {error: 'この報告は削除されました。'});
-      } else body = markdown(report, files);
+      } else body = markdown(report, files, {activity});
       res.setHeader(
         'Content-Disposition',
         'attachment; filename="friday-' + id + '-E' + report.seq + '.' + format + '"'

@@ -87,7 +87,19 @@ test('管制画面の最終査読は明示選択と担当・転送範囲の承�
   await report.locator('.report-authored').waitFor();
   assert.ok((await report.innerText()).includes(passages.paraphrase));
   assert.match(await report.innerText(), /独立査読/);
-  await page.keyboard.press('Escape');
+  const appendix = report.locator('.report-activity');
+  assert.equal(await appendix.locator('.activity-row').filter({hasText: 'Generalist'}).count(), 1);
+  assert.match(await appendix.innerText(), /報告書を執筆/);
+  assert.doesNotMatch(await appendix.innerText(), /開封|返金|キット/);
+  const markdown = await page.request.get(base + (await page.getAttribute('#saveReport', 'href')));
+  assert.equal(markdown.status(), 200);
+  for (const text of await appendix.locator('.activity-row>span').allTextContents())
+    assert.ok((await markdown.text()).includes(text));
+  const source = appendix.locator('button').first();
+  const seq = await source.getAttribute('data-seq');
+  await source.click();
+  assert.ok(await report.isHidden());
+  assert.equal(await page.inputValue('#position'), seq);
   await page.fill('#mission', '別の依頼を要約してください。');
   assert.equal(await page.inputValue('#finalReview'), '');
   assert.equal(chats.filter(c => c.task.startsWith('READ')).length, 2);

@@ -390,6 +390,15 @@ dialog::backdrop{background:#02060ab8;backdrop-filter:blur(3px)}
 #reportContent details{margin-top:10px}
 #reportContent .research-report{margin-top:8px}
 .report-action p{font-size:12px}
+.report-activity summary{font-size:15px;font-weight:600;padding:8px 0}
+.activity-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.75fr) minmax(125px,auto);gap:12px;align-items:center;font-size:13px;line-height:1.6;padding:8px 0;border-top:1px solid var(--line)}
+.activity-row strong{font-weight:600}
+.activity-row .report-evidence{justify-content:flex-end}
+@media(max-width:720px){
+  .activity-row{grid-template-columns:minmax(0,1fr) auto;gap:5px 10px}
+  .activity-row>span{grid-column:1/-1}
+  .activity-row .report-evidence{grid-area:1/2}
+}
 #interventionDialog,#deleteDialog,#runDialog,.catalog-body,#breakdown{padding:18px}
 #runDialog .eyebrow{color:var(--cyan)}
 #runTitle{font-size:18px;margin-top:5px}

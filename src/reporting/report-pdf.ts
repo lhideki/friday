@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import type {Artifacts, Report} from '../contracts/index.ts';
+import type {Artifacts, Report, ReportActivity} from '../contracts/index.ts';
 import {launchBrowser} from '../platform/chromium.ts';
 import {escapeMarkup as esc} from '../shared/markup.ts';
 import {reportDocument, type ReportBlock} from './report-export.ts';
@@ -139,8 +139,8 @@ function printPage(doc: ReturnType<typeof reportDocument>) {
 
 // Print the trusted template in a fresh, offline browser. The generated app,
 // attached files and remote citations are never executed or fetched.
-export async function reportPdf(report: Report, files: Artifacts = {}) {
-  const doc = reportDocument(report, files);
+export async function reportPdf(report: Report, files: Artifacts = {}, activity?: ReportActivity) {
+  const doc = reportDocument(report, files, activity);
   const browser = await launchBrowser();
   try {
     const context = await browser.newContext({

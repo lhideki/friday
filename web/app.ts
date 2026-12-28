@@ -179,7 +179,7 @@ function render(fresh: ReadonlySet<number> = new Set()) {
   if (!frame.pipes.some(p => p.id === selection.pipe)) selection.pipe = null;
   renderCounters(frame, follow, cursor === events.length, questionUsage);
   showInference(plan, info, strategyLabels, run);
-  renderReport(frame.report, seek);
+  renderReport(frame.report, seek, seen, info.taxonomy);
   $('askFleet').hidden = !frame.report;
   questionsPanel.update();
   renderForecast($('forecast'), run || planning ? null : plan);
@@ -224,7 +224,7 @@ bind('reportSummary', () => $('reportDialog').showModal());
 const questionsPanel = questionPanel(
   seek,
   () => frame?.report && {...frame.report, follow},
-  () => renderReport(frame?.report, seek),
+  () => renderReport(frame?.report, seek, events, info.taxonomy),
   (id, account) => {
     if (run !== id) return;
     questionUsage = account;

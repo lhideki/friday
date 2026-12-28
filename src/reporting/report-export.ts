@@ -1,4 +1,13 @@
-import type {Answer, Artifacts, Comparison, ObserverReport, Report, Research, Table} from '../contracts/index.ts';
+import type {
+  Answer,
+  Artifacts,
+  Comparison,
+  ObserverReport,
+  Report,
+  ReportActivity,
+  Research,
+  Table
+} from '../contracts/index.ts';
 import {costChart, fundingLabel, ratingChart, roleChart, testChart} from '../shared/charts.ts';
 import {documentProse} from '../shared/document-prose.ts';
 import {escapeMarkdown} from '../shared/markup.ts';
@@ -171,7 +180,7 @@ function researchSection(report: Report, files: Artifacts): ReportSection | null
 
 // A common document structure preserves the same evidence, step numbers,
 // links and values in the downloadable Markdown and the printable PDF.
-export function reportDocument(report: Report, files: Artifacts = {}) {
+export function reportDocument(report: Report, files: Artifacts = {}, activity?: ReportActivity) {
   const {manager: m, observer: o} = report;
   const brief = briefFor(report);
   const complete = report.status === 'completed' && !report.doubts.length;
@@ -462,6 +471,15 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
     const checks = sections.find(section => section.id === 'checks');
     checks?.blocks.unshift(text(report.summary, 'note'));
   }
+  if (activity)
+    add(
+      'activity',
+      activity.title,
+      table(
+        ['担当', '実施内容', '主な記録'],
+        activity.rows.map(row => [row.name, row.summary, row.sources.map(source).join(' · ')])
+      )
+    );
   const stamp = source(report.seq) + ' / 仕様 v' + report.rev + ' / 反復 ' + report.iteration;
   return {
     title: authored?.title ?? brief.scope,
@@ -485,8 +503,12 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
 
 // Treat headings, links and images in generated prose as literal text.
 // Only verified output assets and explicitly checked source URLs become links.
-export function markdown(report: Report, files: Artifacts = {}, options: {relative?: boolean} = {}) {
-  const doc = reportDocument(report, files),
+export function markdown(
+  report: Report,
+  files: Artifacts = {},
+  options: {relative?: boolean; activity?: ReportActivity} = {}
+) {
+  const doc = reportDocument(report, files, options.activity),
     esc = escapeMarkdown;
   const lines = [
     '# ' + esc(doc.title) + ' · ' + esc(doc.subtitle),

@@ -41,7 +41,7 @@ type ConsultOfficer = (context: QuestionContext, question: string) => Reply | un
 
 function contextAt(db: DatabaseSync, id: string, at?: number): QuestionContext {
   if (at === undefined || !Number.isSafeInteger(at) || at < 1) throw Error('質問する時点を確認してください。');
-  const snapshot = exportSnapshot(db, id, at);
+  const snapshot = exportSnapshot(db, id, at, {activity: false});
   if (!snapshot) throw Object.assign(Error('指定した時点のレポートがありません。'), {status: 404});
   return {...snapshot, journal: agentJournal(db, snapshot.report)};
 }

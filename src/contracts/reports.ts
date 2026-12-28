@@ -165,7 +165,15 @@ export interface Retained extends Pick<Delivery, 'format' | 'kind' | 'downloads'
   text: string;
 }
 
+// A presentation-only appendix. Never stored in the checkpoint or sent
+// to the authors, reviewers or a blind evaluation of their documents.
+export interface ReportActivity {
+  title: string;
+  rows: {name: string; summary: string; sources: number[]}[];
+}
+
 export interface ReportSnapshot {
+  activity?: ReportActivity;
   report: Report;
   files: Artifacts;
 }

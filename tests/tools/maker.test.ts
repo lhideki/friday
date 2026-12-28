@@ -4,6 +4,7 @@ import {agentJournal} from '../../src/agents/agent-journal.ts';
 import {fleetCheck} from '../../src/cli/fleet-check.ts';
 import type {ModelCall, ToolRequest} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
+import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {toolIntent} from '../../src/shared/tool-intent.ts';
 import {readToolRequest, contractKey} from '../../src/tools/maker/contract.ts';
@@ -216,6 +217,10 @@ test('同一の依頼はローカルで再検査して再利用し、最後の�
   const receipt = expectValue(b.plan.tasks.find(t => t.id === 'V1')?.receipt);
   assert.equal(receipt.id, a.plan.tasks.find(t => t.id === 'V1')?.receipt?.id);
   assert.ok(receipt.reused && receipt.passed);
+  const activity = expectValue(exportSnapshot(runtime.db, b.id)?.activity);
+  const tool = activity.rows.find(row => row.name.includes('共有ツール'));
+  assert.match(expectValue(tool).summary, /再検査.*再利用/);
+  assert.ok(!JSON.stringify(activity).includes(spec.name));
   assert.ok(!runtime.read(b.id).events.some(e => e.type === 'model_call' && ['M1', 'V1'].includes(e.task ?? '')));
   runtime.deleteRuns([a.id]);
   assert.equal(lookupTool(runtime.db, spec)?.receipt.id, receipt.id);
@@ -256,6 +261,12 @@ test('精算済みの不正な作成・査読応答は配布せず、主作業�
     assert.equal(lookupTool(runtime.db, spec), undefined);
     assert.equal(runtime.db.prepare('SELECT count(*) AS n FROM tool_drafts').get()?.n, 0);
     assert.equal(chats.filter(c => c.task === 'check').length, invalid === 'check' ? 1 : 0);
+    const activity = expectValue(exportSnapshot(runtime.db, s.id)?.activity);
+    assert.equal(
+      activity.rows.some(row => row.name.includes('共有ツール')),
+      invalid === 'check'
+    );
+    assert.doesNotMatch(JSON.stringify(activity), /ツールの検査に合格/);
     assert.doesNotMatch(expectValue(chats.find(c => c.task === 'T2')).prompt, /toolId に [0-9a-f]{64}/);
   }
 });

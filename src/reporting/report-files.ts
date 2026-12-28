@@ -1,6 +1,9 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
 import type {DatabaseSync} from 'node:sqlite';
 import type {Artifacts, Checkpoint, Report, ReportSnapshot, Retained, Run, RunEvent} from '../contracts/index.ts';
+import {journalEvents} from '../agents/agent-journal.ts';
+import {taxonomy} from '../fleet/taxonomy.ts';
+import {agentActivity, hasActivity} from '../shared/report-activity.ts';
 import {artifactBody, readJson} from '../persistence/sqlite.ts';
 import {replayMetrics} from '../shared/metrics.ts';
 import {userBrief} from './report-content.ts';
@@ -139,18 +142,19 @@ export function reportAtSequence(db: DatabaseSync, id: string, at = Number.MAX_S
 
 // Load screenshots from their exact iteration. The earlier view is only
 // for a labelled comparison approved by the Observer for this revision.
-export function exportSnapshot(db: DatabaseSync, id: string, at = Number.MAX_SAFE_INTEGER): ReportSnapshot | undefined {
+export function exportSnapshot(
+  db: DatabaseSync,
+  id: string,
+  at = Number.MAX_SAFE_INTEGER,
+  {activity = true} = {}
+): ReportSnapshot | undefined {
   const report = reportAtSequence(db, id, at);
   if (!report) return;
   // Old runs contain charges and checklist events, but no chart data.
   // Project only events visible at this checkpoint. Leave the audit intact.
-  if (!report.metrics) {
-    const entries = db
-      .prepare("SELECT json_remove(data,'$.report') AS item FROM events WHERE run=? AND seq<=? ORDER BY seq")
-      .all(id, report.seq)
-      .map(row => readJson<RunEvent>(row.item));
-    report.metrics = replayMetrics(entries);
-  }
+  const appendix = activity && hasActivity(report);
+  const entries = !report.metrics || appendix ? journalEvents(db, report) : [];
+  if (!report.metrics) report.metrics = replayMetrics(entries);
   const files: Artifacts = {};
   if (report.retained) {
     const name = report.retained.format === 'text' ? 'answer.json' : 'preview.png';
@@ -202,16 +206,16 @@ export function exportSnapshot(db: DatabaseSync, id: string, at = Number.MAX_SAF
         );
     }
   }
-  return {report, files};
+  return {report, files, ...(appendix ? {activity: agentActivity(report, entries, taxonomy)} : {})};
 }
 
 export async function writeReport(
   folder: string,
-  {report, files}: ReportSnapshot,
+  {report, files, activity}: ReportSnapshot,
   {pdf = false, relative = false}: {pdf?: boolean; relative?: boolean} = {}
 ) {
   mkdirSync(folder, {recursive: true});
   if (relative && files['mobile-before.png']) writeFileSync(folder + '/mobile-before.png', files['mobile-before.png']);
-  writeFileSync(folder + '/report.md', markdown(report, files, {relative}));
-  if (pdf) writeFileSync(folder + '/report.pdf', await reportPdf(report, files));
+  writeFileSync(folder + '/report.md', markdown(report, files, {relative, activity}));
+  if (pdf) writeFileSync(folder + '/report.pdf', await reportPdf(report, files, activity));
 }
