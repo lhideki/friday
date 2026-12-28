@@ -18,11 +18,14 @@ function cells(value: string): string[] {
   return result.map(cell => cell.trim());
 }
 
-export function documentProse(value: string): ProseBlock[] {
+// Line ranges are recorded only for clearly recognized tables or literal
+// code. They use the same parser as the presentation layer.
+function parseProse(value: string, protect?: (start: number, end: number) => void): ProseBlock[] {
   const lines = value.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ProseBlock[] = [];
   let pending: string[] = [];
   let fence: string | undefined;
+  let fenceStart = 0;
   const flush = () => {
     if (pending.length) {
       blocks.push({kind: 'text', value: pending.join('\n')});
@@ -33,8 +36,18 @@ export function documentProse(value: string): ProseBlock[] {
     const line = lines[i].trim();
     const marker = line.match(/^(`{3,}|~{3,})/);
     if (marker) {
-      if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && line === marker[1]) fence = undefined;
+      if (!fence) {
+        fence = marker[1];
+        fenceStart = i;
+      } else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && line === marker[1]) {
+        protect?.(fenceStart, i + 1);
+        fence = undefined;
+      }
+      pending.push(lines[i++]);
+      continue;
+    }
+    if (!fence && /^ {4}|^\t/.test(lines[i])) {
+      protect?.(i, i + 1);
       pending.push(lines[i++]);
       continue;
     }
@@ -43,7 +56,6 @@ export function documentProse(value: string): ProseBlock[] {
     const separator = cells(next);
     if (
       fence ||
-      /^ {4}|^\t/.test(lines[i]) ||
       columns.length < 2 ||
       columns.length !== separator.length ||
       !separator.every(cell => /^:?-{3,}:?$/.test(cell))
@@ -82,8 +94,32 @@ export function documentProse(value: string): ProseBlock[] {
     }
     flush();
     blocks.push({kind: 'table', columns, rows});
+    protect?.(i, end);
     i = end;
   }
+  if (fence) protect?.(fenceStart, lines.length);
   flush();
   return blocks;
+}
+
+export function documentProse(value: string): ProseBlock[] {
+  return parseProse(value);
+}
+
+// Apply an edit only between structured/literal ranges. Use offsets from
+// the original line endings rather than serializing the parsed cells, so
+// reflow cannot change any table value, delimiters, escapes, or CRLF bytes.
+export function editDocumentProse(value: string, edit: (text: string) => string): string {
+  const offsets = [0];
+  for (const match of value.matchAll(/\r\n|\r|\n/g)) offsets.push(match.index! + match[0].length);
+  let cursor = 0;
+  const result: string[] = [];
+  parseProse(value, (start, end) => {
+    const from = offsets[start];
+    const to = offsets[end] ?? value.length;
+    result.push(edit(value.slice(cursor, from)), value.slice(from, to));
+    cursor = to;
+  });
+  result.push(edit(value.slice(cursor)));
+  return result.join('');
 }
