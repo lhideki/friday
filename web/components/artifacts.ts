@@ -41,14 +41,39 @@ export function researchReport(file: Artifact) {
       section.replaceChildren(make('h3', file.source.task + ' · ' + perspective + (mock ? '(モック)' : '')));
       const body = make('p');
       let cursor = 0;
-      for (const [i, c] of citations.entries()) {
-        const url = new URL(c.url);
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
-        body.append(text.slice(cursor, Math.max(cursor, c.start)));
-        const source = link('[' + (i + 1) + '] ' + url.hostname + ' ↗', url.href);
+      // Citation offsets may cover the actual supporting prose, not a
+      // disposable marker. Insert links at the end of each range (including
+      // overlaps), keeping every character of the recorded research output.
+      const ordered = (Array.isArray(citations) ? citations : [])
+        .flatMap((c, index) => {
+          if (
+            !c ||
+            !Number.isInteger(c.start) ||
+            !Number.isInteger(c.end) ||
+            c.start < 0 ||
+            c.start >= c.end ||
+            c.end > text.length
+          )
+            return [];
+          let url: URL;
+          try {
+            url = new URL(c.url);
+          } catch {
+            return [];
+          }
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return [];
+          return [{c, index, url}];
+        })
+        .sort((a, b) => a.c.end - b.c.end);
+      for (const {c, index: i, url} of ordered) {
+        body.append(text.slice(cursor, c.end));
+        const marker = /^\[\d+\]$/.test(text.slice(c.start, c.end).trim());
+        const label = '[' + (i + 1) + '] ' + url.hostname + ' ↗';
+        const source = link(marker ? url.hostname + ' ↗' : label, url.href);
+        source.setAttribute('aria-label', '出典 ' + label);
         source.title = c.title;
         body.append(source);
-        cursor = Math.max(cursor, c.end);
+        cursor = c.end;
       }
       body.append(text.slice(cursor));
       section.append(body, link('調査 JSON ↗', fileUrl(file)));
