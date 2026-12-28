@@ -23,6 +23,37 @@ import {releaseUnsent} from './inference.ts';
 import {handoffFor, inspection, supportFor} from './participation.ts';
 import type {Runtime} from './runtime.ts';
 
+// Dispatch reserves a whole batch and marks its jobs in flight before any
+// model call. Only a matching, fully unsent start is safe to queue again.
+export function recoverUnsent(runtime: Runtime, s: Run) {
+  if (!s.plan.catalog.live || !s.inflight?.length || !s.unsent) return;
+  const latest = runtime.db.prepare(
+    `SELECT json_extract(data,'$.type') AS type, json_extract(data,'$.cap') AS cap,
+      json_extract(data,'$.batch') AS batch FROM events
+    WHERE run=? AND seq>=? AND json_extract(data,'$.task')=? ORDER BY seq DESC LIMIT 1`
+  );
+  for (const id of s.inflight) {
+    const batch = s.batches?.[id],
+      amount = s.unsent?.[id];
+    if (
+      !Number.isSafeInteger(batch) ||
+      batch < 1 ||
+      !Number.isSafeInteger(amount) ||
+      amount <= 0 ||
+      !s.running?.includes(id)
+    )
+      return;
+    const event = latest.get(s.id, batch, id);
+    if (event?.type !== 'start' || event.batch !== batch || event.cap !== amount) return;
+  }
+  // The search slots for every sibling were reserved before the first
+  // start was saved. A crash can leave the last start unwritten.
+  const searches = s.plan.tasks.filter(t => t.webSearch && s.running.includes(t.id) && s.unsent?.[t.id]).length;
+  if (!Number.isSafeInteger(s.searchUsed) || searches > s.searchUsed) return;
+  s.searchUsed -= searches;
+  s.inflight = [];
+}
+
 // Every completion wakes the dispatcher. Integration waits only for its
 // declared inputs. Changes to the plan, pause and failure drain work that
 // is already reserved before replacing the revision or handling a retry.
