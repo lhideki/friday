@@ -70,6 +70,77 @@ test('比較グラフは出典の明示値のみを採用し、根拠のない�
   assert.equal(parseDocument(JSON.stringify(document), source), undefined);
 });
 
+test('報告書の数値と単位はその節の出典と照合し、別の資料や桁の一部を根拠にしません', () => {
+  const evidence = [
+    {id: 'answer', label: '成果物本文', excerpt: '記録は１２，３４５ 件、差は−2.5％、$321.00 です。[7]'},
+    ...source
+  ];
+  const section = {heading: '比較', kind: 'text', sources: ['answer'], body: '記録は12,345件、差は-2.5%です。'};
+  const doc = {...authored, summary: '12345件を確認しました。', sections: [section]};
+  const parse = (data: object) => parseDocument(JSON.stringify(data), evidence);
+  assert.deepEqual(parse(doc), doc);
+  assert.equal(parse({...doc, title: '確認済みの99件'}), undefined);
+  assert.equal(parse({...doc, summary: '所要時間は10秒です。'}), undefined);
+  for (const body of ['345件', '12345人', '2.5%', '10秒', '98,765件', '架空の差額は-$321.00です。', '$321.01']) {
+    assert.equal(parse({...doc, sections: [{...section, body}]}), undefined, body);
+  }
+  for (const extra of [
+    {heading: '10秒'},
+    {kind: 'list', items: ['10秒']},
+    {kind: 'flow', items: ['確認', '10秒']},
+    {kind: 'table', columns: ['集計', '件数'], rows: [['実測値', '98765']]},
+    {kind: 'table', columns: ['集計', '件数'], rows: [['実測値', '7']]},
+    {kind: 'table', columns: ['対象', '10秒'], rows: [['A', '短い']]}
+  ])
+    assert.equal(parse({...doc, sections: [{...section, ...extra}, ...authored.sections]}), undefined);
+  assert.ok(parse({...doc, sections: [section, {...section, body: '10秒', sources: ['research-1']}]}));
+});
+
+test('万や億を伴う数量を分割せず、倍率を保ったまま根拠と照合します', () => {
+  const parse = (body: string, excerpt = '件数は120件です。') =>
+    parseDocument(
+      JSON.stringify({...authored, sections: [{heading: '記録', kind: 'text', sources: ['answer'], body}]}),
+      [{id: 'answer', label: '本文', excerpt}]
+    );
+  for (const value of ['9万件', '9 万 件', '1億件', '2.5万人', '9兆個', '9万ドル', '8千万件', '10万', '120万件']) {
+    assert.equal(parse('件数は' + value + 'です。'), undefined, value);
+  }
+  assert.ok(parse('1億2000万件', '１億２，０００万 件'));
+  assert.ok(parse('3.5万円', '3.5 万円'));
+  assert.equal(parse('2000万件', '1億2000万件'), undefined);
+  assert.equal(parse('3.5億円', '3.5万円'), undefined);
+});
+
+test('裏付けのない測定値を含む報告書は再生成せず、履歴と書き出しに元の成果を残します', async t => {
+  const sections = [{heading: '観測結果', body: '確認できた件数は120件です。'}];
+  const document = {
+    title: '結果の概要',
+    summary: '記録を確認しました。',
+    sections: [{heading: '観測結果', kind: 'text', body: '確認できた件数は98,765件です。', sources: ['answer']}]
+  };
+  const {provider, chats} = await fakeProvider(undefined, {
+    T1: {title: '確認', summary: '集計の範囲です。', points: ['件数を確認します。']},
+    T2: {sections},
+    T3: {points: ['件数を確認しました。']},
+    T4: {title: '確認結果', summary: '記録を要約しました。', sections},
+    REPORTER: {note: '元の記録も参照してください。', document: JSON.stringify(document)}
+  });
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(
+    r.start({mission: '確認結果を簡潔に説明してください。', languageRoles: true, budget: 1000000, iterations: 1})
+  );
+  assert.equal(s.status, 'completed');
+  assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
+  assert.match(expectValue(chats.find(c => c.task === 'REPORTER')).prompt, /120件/);
+  const snapshot = expectValue(exportSnapshot(r.db, s.id));
+  assert.equal(authoredDocument(snapshot.report), undefined);
+  const text = markdown(snapshot.report, snapshot.files);
+  assert.match(text, /120件/);
+  assert.doesNotMatch(text + JSON.stringify(r.read(s.id)), /98,765/);
+  assert.ok(s.cost > 0 && s.reserved === 0);
+});
+
 test('調査の確定結果から Reporter が構成した報告書が Markdown・PDF・履歴に残ります', async t => {
   const {provider, chats, searches} = await fakeProvider(
     () => {
