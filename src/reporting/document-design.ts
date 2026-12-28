@@ -82,6 +82,39 @@ const safeText = (value: unknown, max: number): value is string =>
 const strings = (value: unknown, max: number, length: number): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.length <= max && value.every(v => safeText(v, length));
 
+// Compare whole signed quantities, preserving units. Allow changes to spacing,
+// digit width and thousands separators, but no calculations or unit conversion.
+// Bare numbers in prose can be step numbers. Check them in numeric cells only.
+function quantities(text: string) {
+  const normalized = text
+    .normalize('NFKC')
+    .replaceAll('−', '-')
+    .replace(/([+-])([¥$€£])/g, '$2$1')
+    .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
+    .trim();
+  const pattern =
+    /([¥$€£]?)[ \t]{0,3}([+-]?\d+(?:\.\d+)?)[ \t]*(万円|億円|円|ドル|%|件|名|人|年|月|日|時間|時|分|秒|個|台|回|冊|社|km|kg|cm)?/gi;
+  return Array.from(normalized.matchAll(pattern), ([match, currency, number, unit]) => ({
+    value: currency + number + (unit ?? ''),
+    number,
+    measured: !!currency || !!unit,
+    standalone: match === normalized
+  }));
+}
+
+function supportedBy(sources: string[], evidence: DocumentEvidence[]) {
+  const facts = new Set<string>();
+  for (const {id, excerpt} of evidence) {
+    if (!excerpt || !sources.includes(id)) continue;
+    for (const q of quantities(excerpt.replace(/\[\d+\]/g, ' '))) {
+      facts.add(q.value);
+      facts.add(q.number);
+    }
+  }
+  return (text: string, cell = false) =>
+    quantities(text).every(q => (!q.measured && !(cell && q.standalone)) || facts.has(q.value));
+}
+
 // The model proposes content and ordering, but never paths, CSS, HTML, URLs,
 // chart values or executable markup. A reference must resolve to evidence
 // actually made available to that invocation. Invalid designs fall back.
@@ -107,24 +140,37 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
       )
         return;
       const base = {heading: section.heading, sources: [...new Set<string>(section.sources)]};
+      const supported = supportedBy(base.sources, evidence);
+      if (!supported(base.heading)) return;
       switch (section.kind) {
         case 'text':
-          if (!safeText(section.body, 1000)) return;
+          if (!safeText(section.body, 1000) || !supported(section.body)) return;
           sections.push({...base, kind: 'text', body: section.body});
           break;
         case 'list':
         case 'flow':
-          if (!strings(section.items, 8, 250) || (section.kind === 'flow' && section.items.length < 2)) return;
+          if (
+            !strings(section.items, 8, 250) ||
+            (section.kind === 'flow' && section.items.length < 2) ||
+            !section.items.every((item: string) => supported(item))
+          )
+            return;
           sections.push({...base, kind: section.kind, items: section.items});
           break;
         case 'table':
           if (
             !strings(section.columns, 5, 60) ||
             section.columns.length < 2 ||
+            !section.columns.every((column: string) => supported(column)) ||
             !Array.isArray(section.rows) ||
             !section.rows.length ||
             section.rows.length > 10 ||
-            !section.rows.every((row: unknown) => strings(row, 5, 200) && row.length === section.columns.length)
+            !section.rows.every(
+              (row: unknown) =>
+                strings(row, 5, 200) &&
+                row.length === section.columns.length &&
+                row.every(cell => supported(cell, true))
+            )
           )
             return;
           sections.push({...base, kind: 'table', columns: section.columns, rows: section.rows});
@@ -178,6 +224,11 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
           return;
       }
     }
+    const cited = supportedBy(
+      sections.flatMap(section => section.sources),
+      evidence
+    );
+    if (!cited(data.title) || !cited(data.summary)) return;
     return {title: data.title, summary: data.summary, sections};
   } catch {
     return;
