@@ -98,16 +98,52 @@ test('実モデル用アダプタは予約された一回の生成で SSE を要
   assert.equal(result.input, 12);
   assert.equal(result.output, 3);
 });
-test('LIVE TRACE の件数、長さ、実行単位と差分読込を制限します', () => {
+test('LIVE TRACE は行単位で保持し、差分では更新された同じ行を返します', () => {
   const traces = new LiveTraceBuffer();
-  for (let n = 0; n < 300; n++) traces.add('a', 3, n, 'worker', 'T1', 'output', 'あ'.repeat(700));
-  traces.add('b', 1, 0, 'worker', 'T2', 'summary', '独立');
-  assert.equal(traces.read('a', 0).length, 240);
-  assert.equal(traces.read('a', 299)[0].text.length, 500);
-  assert.equal(traces.read('a', 300).length, 0);
-  assert.equal(traces.read('b', 0)[0].id, 301);
-  traces.delete('a');
+  traces.add('a', 3, 0, 'lead', 'T1', 'output', '主要');
+  const first = traces.read('a', 0)[0];
+  traces.add('a', 3, 1, 'worker', 'T2', 'summary', '検証');
+  traces.add('a', 3, 2, 'lead', 'T1', 'output', 'な');
+  traces.add('a', 3, 3, 'lead', 'T1', 'output', ' ');
+  traces.add('a', 3, 4, 'lead', 'T1', 'output', '項目');
+  const changes = traces.read('a', first.revision);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].text, '検証');
+  assert.equal(changes[1].id, first.id);
+  assert.equal(changes[1].text, '主要な 項目');
+  assert.equal(first.text, '主要');
+  assert.deepEqual(traces.read('a', changes[1].revision), []);
+  traces.add('a', 3, 5, 'worker', 'T2', 'summary', '中');
+  traces.add('a', 3, 6, 'lead', 'T1', 'output', '\n');
+  traces.add('a', 3, 7, 'lead', 'T1', 'output', '次');
+  traces.add('a', 3, 8, 'lead', 'T1', 'tool', '検索中');
+  traces.add('a', 3, 9, 'lead', 'T1', 'output', '結果');
+  traces.add('a', 4, 10, 'lead', 'T1', 'output', '新しいイベント');
+  const all = traces.read('a', 0);
+  assert.deepEqual(
+    all.map(row => row.text),
+    ['主要な 項目', '検証中', '次', '検索中', '結果', '新しいイベント']
+  );
+  assert.equal(all[0].id, first.id);
+});
+
+test('LIVE TRACE の行長・件数・実行数を制限し、長いチャンクと Unicode を欠損させません', () => {
+  const traces = new LiveTraceBuffer();
+  const text = 'あ😀'.repeat(101);
+  traces.add('a', 3, 0, 'worker', 'T1', 'output', text);
+  const first = traces.read('a', 0);
+  assert.equal(first.map(row => row.text).join(''), text);
+  assert.ok(first.every(row => Array.from(row.text).length <= 80));
+  for (let n = 0; n < 300; n++) traces.add('a', n + 4, n, 'worker', 'T1', 'output', '項目');
+  const retained = traces.read('a', 0);
+  assert.equal(retained.length, 240);
+  assert.equal(retained.at(-1)!.anchor, 303);
+  assert.deepEqual(traces.read('a', retained.at(-1)!.revision), []);
+  for (const run of ['b', 'c', 'd', 'e']) traces.add(run, 1, 0, 'worker', 'T2', 'summary', run);
   assert.deepEqual(traces.read('a', 0), []);
+  assert.equal(traces.read('b', 0)[0].text, 'b');
+  traces.delete('b');
+  assert.deepEqual(traces.read('b', 0), []);
 });
 
 test('Responses の推論要約はライブ観測の時だけ要求し、呼び出しを追加しません', async () => {

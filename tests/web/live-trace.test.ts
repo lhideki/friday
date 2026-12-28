@@ -92,3 +92,49 @@ test('並列の別エージェントから届く途中出力が同じログに�
     await runtime.wait(id);
   }
 });
+
+test('LIVE TRACE はトークンを同じ行に連結し、改行で次の行を作ります', async t => {
+  const {provider} = await fakeProvider();
+  const real = provider.complete!;
+  const ready = Promise.withResolvers<NonNullable<Parameters<typeof real>[0]['onTrace']>>();
+  const release = Promise.withResolvers<void>();
+  let started = false;
+  provider.complete = async call => {
+    if (!started && call.onTrace) {
+      started = true;
+      ready.resolve(call.onTrace);
+      await release.promise;
+    }
+    return real(call);
+  };
+  const {runtime, page, base} = await dashboard(t, {provider, pace: 0});
+  const id = runtime.start({iterations: 1, budget: 100000});
+  try {
+    await page.goto(base);
+    await page.selectOption('#history', id);
+    const emit = await ready.promise;
+    const seq = runtime.state(id).seq;
+    const fragments = ['主要', 'な', '検証', '項目', 'を', '確認', 'し', 'ます', '。'];
+    emit('output', fragments[0]);
+    const log = page.locator('#log');
+    await log.locator('.live-trace').filter({hasText: '主要'}).waitFor();
+    const firstId = await log.locator('.live-trace').first().getAttribute('data-trace-id');
+    for (const part of fragments.slice(1)) emit('output', part);
+    await log.locator('.live-trace').filter({hasText: '。'}).waitFor();
+    if (process.env.FR_TRACE_BEFORE) await log.screenshot({path: process.env.FR_TRACE_BEFORE});
+    assert.equal(await log.locator('.live-trace').count(), 1);
+    assert.equal(await log.locator('.live-trace .msg').innerText(), fragments.join(''));
+    assert.equal(await log.locator('.live-trace').getAttribute('data-trace-id'), firstId);
+    emit('output', '\n');
+    emit('output', '次の');
+    emit('output', '項目');
+    await log.locator('.live-trace .msg').filter({hasText: '次の項目'}).waitFor();
+    assert.equal(await log.locator('.live-trace').count(), 2);
+    assert.equal(await log.locator('.live-trace .msg').first().innerText(), '次の項目');
+    assert.equal(runtime.state(id).seq, seq);
+    if (process.env.FR_TRACE_AFTER) await log.screenshot({path: process.env.FR_TRACE_AFTER});
+  } finally {
+    release.resolve();
+    await runtime.wait(id);
+  }
+});

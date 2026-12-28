@@ -86,15 +86,17 @@ export class EventStream {
   private traceSignature = '';
 
   receiveTraces(rows: LiveTrace[]) {
-    const fresh = rows.filter(row => row.id > this.traceCursor);
+    const fresh = rows.filter(row => row.revision > this.traceCursor);
     if (!fresh.length) return;
-    this.traceCursor = fresh.at(-1)!.id;
-    this.traces = [...this.traces, ...fresh].slice(-240);
+    this.traceCursor = Math.max(...fresh.map(row => row.revision));
+    const byId = new Map(this.traces.map(row => [row.id, row]));
+    for (const row of fresh) byId.set(row.id, row);
+    this.traces = [...byId.values()].sort((a, b) => a.id - b.id).slice(-240);
   }
 
   renderTraces(follow: boolean, cursor: number) {
     const visible = follow ? this.traces.filter(row => row.anchor <= cursor) : [];
-    const signature = visible.map(row => row.id).join(',');
+    const signature = visible.map(row => row.id + ':' + row.revision).join(',');
     if (signature === this.traceSignature) return;
     this.traceSignature = signature;
     const log = this.log,
@@ -107,10 +109,21 @@ export class EventStream {
     for (const [id, el] of existing) if (!keep.has(id)) el.remove();
     for (const trace of visible.toReversed()) {
       const anchor = log.querySelector('#row-' + trace.anchor);
-      if (!anchor || existing.has(trace.id)) continue;
+      if (!anchor) continue;
+      const prior = existing.get(trace.id);
+      if (prior) {
+        if (prior.dataset.traceRevision !== String(trace.revision)) {
+          prior.dataset.traceRevision = String(trace.revision);
+          prior.title = trace.agent + ' · ' + trace.task + ' · ' + trace.text;
+          prior.querySelector('.stamp')!.textContent = (trace.ms / 1000).toFixed(2) + 's · LIVE';
+          prior.querySelector('.msg')!.textContent = trace.text;
+        }
+        continue;
+      }
       const row = make('div', '', 'live-trace');
       const type = trace.kind === 'summary' ? 'SUMMARY' : trace.kind === 'tool' ? 'TOOL' : 'OUTPUT';
       row.dataset.traceId = String(trace.id);
+      row.dataset.traceRevision = String(trace.revision);
       row.dataset.anchor = String(trace.anchor);
       row.title = trace.agent + ' · ' + trace.task + ' · ' + trace.text;
       row.append(
