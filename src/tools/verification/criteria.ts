@@ -29,25 +29,34 @@ const expectation = (s: Step) =>
 // A generic save or export request need not imply browser persistence.
 // Consider only explicit instructions, never quoted text or source data.
 export function requiresReload(mission: string) {
-  return missionParts(mission)
-    .instruction.split(/[。.!?！？\n]/)
-    .some(sentence => {
-      if (
-        /不要|しない|しなく|しません|されない|されません|禁止|省略|なくて|ないで|せず|必要(?:は|が)(?:ない|ありません)|例え|たとえ|\b(?:not|without|never|no|avoid|unless|\w+n['’]t)\b/i.test(
-          sentence
-        )
+  const instruction = missionParts(mission).instruction;
+  const japanese =
+    /(?:再読(?:み)?込(?:み|んで|む)?|リロード)(?:(?:時|後|した後|の後)(?:も|に|は|、)|(?:して)?も)、?[^。!?！？、,;\n]{0,40}?(?:(?:保持|維持|復元)(?!ボタン|データ|先)|保存(?=する|して|され)|引き継|残(?:る|す|して)|消えない)/g;
+  const english =
+    /\b(?:persist\w*|retain\w*|preserve\w*|keep|survive\w*)\b[^.!?;\n]{0,60}?\b(?:across|after|through|on)\b.{0,24}?\b(?:reload|refresh)\w*\b/gi;
+  // Negation must apply to the requested operation. Independent limits on
+  // searches, sharing or extra reviews often occur in the same sentence.
+  for (const match of instruction.matchAll(japanese)) {
+    const after = instruction.slice(match.index + match[0].length, match.index + match[0].length + 24);
+    if (/(?:初期(?:値|状態)|既定値|デフォルト)(?:に|へ)復元/.test(match[0])) continue;
+    if (/(?:例え|たとえ)[^。、「」\n]{0,12}$/.test(instruction.slice(Math.max(0, match.index - 16), match.index)))
+      continue;
+    if (
+      /^(?:する|される)?(?:こと|必要)?(?:は|が|を)?(?:不要|しない|しなく|しません|されない|されません|禁止|省略|なくて|ない|ありません|せず|してはいけ)/.test(
+        after
       )
-        return false;
-      return (
-        (/(?:再読(?:み)?込(?:み|んで|む)?|リロード)(?:(?:時|後|した後|の後)(?:も|に|は|、)|(?:して)?も).{0,40}(?:(?:保持|維持|復元)(?!ボタン|データ|先)|保存(?:する|して|され)|引き継|残(?:る|す|して)|消えない)/.test(
-          sentence
-        ) &&
-          !/(?:初期(?:値|状態)|既定値|デフォルト)(?:に|へ)復元/.test(sentence)) ||
-        /\b(?:persist\w*|retain\w*|preserve\w*|keep|survive\w*)\b.{0,60}\b(?:across|after|through|on)\b.{0,24}\b(?:reload|refresh)\w*\b/i.test(
-          sentence
-        )
-      );
-    });
+    )
+      continue;
+    return true;
+  }
+  for (const match of instruction.matchAll(english)) {
+    const before = instruction.slice(Math.max(0, match.index - 48), match.index);
+    if (
+      !/\b(?:not|without|never|no|avoid|unless|\w+n['’]t)\s+(?:(?:to|ever|need|automatically)\s+){0,2}$/i.test(before)
+    )
+      return true;
+  }
+  return false;
 }
 
 export function coversReload(criteria: Criterion[]) {

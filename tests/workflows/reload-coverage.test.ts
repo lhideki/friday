@@ -18,6 +18,10 @@ test('保存先の指定、否定、引用、資料と再読み込み後の保�
     '再読み込み後に件数を復元してください。',
     '再読込後、入力を保持してください。',
     'リロードしても設定を維持してください。',
+    '再読み込み後も件数を保持し、追加査読は不要です。',
+    '外部送信はしないで再読み込み後も設定を維持してください。',
+    'Keep the count after reload without sending data to a server.',
+    'Do not send any data, but keep the count after reload.',
     'Keep the values across page reloads.'
   ])
     assert.ok(requiresReload(text), text);
@@ -25,6 +29,8 @@ test('保存先の指定、否定、引用、資料と再読み込み後の保�
     '結果をファイルに保存してください。',
     '再読み込み後も状態を保持する必要はありません。',
     '再読込後も設定を保持しません。',
+    '再読み込み後の保持は不要です。',
+    '再読み込み後に入力を復元しないでください。',
     'リロード時に初期状態へ復元してください。',
     '再読み込み後に復元ボタンを表示してください。',
     "Don't keep settings after reload.",
@@ -58,6 +64,23 @@ test('初回操作しか確認しない試験で、再読み込み後の保持�
   assert.ok(s.reports.some(c => !c.ok && c.target === 'T3' && c.name.includes('reload')));
   assert.ok(!chats.some(c => c.task === 'REPORTER'));
   assert.equal(s.reserved, 0);
+});
+
+test('同じ文の別の制約を否定しても、保持要件に必要な手順は省略できません', async t => {
+  for (const requirement of [
+    '再読み込み後も件数を保持し、追加査読は不要です。',
+    'Keep the count after reload without sending data to a server.'
+  ]) {
+    const {provider, chats} = await fakeProvider(undefined, {T2: broken, T3: superficial});
+    const r = new Runtime({dir: ':memory:', provider});
+    t.after(() => r.close());
+    const input = {...options, iterations: 1, mission: 'カウンターアプリを作成してください。' + requirement};
+    const s = await r.wait(r.start(input));
+    assert.equal(s.status, 'limit', requirement);
+    assert.ok(s.reports.some(c => !c.ok && c.target === 'T3' && c.name.includes('reload')));
+    assert.ok(!chats.some(c => c.task === 'REPORTER'));
+    assert.equal(s.reserved, 0);
+  }
 });
 
 test('手順の修正で実際の保存不具合を検出し、成果物を修正した後で報告します', async t => {
