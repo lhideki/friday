@@ -146,6 +146,7 @@ export interface Report {
 
 export interface Retained extends Pick<Delivery, 'format' | 'kind' | 'downloads' | 'file'> {
   iteration: number;
+  preview?: boolean;
   source: number;
   objective?: Objective;
   text: string;

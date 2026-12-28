@@ -109,7 +109,9 @@ function printPage(doc: ReturnType<typeof reportDocument>) {
     '　/　' +
     esc(doc.stamp) +
     '</div></header>' +
-    '<main><div class="eyebrow">' +
+    '<main class="layout-' +
+    doc.layout +
+    '"><div class="eyebrow">' +
     (doc.local ? 'ローカル計算 ・ 実測値' : doc.live ? '実モデルでの実行' : 'モックでの実行 ・ 費用は合成値です') +
     '</div><h1>' +
     esc(doc.title) +

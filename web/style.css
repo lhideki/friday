@@ -343,6 +343,13 @@ dialog::backdrop{background:#02060ab8;backdrop-filter:blur(3px)}
 .retained-output>p{margin:4px 0 12px}
 .retained-output>a{display:inline-block;margin:8px 15px 0 0}
 .written-answer{grid-column:1/-1;width:100%;min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:16px;overflow-wrap:anywhere}
+/* Report content follows the verified deliverable, not a fixed report form. */
+.report-table-wrap{max-width:100%;overflow:auto}
+.report-warnings{padding:10px 14px;border:1px solid var(--amber);border-radius:8px}
+#reportContent[data-layout="research"] .report-research{border:1px solid var(--line);border-radius:8px;padding:12px 15px;margin:12px 0}
+#reportContent[data-layout="visual"] .report-gallery{margin-top:4px}
+#reportContent[data-layout="data"] .written-answer .comparison{margin-top:18px}
+.answer-prose{margin-top:10px}
 .written-answer h3{font-size:18px;line-height:1.45}
 .written-answer h4{margin:16px 0 4px;font-size:14px;color:var(--cyan)}
 .written-answer p{max-width:70em;margin:6px 0;line-height:1.85;white-space:pre-wrap}

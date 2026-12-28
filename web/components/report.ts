@@ -1,5 +1,6 @@
 import type {Brief, ManagerReport, ObserverReport, Report} from '../../src/contracts/index.ts';
 import {roleLabel} from '../../src/shared/roles.ts';
+import {reportLayout, type ReportPart} from '../../src/shared/report-layout.ts';
 import {$, link, make} from '../dom.ts';
 import {apiLabel, usd} from '../fleet/observatory.ts';
 import type {Seek} from '../fleet/types.ts';
@@ -62,7 +63,7 @@ function comparison(report: Report) {
   return section;
 }
 
-export function retainedView(report: Report) {
+export function retainedView(report: Report, showPreview = false) {
   const {retained} = report;
   if (!retained) throw Error('合格版がありません。');
   const base = '/apps/' + report.id + '/' + report.rev + '/' + retained.iteration + '/';
@@ -71,6 +72,17 @@ export function retainedView(report: Report) {
   if (retained.format === 'text') section.append(answerView(base, retained));
   else if (retained.file) section.append(downloadLink(base, retained.file), link('利用手順', base + 'README.md'));
   section.append(link('合格版の試験結果', base + 'tests.json'));
+  if (showPreview && retained.preview) {
+    const gallery = make('div', '', 'report-gallery');
+    gallery.append(
+      screen(
+        base + 'preview.png',
+        '直前の合格版 · 反復 ' + retained.iteration,
+        '反復 ' + retained.iteration + ' の検査済み画面です。現在の反復の成果物ではありません。'
+      )
+    );
+    section.append(gallery);
+  }
   return section;
 }
 
@@ -91,7 +103,7 @@ function overview(report: Report) {
   }
   if (guide.childElementCount && !brief?.answer) section.append(guide);
   if (ready && brief?.answer) section.append(answerView(base, brief));
-  if (report.retained) section.append(retainedView(report));
+  if (report.retained) section.append(retainedView(report, true));
   if (ready && brief?.preview) {
     const gallery = make('div', '', 'report-gallery');
     gallery.append(screen(base + 'preview.png', 'PC', '検査したアプリの画面'));
@@ -122,8 +134,12 @@ function results(brief: Brief) {
     const tr = body.insertRow();
     for (const value of row) tr.insertCell().textContent = value;
   }
+  const wrap = make('div', '', 'report-table-wrap');
+  wrap.tabIndex = 0;
+  wrap.setAttribute('aria-label', '確認結果の表');
+  wrap.append(table);
   section.append(
-    table,
+    wrap,
     ...brief.changes.map(line => make('p', line, 'report-change')),
     ...brief.notes.map(line => make('p', line, 'dim'))
   );
@@ -167,6 +183,7 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
     $('reportDialog').close();
     main.replaceChildren();
     delete main.dataset.key;
+    delete main.dataset.layout;
     $('reportMessage').textContent = '';
     $('saveReport').removeAttribute('href');
     $('savePdf').removeAttribute('href');
@@ -188,6 +205,8 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
   const focusRole = focused?.closest<HTMLElement>('[data-role]')?.dataset.role;
   const focusSeq = focused?.dataset.seq;
   const {manager: m, observer: o} = report;
+  const layout = reportLayout(report);
+  main.dataset.layout = layout.kind;
   $('reportMessage').textContent = report.summary;
   $('reportTitle').textContent = report.title + ' · ' + eventNo(report.seq);
   main.replaceChildren(
@@ -207,11 +226,11 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
       'dim'
     ),
     make('strong', report.summary, 'report-lead'),
-    make('p', report.next),
-    overview(report)
+    make('p', report.next)
   );
+  const opinions = make('section', '', 'report-opinions');
   for (const opinion of report.opinions ?? []) {
-    main.append(
+    opinions.append(
       make(
         'h3',
         roleLabel(opinion.role) +
@@ -223,10 +242,38 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
     );
   }
   const {section: figures, costs} = reportCharts(report, seek);
-  if (figures.childElementCount) main.append(figures);
-  if (report.status === 'completed' && !report.doubts.length && report.brief?.comparison)
-    main.append(comparison(report));
-  if (report.brief) main.append(results(report.brief));
+  const notes = make('section', '', 'report-warnings');
+  if (report.doubts.length) {
+    notes.append(make('h3', '未確認事項'));
+    for (const doubt of report.doubts) notes.append(make('p', doubt, 'warn'));
+  }
+  const research = make('details', '', 'report-research');
+  if (m.researchFiles?.length) {
+    research.open = layout.kind === 'research';
+    research.append(
+      make('summary', (report.live ? '調査結果と出典' : '模擬調査結果') + ' · ' + m.researchFiles.length + ' 件')
+    );
+    for (const {task, name} of m.researchFiles) {
+      research.append(
+        researchReport({name, source: {run_id: report.id, rev: report.rev, iteration: report.iteration, task}})
+      );
+    }
+  }
+  const parts: Partial<Record<ReportPart, HTMLElement>> = {
+    result: overview(report),
+    ...(report.status === 'completed' && !report.doubts.length && report.brief?.comparison
+      ? {comparison: comparison(report)}
+      : {}),
+    ...(report.brief ? {checks: results(report.brief)} : {}),
+    quality: figures,
+    research,
+    notes,
+    opinions
+  };
+  for (const part of layout.parts) {
+    const block = parts[part];
+    if (block?.childElementCount) main.append(block);
+  }
   const stats = make('div', '', 'report-stats');
   for (const [name, value] of [
     ['作業', m.done + ' / ' + m.total],
@@ -306,22 +353,6 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
       row.append(evidence(item.source, seek), make('p', item.text));
       main.append(row);
     }
-  }
-  if (report.doubts.length) {
-    main.append(make('h3', '未確認事項'));
-    for (const doubt of report.doubts) main.append(make('p', doubt, 'warn'));
-  }
-  if (m.researchFiles?.length) {
-    const details = make('details');
-    details.append(
-      make('summary', (report.live ? '調査結果と出典' : '模擬調査結果') + ' · ' + m.researchFiles.length + ' 件')
-    );
-    for (const {task, name} of m.researchFiles) {
-      details.append(
-        researchReport({name, source: {run_id: report.id, rev: report.rev, iteration: report.iteration, task}})
-      );
-    }
-    main.append(details);
   }
   $('saveReport').href = '/api/runs/' + report.id + '/report?at=' + report.seq;
   $('savePdf').href = $('saveReport').getAttribute('href') + '&format=pdf';
