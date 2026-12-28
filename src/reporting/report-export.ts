@@ -1,5 +1,6 @@
 import type {Answer, Artifacts, Comparison, ObserverReport, Report, Research, Table} from '../contracts/index.ts';
 import {costChart, fundingLabel, ratingChart, roleChart, testChart} from '../shared/charts.ts';
+import {documentProse} from '../shared/document-prose.ts';
 import {escapeMarkdown} from '../shared/markup.ts';
 import {apiNames, ratingRows, money as usd} from '../shared/metrics.ts';
 import {roleLabel} from '../shared/roles.ts';
@@ -30,6 +31,8 @@ const source = (n?: number) => (n ? 'E' + String(n).padStart(3, '0') : '判定�
 const uri = (type: string, data: string | Uint8Array) =>
   'data:image/' + type + ';base64,' + Buffer.from(data).toString('base64');
 const text = (value: string, style = 'body'): TextBlock => ({kind: 'text', value, style});
+const prose = (value: string): ReportBlock[] =>
+  documentProse(value).map(block => (block.kind === 'text' ? text(block.value) : block));
 const table = (columns: string[], rows: string[][]): ReportBlock => ({kind: 'table', columns, rows});
 const figure = (caption: string, src: string, style: string): Figure => ({kind: 'figure', caption, src, style});
 const graphic = (image: {svg: string; label: string}, style: string) =>
@@ -204,7 +207,10 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
         add(
           'answer-detail',
           '結果の説明',
-          ...answer.sections.flatMap(section => [text(section.heading, 'heading'), text(section.body)])
+          ...answer.sections.flatMap(section => [
+            text(section.heading, 'heading'),
+            ...(answer.file || answer.convert ? [text(section.body)] : prose(section.body))
+          ])
         );
       } else if (part === 'preview') {
         const {rows, columns, count} = answer.preview!;
@@ -435,7 +441,7 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
             section.items.map(item => [item.name, String(item.value), item.source])
           )
         ];
-      } else if (section.kind === 'text') blocks = [text(section.body)];
+      } else if (section.kind === 'text') blocks = prose(section.body);
       else if (section.kind === 'table') blocks = [table(section.columns, section.rows)];
       else blocks = [{kind: section.kind, items: section.items}];
       composed.push({id: 'authored-' + i, heading: section.heading, blocks: [...blocks, reference]});

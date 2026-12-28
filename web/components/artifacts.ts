@@ -1,6 +1,7 @@
 import type {Answer, Brief, Research} from '../../src/contracts/index.ts';
 import {answerLayout, type AnswerPart} from '../../src/shared/report-layout.ts';
 import {link, make} from '../dom.ts';
+import {proseView} from './document-prose.ts';
 import {fileUrl} from '../fleet/observatory.ts';
 import type {Artifact} from '../fleet/types.ts';
 
@@ -91,7 +92,8 @@ export function answerView(
         if ((selection.only && part !== selection.only) || selection.omit?.includes(part)) continue;
         if (part === 'prose') {
           const prose = make('section', '', 'answer-prose');
-          for (const {heading, body: text} of answer.sections) prose.append(make('h4', heading), make('p', text));
+          for (const {heading, body: text} of answer.sections)
+            prose.append(make('h4', heading), ...(answer.file || answer.convert ? [make('p', text)] : proseView(text)));
           body.append(prose);
           continue;
         }
