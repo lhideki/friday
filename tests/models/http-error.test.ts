@@ -36,6 +36,7 @@ test('関数と推論量の競合は本文やキーを残さずに理由を表�
 });
 
 test('Manager の HTTP 400 では確定済みの判定料金を保持し、未送信の追加生成だけを解放して再送しません', async t => {
+  const model = 'gpt-6.2-sol';
   const sent: string[] = [];
   const provider = await loadProvider(
     () => secret,
@@ -78,7 +79,7 @@ test('Manager の HTTP 400 では確定済みの判定料金を保持し、未�
   assert.equal(e.agent, 'lead');
   assert.equal(e.model, model);
   assert.equal(e.api, 'responses');
-  assert.match(e.text, /Manager.*T1.*Responses API.*gpt-5\.4-mini.*HTTP 400.*text\.format/);
+  assert.match(e.text, /Manager.*T1.*Responses API.*gpt-6\.2-sol.*HTTP 400.*text\.format/);
   const usage = events.filter(e => e.type === 'usage');
   assert.equal(usage.length, 2);
   assert.equal(

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {syntheticModels} from '../fixtures/synthetic-models.ts';
 import test, {type TestContext} from 'node:test';
 import {routerQuote} from '../../src/agents/router.ts';
 import type {MissionInput} from '../../src/contracts/index.ts';
@@ -17,6 +18,7 @@ const routing =
   };
 
 async function setup(t: TestContext, assess: Assess, options: MissionInput = {}) {
+  syntheticModels(t, 'premium', 'basic', 'other');
   const {provider, chats, decisions} = await fakeProvider(undefined, {}, assess);
   // "premium" initially matches each requested effort. "basic" is
   // cheaper but uses a different effort. The third lacks the required skill.

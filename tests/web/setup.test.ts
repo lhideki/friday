@@ -386,7 +386,7 @@ test('生成モデルを指定しても Decisions API の担当と見積もり�
   await estimate(page);
   await page.fill('#mission', '一般的なタスク管理ツールを作成してください。追加の査読は不要です。');
   await page.click('#settings summary');
-  await page.selectOption('#engine', 'id:gpt-5.4-mini');
+  await page.selectOption('#engine', 'id:gpt-6.2-sol');
   await page.selectOption('#mode', 'uniform');
   await estimate(page);
   await page.click('#start');
@@ -406,7 +406,7 @@ test('生成モデルを指定しても Decisions API の担当と見積もり�
     ['VERIFIER', 'OBSERVER', 'REPORTER']
   );
   assert.ok(decisions.every(c => c.model === 'gpt-6-luna'));
-  assert.ok(chats.every(c => c.model === 'gpt-5.4-mini'));
+  assert.ok(chats.every(c => c.model === 'gpt-6.2-sol'));
 });
 
 test('編成・予算を変更後、推定して実行の1操作で最新条件の実行確認へ進みます', async t => {

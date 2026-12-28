@@ -200,7 +200,7 @@ test('OpenAI の応答が不正でもモックへ切り替えず、キーを履�
     () => 'not-a-key',
     async url => {
       assert.equal(url, 'https://api.openai.com/v1/models');
-      return Response.json({data: [{id: 'gpt-5.4-mini'}]});
+      return Response.json({data: [{id: 'gpt-6.2-sol'}]});
     }
   );
   provider.complete = async () => ({text: 'invalid json', input: 10, output: 4});
@@ -210,7 +210,7 @@ test('OpenAI の応答が不正でもモックへ切り替えず、キーを履�
   assert.ok(s.observation && s.briefing);
   assert.equal(s.observation.stop, 'stalled');
   assert.equal(s.iteration, s.briefing.budgetPolicy.repairPatience + 1);
-  assert.equal(s.cost, 26 * s.iteration);
+  assert.equal(s.cost, (10 * 2 + 4 * 10) * s.iteration);
   assert.equal(s.reserved, 0);
   assert.equal(r.read(s.id).events.filter(e => e.type === 'invalid').length, s.iteration);
   assert.doesNotMatch(JSON.stringify(r.read(s.id)), /not-a-key/);
@@ -245,7 +245,7 @@ test('差し戻し後の合流が最新の保存処理と初回の成果物の�
 test('実モデルの予算を一括予約し、使用量不明時は再送を保留', async t => {
   const provider = await loadProvider(
     () => 'fixture',
-    async () => Response.json({data: [{id: 'gpt-5.4-mini'}]})
+    async () => Response.json({data: [{id: 'gpt-6.2-sol'}]})
   );
   let calls = 0;
   provider.complete = async () => {
@@ -315,7 +315,7 @@ test('送信後の中断で使用量が不明なときは予約額を保持し�
     recovered = checkpoint(t, source);
     throw Error('応答前に中断');
   };
-  const id = source.start({budget: 100000});
+  const id = source.start({budget: 300000});
   await source.wait(id);
   const r = expectValue(recovered);
   const {state, events} = r.read(id);

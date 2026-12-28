@@ -6,7 +6,7 @@ import {reviewContext} from '../computation/review.ts';
 import type {CalculationSpec, ExperimentProgress, Files, ProposalResult, Run, Task} from '../../contracts/index.ts';
 import {proposeWorkers, startWorkers, workerCapacity} from '../../fleet/worker-team.ts';
 import {idleTask} from '../../fleet/dispatch.ts';
-import {taxonomy} from '../../fleet/taxonomy.ts';
+import {hasLegacyAssignment, taxonomy} from '../../fleet/taxonomy.ts';
 import {limitOutputEffort} from '../../models/agent-models.ts';
 import {requestsFor} from '../../models/request.ts';
 import {envelope} from '../../workflows/workflow-schema.ts';
@@ -35,6 +35,9 @@ export async function proposeTool(
     s.unsent[t.id] !== 0
   )
     throw Error('追加生成の条件が一致しません。');
+  // Additional proposals and parallel workers are new generations, even when
+  // the original proposal was already approved before a pause.
+  if (hasLegacyAssignment({catalog: s.plan.catalog, tasks: [t]})) return {stop: 'legacy'};
   const left = config.seconds * 1000 - s.ms - (Date.now() - s.clock);
   const elapsed = Date.now() - progress.since;
   const reserve =

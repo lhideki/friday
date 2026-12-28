@@ -6,7 +6,9 @@ import {assignModels} from './selection.ts';
 // checks, including recent failures. The caller prices each candidate against
 // the complete plan or repair before committing the assignment.
 export function* roleChoices(task: Task, catalog: Catalog, options: Selection, tier?: string) {
-  if (!task.quality || task.auction || options.mode !== 'fleet' || options.preferred) return;
+  // A market still prices production competitively. Keep the configured
+  // priority for planning, integration and inspection across strategies.
+  if (!task.quality || options.mode !== 'fleet' || options.preferred) return;
   const policy = rolePolicy(catalog, task.role, task.cap);
   const ranking = task.ranking;
   if (!policy || !ranking) return;

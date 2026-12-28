@@ -67,7 +67,7 @@ export function allocate(
       : 0;
   const share = trials && limit ? Math.floor((limit - (planning?.spent ?? 0)) / trials) : undefined;
   // Prioritize difficult coding only with an explicit goal and enough
-  // headroom for another full attempt. Never override a pin or an auction.
+  // headroom for another full attempt. Never override a pin or a production auction.
   const assign = (budget: number, preferred: string, reviewTier: string) => {
     const options = {...selection, budget};
     assignModels(tasks, catalog, options);

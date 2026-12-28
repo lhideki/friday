@@ -177,7 +177,7 @@ test('初期値を期待する誤った試験とその続きは、試験の修�
   );
   assert.deepEqual(
     chats.filter(c => c.task === 'T3').map(c => c.effort),
-    ['none', 'low']
+    ['low', 'medium']
   );
   assert.equal(chats.filter(c => c.task === 'T2').length, 1);
   assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
@@ -230,7 +230,7 @@ test('手順の修正で実際の保存不具合を検出し、成果物を修�
   for (const task of ['T3', 'T2'])
     assert.deepEqual(
       chats.filter(c => c.task === task).map(c => c.effort),
-      ['none', 'low']
+      ['low', 'medium']
     );
   assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
   assert.equal(r.textFiles(s.id, s.rev, s.iteration)['artifact.txt'], counter.T2.content);

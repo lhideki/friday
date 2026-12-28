@@ -144,12 +144,15 @@ test('予算が1マイクロドルでも不足すれば effort の変更・呼�
 });
 
 test('Chat と Responses の指定値を検証し、推論トークンを二重計上せず実績を分離', async t => {
-  const model = 'gpt-5.4-mini';
+  const model = 'gpt-6.1-terra';
+  const lead = 'gpt-6.2-sol';
+  const models: string[] = [];
   const sent: [string, string | undefined, number][] = [];
   const provider = await loadProvider(
     () => 'fake',
     async (url, init) => {
-      if (url.endsWith('/models')) return listing(model);
+      if (url.endsWith('/models')) return Response.json({data: [{id: model}, {id: lead}]});
+      models.push(generationRequest(init).model);
       const {task: id, effort, limit} = generationRequest(init);
       sent.push([id, effort, limit]);
       const results: Record<string, object> = {
@@ -163,10 +166,14 @@ test('Chat と Responses の指定値を検証し、推論トークンを二重�
       return generationReply(url, results[id], 100, 40, 0, 10);
     }
   );
+  // Only Terra is eligible for coding in this fixture. Keep the same worker across repairs.
+  provider.catalog.models = provider.catalog.models.map(m =>
+    m.id === lead ? {...m, skills: m.skills?.filter(s => s !== 'coding')} : m
+  );
   let round = 0;
   const r = new Runtime({dir: ':memory:', provider, runner: async () => check(++round === 3)});
   t.after(() => r.close());
-  const s = await r.wait(r.start({model, budget: 200000}));
+  const s = await r.wait(r.start({budget: 1e6}));
   assert.equal(s.status, 'completed');
   assert.deepEqual(
     sent.filter(([id]) => id === 'T3'),
@@ -177,7 +184,10 @@ test('Chat と Responses の指定値を検証し、推論トークンを二重�
     ]
   );
   assert.equal(s.output, sent.length * 40);
-  assert.equal(s.cost, sent.length * (100 * 0.75 + 40 * 4.5));
+  assert.equal(
+    s.cost,
+    models.reduce((n, id) => n + (id === model ? 100 + 40 * 5 : 100 * 2 + 40 * 10), 0)
+  );
   const usage = r.read(s.id).events.filter(e => e.type === 'usage');
   assert.ok(usage.every(e => e.reasoningTokens === 10));
   const stats = r.observations.history(provider.catalog).filter(h => h.agent === 'cases');

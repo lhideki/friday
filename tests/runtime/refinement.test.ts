@@ -21,7 +21,7 @@ const touch = (minSide: number, fits = true) => touchRating(policy, [{width: 320
 const inspect = (minSide = 34) =>
   Array.from({length: 5}, (_, i) => ({name: '操作 ' + i, ok: true, ...(i === 4 ? {fuzzy: touch(minSide)} : {})}));
 const runner = async () => [{name: '画面', target: 'T2', ok: true}];
-const options = {budget: 1000000, fault: false, iterations: 3};
+const options = {budget: 3000000, fault: false, iterations: 3};
 const setup = async (t: TestContext, overrides: RuntimeOptions = {}) => {
   const provider = overrides.provider ?? (await fakeProvider()).provider;
   const r = new Runtime({
@@ -178,7 +178,7 @@ test('反復上限、無効化、修正予算の不足では改善を強行し�
     assert.equal(s.qualityHistory, undefined);
     assert.equal(expectValue(s.userChecks.find(c => c.fuzzy)?.fuzzy).score, 30);
   }
-  const tight = await r.wait(r.start({budget: 56000, fault: false, iterations: 4}));
+  const tight = await r.wait(r.start({budget: 135000, fault: false, iterations: 4}));
   assert.equal(tight.status, 'completed');
   assert.ok(tight.qualityStop != null);
   assert.match(tight.qualityStop, /残予算/);

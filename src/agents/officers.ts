@@ -96,17 +96,21 @@ function jobFor(
   const request = line(missionParts(mission).instruction, 400);
   const generation = prior?.calls.at(-1);
   const compose = role === 'Reporter' && (prior ? prior.document === true : options.compose !== false);
-  return languageJob(catalog, {
-    ...(role === 'Reporter' && !compose ? compactReporter : profiles[role]),
-    role,
-    request,
-    contextBytes: compose ? 22500 : 5600,
-    limit: generation?.limit ?? (compose ? 2600 : 850),
-    // The verifier returns one short note. Pin its policy effort explicitly
-    // so a stronger model does not also expand the 850-token output budget.
-    effort: generation?.effort ?? (role === 'Verifier' ? rolePolicy(catalog, role)?.effort : undefined),
-    ...options
-  });
+  return languageJob(
+    catalog,
+    {
+      ...(role === 'Reporter' && !compose ? compactReporter : profiles[role]),
+      role,
+      request,
+      contextBytes: compose ? 22500 : 5600,
+      limit: generation?.limit ?? (compose ? 2600 : 850),
+      // The verifier returns one short note. Pin its policy effort explicitly
+      // so a stronger model does not also expand the 850-token output budget.
+      effort: generation?.effort ?? (role === 'Verifier' ? rolePolicy(catalog, role)?.effort : undefined),
+      ...options
+    },
+    prior
+  );
 }
 
 // Include all roles in the original consent. A replan may not add a new
@@ -125,16 +129,17 @@ export function officerQuotes(
   const assessors = Object.keys(profiles).flatMap(role => {
     const previous = approved?.find(item => item.role === role);
     if (approved && !previous) return [];
+    const policy = rolePolicy(catalog, role);
     const options = {
       model: previous?.calls.at(-1)?.model ?? model,
-      preferred: rolePolicy(catalog, role) ? preferred : undefined,
+      preferred: policy ? preferred : undefined,
       decisions: decisions && (!previous || previous.calls.some(c => c.api === 'decisions')),
       compose
     };
     // When a goal calls for many trials, prefer an assessment that leaves
     // room for those trials. A share is not a reason to omit a role.
     const economical =
-      share && !model && !approved && rolePolicy(catalog, role)
+      share && !model && !approved && policy
         ? jobFor(role, mission, catalog, {...options, available: share})
         : undefined;
     // If the full document allowance cannot fit the per-role share, retain
@@ -143,7 +148,10 @@ export function officerQuotes(
       !economical && share && !approved && role === 'Reporter' && compose
         ? jobFor(role, mission, catalog, {...options, compose: false, available: share})
         : undefined;
-    const job = economical ?? compact ?? jobFor(role, mission, catalog, options, previous);
+    // The per-trial share is a target. When even the last eligible tier
+    // exceeds it, quote that tier against the full budget before dispatch.
+    const fallback = share && !model && !approved && policy ? {...options, preferred: policy.models.at(-1)} : options;
+    const job = economical ?? compact ?? jobFor(role, mission, catalog, fallback, previous);
     return job
       ? [{...publicJob(job), ...(job.format.json_schema.schema.properties.document ? {document: true} : {})}]
       : [];

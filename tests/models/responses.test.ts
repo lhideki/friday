@@ -69,7 +69,7 @@ test('Manager は推論量と関数を Responses API で併用し、結果を同
   assert.equal(s.status, 'completed', events.at(-1)?.text);
   assert.equal(lead.length, 2);
   const [first, follow] = lead;
-  assert.equal(first.model, model);
+  assert.equal(first.model, 'gpt-6.2-sol');
   assert.deepEqual(first.reasoning, {effort: 'high'});
   assert.ok(first.text.format.schema.required.includes('toolRequest'));
   assert.ok(first.text.format.schema.required.includes('fleet'));
@@ -94,7 +94,7 @@ test('Manager は推論量と関数を Responses API で併用し、結果を同
     ['responses', 'responses']
   );
   assert.equal(metered[0].reasoningTokens, 12);
-  assert.equal(metered[0].cost, Math.ceil(90 * 0.75 + 10 * 0.075 + 30 * 4.5));
+  assert.equal(metered[0].cost, Math.ceil(90 * 2 + 10 * 0.1 + 30 * 10));
   assert.equal(s.reserved, 0);
   assert.ok(events.every(e => e.total + e.reserved <= s.plan.config.budget && e.reserved >= 0));
   assert.equal(searches.length, 0);

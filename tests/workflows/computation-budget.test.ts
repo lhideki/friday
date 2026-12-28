@@ -214,7 +214,7 @@ test('手動予算で開発時の誤りから次の試行を選び、最良値�
 
 test('予算不足・反復上限・追加査読の辞退を守り、単一構成なら総合担当だけが再検討します', async t => {
   const {run} = await setup(t);
-  const small = await run({budget: 15000});
+  const small = await run({budget: 38000});
   assert.equal(small.state.iteration, 1);
   const adjustment = small.events.find(e => e.intervention?.action === 'effort')?.intervention;
   assert.equal(adjustment?.task, 'T4');

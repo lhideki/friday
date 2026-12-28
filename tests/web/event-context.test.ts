@@ -7,7 +7,7 @@ import {fakeProvider} from '../fixtures/research-fixture.ts';
 test('Event Stream に記録済みの補足を表示します。既存の行、費用、再生位置は維持します', async t => {
   const {provider} = await fakeProvider();
   const {page, base, runtime} = await dashboard(t, {provider, pace: 10});
-  const id = runtime.start({iterations: 1, budget: 100000});
+  const id = runtime.start({iterations: 1, budget: 300000});
   await runtime.wait(id);
   const {state, events} = runtime.read(id);
   assert.equal(state.status, 'completed');

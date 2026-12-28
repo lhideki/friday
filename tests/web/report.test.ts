@@ -121,7 +121,11 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
   assert.match(await page.innerText('#reportContent [data-role=Observer]'), /予算に問題/);
   assert.equal(await page.locator('#reportContent a[href$="result.html"]').count(), 1);
   assert.match(await page.innerText('#reportContent .report-action'), /15\/16.*4\/5.*T2.*タスク名、期限/);
-  assert.equal(await page.locator('#reportContent .report-action button').count(), 2);
+  assert.equal(await page.locator('#reportContent .report-action .report-evidence button').count(), 2);
+  assert.equal(
+    await page.locator('#reportContent .report-action > button').count(),
+    s.report.observer.interventions.length
+  );
   await page.locator('#reportContent summary', {hasText: '調査結果と出典'}).click();
   await page.locator('#reportContent .research-report h3').first().waitFor();
   assert.equal(await page.locator('#reportContent .research-report').count(), 3);

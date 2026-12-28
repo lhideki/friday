@@ -15,7 +15,7 @@ test('Event Stream は通信図の直上で並列作業を追跡し、履歴の�
     return complete(req);
   };
   const {base, page, runtime} = await dashboard(t, {provider, pace: 10});
-  const id = runtime.start({iterations: 1, budget: 100000});
+  const id = runtime.start({iterations: 1, budget: 300000});
   t.after(() => gate.resolve());
   await page.goto(base);
   const stream = page.locator('#eventStream:has(+ .main)');

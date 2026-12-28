@@ -7,22 +7,14 @@ modelSkills:
   writing: 文章作成
   vision: 画像理解
 
+# 新規に選べる System 2 の範囲です。System 1 と、承認済みの呼び出しの単価・履歴には適用しません。
+system2Models: [gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol, gpt-6.3-astra]
+
 # Planning は Manager が担当します。API キーで利用でき、必要な能力と予算の条件を満たすモデルを上から選びます。
 roleDefaults:
   roles: [Manager, Reviewer, UserReviewer, Verifier, Observer, Reporter]
   effort: high
-  models:
-    - gpt-6.3-astra
-    - gpt-6.2-astra
-    - gpt-6-astra
-    - gpt-6.2-sol
-    - gpt-6.1-sol
-    - gpt-6-sol
-    - gpt-5.6-sol
-    - gpt-5.5
-    - gpt-5.4
-    - gpt-5.2
-    - gpt-5.4-mini
+  models: [gpt-6.3-astra, gpt-6.2-sol]
 
 # System 2 の適性 (skill) と基本の推論量 (effort)、System 1 の判定観点 (focus) です。
 # effort はモデルの対応範囲、役割、添付資料や修正の有無に応じて調整します。Decisions API には指定しません。

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {syntheticModels} from '../fixtures/synthetic-models.ts';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -191,7 +192,7 @@ test('実行するまで外部推論なし。添付は必要な担当にのみ�
   const provider = await loadProvider(
     () => 'fixture',
     async (url, init) => {
-      if (url.endsWith('/models')) return Response.json({data: [{id: 'gpt-5.4-mini'}, {id: 'gpt-6-luna'}]});
+      if (url.endsWith('/models')) return Response.json({data: [{id: 'gpt-6.2-sol'}, {id: 'gpt-6-luna'}]});
       assert.ok(typeof init.body === 'string');
       if (url.endsWith('/decisions')) {
         assert.doesNotMatch(init.body, /FRIDAY_PRIVATE_123|sk-secret|base64/);
@@ -293,6 +294,7 @@ test('実行するまで外部推論なし。添付は必要な担当にのみ�
 });
 
 test('添付形式に適合する担当だけ選び、候補不足なら保留する', async t => {
+  syntheticModels(t, 'plain', 'vision');
   const cheap = {id: 'plain', quality: 3, input: 1, output: 1};
   const vision = {...cheap, id: 'vision', input: 2, inputs: ['text', 'image']};
   const provider = {

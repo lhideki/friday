@@ -27,7 +27,7 @@ export function renderCatalog(info: DashboardInfo, strategyLabels: Record<string
     ? 'API キーは未設定です。'
     : d?.error ||
       (d ? '取得 ' + d.count + ' 件 · ' + new Date(d.checkedAt).toLocaleString('ja-JP') : '登録済み') +
-        ' · 候補 ' +
+        ' · System 2 候補 ' +
         c.models.length +
         ' 件 · 単価は100万トークンあたり USD(' +
         c.version +

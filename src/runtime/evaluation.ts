@@ -3,6 +3,7 @@ import {unmet} from '../agents/improvements.ts';
 import {estimateWork} from '../agents/manager.ts';
 import {consultOfficer, officerReserve} from '../agents/officers.ts';
 import type {Attachment, Check, Run, Task} from '../contracts/index.ts';
+import {hasLegacyAssignment, rolePolicy} from '../fleet/taxonomy.ts';
 import {assignModels} from '../models/selection.ts';
 import {roleChoices} from '../models/role-selection.ts';
 import {limitOutputEffort} from '../models/agent-models.ts';
@@ -35,7 +36,24 @@ function alternatives(runtime: Runtime, s: Run, targets: string[], invalid: stri
       const avoid = {[task.id]: [...(s.avoid[task.id] ?? []), task.model]};
       const selection = {...options, avoid};
       assignModels([next], catalog, selection);
-      if (next.model) priorities.set(task.id, roleChoices(next, catalog, selection));
+      if (next.model) {
+        const choices = [...roleChoices(next, catalog, selection)];
+        // After a verification failure, try the other qualified leads first.
+        // Before lowering effort, recheck the current lead without excluding
+        // it for this attempt. The same repair and report budget applies.
+        const policy = rolePolicy(catalog, task.role, task.cap);
+        if (
+          !invalid &&
+          policy?.models.includes(task.model) &&
+          task.effort === policy.effort &&
+          next.effort !== task.effort
+        ) {
+          const same = {...task};
+          assignModels([same], catalog, {...options, avoid: s.avoid});
+          if (same.ranking?.some(row => row.id === task.model && !row.reasons.length)) choices.push(task);
+        }
+        priorities.set(task.id, choices);
+      }
     }
     // With automatic repairs, a settled schema mismatch may also be
     // corrected by the same model. Keep pins and search limits intact.
@@ -116,6 +134,16 @@ export async function evaluate(
     }
   }
   const retry = s.plan.tasks.filter(t => pending.has(t.id));
+  if (hasLegacyAssignment({catalog: s.plan.catalog, tasks: retry})) {
+    runtime.advise(s, {phase, reports, userChecks, work: [], stop: 'unavailable'});
+    s.status = 'failed';
+    runtime.record(
+      s,
+      'error',
+      '現在の生成候補にないモデルを使った作業のため、自動で再試行できません。新しい実行でモデルを選択してください。'
+    );
+    return;
+  }
   const replacementsFor = (keepModel = false) => {
     const candidates = alternatives(runtime, s, targets, invalid, keepModel);
     for (const task of candidates.replacements)

@@ -14,7 +14,7 @@ import {expectValue} from '../fixtures/assertions.ts';
 import {decisionResponse} from '../fixtures/research-fixture.ts';
 
 const key = () => 'fixture-secret';
-const ids = ['gpt-5.4-mini', 'gpt-6-luna', 'gpt-6.1-terra'];
+const ids = ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol'];
 const listed = (names: string[]) => Response.json({data: names.map(id => ({id}))});
 const fixture = () =>
   loadProvider(key, async url => (url.endsWith('/decisions') ? Response.json(decisionResponse()) : listed(ids)));
@@ -77,18 +77,18 @@ test('役割別選択、能力、最低品質、長さ制約、共通モデル�
   const choose = (config = {}) => plan(config, taxonomy.agents, catalog);
   assert.deepEqual(
     choose().tasks.map(t => t.model),
-    [ids[0], ids[0], ids[0], ids[0], 'code']
+    [ids[2], ids[0], ids[0], ids[2], 'code']
   );
   assert.equal(choose({model: ids[1]}).tasks[0].model, null);
   assert.ok(
     choose({mode: 'uniform'})
       .tasks.slice(0, 4)
-      .every(t => t.model === ids[0])
+      .every(t => t.model === ids[2])
   );
   expectValue(catalog.models.find(m => m.id === ids[1])).skills = ['writing'];
-  expectValue(catalog.models.find(m => m.id === ids[2])).context = 200;
-  assert.equal(choose().tasks[2].model, ids[0]);
-  assert.equal(choose().tasks[3].model, ids[0]);
+  expectValue(catalog.models.find(m => m.id === ids[0])).context = 200;
+  assert.equal(choose().tasks[2].model, ids[2]);
+  assert.equal(choose().tasks[3].model, ids[2]);
   assert.equal(choose().tasks[3].effort, 'high');
   assert.match(expectValue(choose().tasks[2].excluded).join(','), /上限不足/);
   assert.equal(price({input: 2, cached: 1, write: 3, output: 4}, {input: 100, cached: 20, write: 10, output: 10}), 230);
@@ -192,6 +192,7 @@ test('失敗率と遅延を選択に反映し、他の担当に混ぜない', as
   for (const h of [stats, {...stats, passed: 4, avgMs: seconds * 1000 + 1}]) {
     const p = plan({}, taxonomy.agents, catalog, {}, [h]);
     assert.equal(p.tasks[2].model, ids[2]);
-    assert.equal(p.tasks[3].model, ids[0]);
+    assert.equal(p.tasks[1].model, ids[0]);
+    assert.equal(p.tasks[3].model, ids[2]);
   }
 });

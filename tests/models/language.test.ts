@@ -81,16 +81,16 @@ test('Planning、Manager、Verifier、Observer、Reporter は予算と利用権�
   assert.equal(s.plan.officers?.find(o => o.role === 'Router')?.calls[0].effort, null);
   assert.ok(s.cost <= s.plan.config.budget && s.reserved === 0);
   const next = {...input, draftId: crypto.randomUUID()};
-  const reduced = runtime.preview({...next, budget: 500000});
-  assert.ok(reduced.budgetEstimate && reduced.budgetEstimate.recommended <= 500000);
+  const reduced = runtime.preview({...next, budget: 600000});
+  assert.ok(reduced.budgetEstimate && reduced.budgetEstimate.recommended <= 600000);
   assert.equal(reduced.tasks[0].model, 'gpt-6.2-sol');
   assert.equal(reduced.tasks[0].effort, 'high');
   const replay = makePlan(savedOptions(reduced.config, reduced.resolved), taxonomy.agents, provider.catalog);
   assert.deepEqual(replay.officers, reduced.officers);
-  const pinned = runtime.preview({...next, model: 'gpt-5.4-mini'});
-  assert.ok(pinned.tasks.filter(t => t.quality).every(t => t.model === 'gpt-5.4-mini'));
+  const pinned = runtime.preview({...next, model: 'gpt-6.2-sol'});
+  assert.ok(pinned.tasks.filter(t => t.quality).every(t => t.model === 'gpt-6.2-sol'));
   assert.equal(pinned.tasks[0].effort, 'high');
-  assert.equal(pinned.officers?.find(o => o.role === 'Reporter')?.calls.at(-1)?.model, 'gpt-5.4-mini');
+  assert.equal(pinned.officers?.find(o => o.role === 'Reporter')?.calls.at(-1)?.model, 'gpt-6.2-sol');
   const limited = officerQuotes(mission, provider.catalog, 'gpt-6-luna', true);
   assert.equal(limited.find(o => o.role === 'Reporter')?.calls.at(-1)?.effort, 'medium');
   assert.ok(limited.every(o => o.calls.every(c => c.effort !== 'high')));
@@ -100,14 +100,17 @@ test('Planning、Manager、Verifier、Observer、Reporter は予算と利用権�
 
 test('以前に確認済みの監査・報告のモデル、推論量、出力上限を再編成しても変更しません', async t => {
   const {provider} = await setup(t);
-  const old = officerQuotes(mission, provider.catalog, 'gpt-5.4-mini', true);
+  const old = officerQuotes(mission, provider.catalog, 'gpt-6.2-sol', true);
+  assert.ok(old.length);
   for (const spec of old) {
     const gen = spec.calls.find(c => c.purpose === 'generation');
     if (!gen) continue;
+    gen.model = 'gpt-5.4-mini';
     gen.effort = 'low';
     gen.limit = 850;
   }
   const refreshed = officerQuotes(mission, {...provider.catalog, models: openAIModels}, '', true, old);
+  assert.equal(refreshed.length, old.length);
   for (const spec of refreshed) {
     const prior = expectValue(old.find(o => o.role === spec.role));
     const terms = (calls: typeof spec.calls) => calls.map(c => [c.api, c.model, c.effort, c.limit]);
@@ -220,12 +223,12 @@ test('推定ボタンの重複送信を防ぎ、予算だけを編集した場�
   const a = await estimate(once);
   await assert.rejects(estimate(once), /重複/);
   assert.equal(chats.length, 1);
-  const adjusted = await estimate({...input, budget: 100000, estimateId: a.estimateId});
-  assert.equal(adjusted.config.budget, 100000);
+  const adjusted = await estimate({...input, budget: 500000, estimateId: a.estimateId});
+  assert.equal(adjusted.config.budget, 500000);
   assert.equal(adjusted.resolved, 'matrix');
   assert.equal(chats.length, 1);
-  const b = await estimate({...input, budget: 100000});
-  assert.equal(b.config.budget, 100000);
+  const b = await estimate({...input, budget: 500000});
+  assert.equal(b.config.budget, 500000);
   assert.ok(b.config.planning && a.config.planning);
   assert.equal(b.config.planning.spent, 2 * a.config.planning.spent);
   assert.equal(ledger(db, expectValue(draftScope(input.draftId))).count, 2);
@@ -480,7 +483,7 @@ test('CLI はモデルがあれば推定と mission に使用し、--mock では
         resolve('src/cli/cli.ts'),
         ...args,
         '--iterations=1',
-        '--budget=0.1',
+        '--budget=0.5',
         '説明会の案内を書いてください。追加査読は不要です。'
       ],
       {cwd: folder.path, env, encoding: 'utf8'}
@@ -489,13 +492,13 @@ test('CLI はモデルがあれば推定と mission に使用し、--mock では
   assert.match(cli('plan'), /実モデルで推定.*[\s\S]*編成 matrix/);
   const output = cli('mission');
   assert.match(output, /編成 matrix/);
-  assert.match(output, /予算 0.1 USD 手動/);
+  assert.match(output, /予算 0.5 USD 手動/);
   const calls = readFileSync(join(folder.path, 'calls.txt'), 'utf8').trim().split('\n');
   assert.deepEqual(calls, ['ESTIMATE', 'ESTIMATE', 'T1', 'T2', 'T3', 'T4', 'VERIFIER', 'OBSERVER', 'REPORTER']);
   const dir = expectValue(output.match(/output\/[a-f0-9-]{36}/))[0];
   const audit = JSON.parse(readFileSync(join(folder.path, dir, 'audit.json'), 'utf8'));
-  assert.equal(audit.state.cost, 8 * 165);
-  assert.equal(audit.state.spending.planning, 165);
+  assert.equal(audit.state.cost, 8 * 400);
+  assert.equal(audit.state.spending.planning, 400);
   assert.equal(audit.state.status, 'completed');
   assert.equal(audit.state.plan.resolved, 'matrix');
 });
@@ -512,7 +515,7 @@ test('実行中の質問も LLM が即答し、監査では質問費を二重計
     }
     return complete(request);
   };
-  const budget = 200000;
+  const budget = 600000;
   const id = runtime.start({mission, budget, languageRoles: true, iterations: 1});
   await started.promise;
   const before = runtime.state(id);

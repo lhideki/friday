@@ -251,8 +251,13 @@ export function validateRegistry(t: Registry) {
   const catalog = Object.fromEntries(openAIModels.map(m => [m.id, m]));
   for (const model of openAIModels)
     refs('openai.json profiles.' + model.profile + '.skills', model.skills ?? [], t.modelSkills);
+  const system2 = 'model-policy.yaml system2Models';
+  refs(system2, t.system2Models, catalog);
+  require(t.system2Models.length > 0, system2, '生成候補がありません');
+  require(new Set(t.system2Models).size === t.system2Models.length, system2, 'モデルが重複しています');
+  const candidates = Object.fromEntries(t.system2Models.map(id => [id, catalog[id]]));
   const modelList = (path: string, list: string[]) => {
-    refs(path, list, catalog);
+    refs(path, list, candidates);
     require(new Set(list).size === list.length, path, 'モデルが重複しています');
   };
   const defaults = 'model-policy.yaml roleDefaults';
@@ -358,7 +363,14 @@ export function loadRegistry(): Registry {
     ...data,
     ...agents,
     concepts: {...data.concepts, ...capabilities},
-    ...read<PolicyConfig>('model-policy', ['modelSkills', 'roleDefaults', 'routing', 'planning', 'catalog'])
+    ...read<PolicyConfig>('model-policy', [
+      'modelSkills',
+      'system2Models',
+      'roleDefaults',
+      'routing',
+      'planning',
+      'catalog'
+    ])
   } as Registry);
   for (const model of registry.catalog.models) model.systems = systemsFor(model);
   return registry;

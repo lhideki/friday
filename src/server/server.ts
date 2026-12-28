@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {estimateWithLanguage} from '../agents/strategy-advice.ts';
 import type {DashboardInfo} from '../contracts/index.ts';
-import {taxonomy} from '../fleet/taxonomy.ts';
+import {generationModels, noGenerationModels, taxonomy} from '../fleet/taxonomy.ts';
 import {loadProvider} from '../models/provider.ts';
 import {importExamples} from '../persistence/run-store.ts';
 import {attachmentLimits} from '../planning/attachments.ts';
@@ -32,13 +32,16 @@ export function createDashboard(runtime: Runtime) {
         if (assets.has(path)) return reply(200, assets.get(path), path.split('.').pop());
         if (path === '/api/info') {
           await runtime.provider?.refresh?.();
-          const live = runtime.provider?.catalog.live ? runtime.provider.catalog : null;
+          const catalog = runtime.provider?.catalog.live ? runtime.provider.catalog : null;
+          const live = catalog && {...catalog, models: generationModels(catalog)};
+          if (live && !live.models.length && !live.discovery?.error)
+            live.discovery = {checkedAt: 0, ...live.discovery, error: noGenerationModels};
           return reply(200, {
             sample,
             taxonomy,
             live,
             attachmentLimits,
-            history: live ? runtime.observations.history(live) : []
+            history: catalog ? runtime.observations.history(catalog) : []
           } satisfies DashboardInfo);
         }
         if (path === '/api/runs') return reply(200, runtime.list(url.searchParams.get('all') === '1'));

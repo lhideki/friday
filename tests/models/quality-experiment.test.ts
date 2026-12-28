@@ -11,7 +11,7 @@ import {fakeProvider} from '../fixtures/research-fixture.ts';
 const mission = '来場者数のカウンターアプリを作成してください。再読み込み時も件数を保持します。追加査読は不要です。';
 const budget = 5000000;
 const worker = ['none', 'low', 'medium', 'high'];
-const policies = ['fleet', 'astra', 'three', 'with-sol'];
+const policies = ['fleet', 'astra', 'three', 'without-astra'];
 const cases = ['valid', 'superficial', 'repair', 'exhausted'];
 const three = ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.3-astra'];
 const document = JSON.stringify({
@@ -25,7 +25,7 @@ async function trial(browser: Browser, arm: string, scenario: string) {
     ...counter,
     REPORTER: {note: '操作を確認しました。', document}
   });
-  const models = arm === 'three' ? three : arm === 'with-sol' ? [...three, 'gpt-6.2-sol'] : undefined;
+  const models = arm === 'three' ? three : arm === 'without-astra' ? [...three.slice(0, 2), 'gpt-6.2-sol'] : undefined;
   provider.catalog.models = openAIModels.filter(m => !models || models.includes(m.id));
   const complete = provider.complete;
   let drafts = 0;
@@ -65,7 +65,7 @@ async function trial(browser: Browser, arm: string, scenario: string) {
   try {
     const fixed = worker.includes(arm);
     if (fixed) rule.effort = arm;
-    const model = fixed ? 'gpt-5.5' : arm === 'astra' ? 'gpt-6.3-astra' : '';
+    const model = fixed ? 'gpt-6.2-sol' : arm === 'astra' ? 'gpt-6.3-astra' : '';
     const start = performance.now();
     const state = await runtime.wait(
       runtime.start({mission, budget, model, iterations: 3, languageRoles: true, allowJoins: false})
@@ -97,11 +97,10 @@ async function trial(browser: Browser, arm: string, scenario: string) {
     assert.equal(passed, scenario === 'valid' || scenario === 'repair');
     const calls = chats.map(c => [c.task, c.model, c.effort, c.limit]);
     if (model) assert.ok(chats.every(c => c.model === model));
-    if (models) assert.ok(chats.every(c => models.includes(c.model)));
+    assert.ok(chats.every(c => (models ?? taxonomy.system2Models).includes(c.model)));
     const efforts = chats.filter(c => c.task === 'T2').map(c => c.effort);
     if (fixed) {
-      const path =
-        arm === 'none' ? ['none', 'low', 'medium'] : arm === 'low' ? ['low', 'medium', 'medium'] : [arm, arm, arm];
+      const path = arm === 'none' || arm === 'low' ? ['low', 'medium', 'medium'] : [arm, arm, arm];
       assert.deepEqual(efforts, path.slice(0, scenario === 'repair' || scenario === 'exhausted' ? 3 : 1));
     }
     return {

@@ -74,11 +74,11 @@ test('予算の見積もりは課金を伴わず、各モデルの予約額と�
     async url => {
       assert.ok(url.endsWith('/models'));
       calls++;
-      return Response.json({data: [{id: 'gpt-5.4-mini'}, {id: 'gpt-6-luna'}, {id: 'gpt-6.2-sol'}]});
+      return Response.json({data: [{id: 'gpt-6.2-sol'}, {id: 'gpt-6-luna'}, {id: 'gpt-6.3-astra'}]});
     }
   );
   const p = plan({}, taxonomy.agents, api.catalog);
-  const expensive = plan({model: 'gpt-6.2-sol'}, taxonomy.agents, api.catalog);
+  const expensive = plan({model: 'gpt-6.3-astra'}, taxonomy.agents, api.catalog);
   assert.equal(calls, 1);
   assert.ok(p.budgetEstimate);
   assert.ok(p.budgetEstimate.initial > p.estimate);
@@ -92,18 +92,18 @@ test('予算の見積もりは課金を伴わず、各モデルの予約額と�
   const fresh = plan({mission: changed.config.mission}, taxonomy.agents, api.catalog);
   assert.ok(expectValue(fresh.budgetEstimate).recommended > p.config.budget);
   assert.ok(changed.budgetEstimate.recommended <= p.config.budget);
-  assert.equal(changed.tasks[0].model, 'gpt-5.4-mini');
+  assert.equal(changed.tasks[0].model, 'gpt-6.2-sol');
   assert.equal(changed.config.budget, p.config.budget);
 });
 
 test('判定専用の候補を生成と併用し、未対応なら生成だけを実行する', async () => {
-  const base = {id: 'deep', quality: 3, input: 1, output: 1};
+  const base = {id: 'gpt-6.2-sol', quality: 3, input: 1, output: 1};
   const fast = {...base, id: 'fast', decisionOnly: true, decisions: true, input: 2};
   const catalog = {source: 'fixture', live: true, models: [base, fast]};
   const {tasks} = plan({}, taxonomy.agents, catalog);
   assert.deepEqual(
     tasks.map(t => t.model),
-    ['deep', 'deep', 'deep', 'deep', 'code']
+    [base.id, base.id, base.id, base.id, 'code']
   );
   assert.ok(tasks.filter(t => t.quality).every(t => expectValue(t.models?.decision).model === 'fast'));
   const fallback = plan({}, taxonomy.agents, {...catalog, models: [base]});

@@ -26,7 +26,7 @@ test('HTTP 400 の履歴から失敗した担当、送信先、項目と未精�
   await page.goto(base + '/?run=' + s.id);
   await page.locator('#notice').filter({hasText: 'HTTP 400'}).waitFor();
   const text = await page.innerText('#notice');
-  assert.match(text, /Manager.*T1.*Responses API.*gpt-5\.4-mini.*HTTP 400.*reasoning.*予約額/);
+  assert.match(text, /Manager.*T1.*Responses API.*gpt-6\.2-sol.*HTTP 400.*reasoning.*予約額/);
   assert.equal(await page.innerText('#reportMessage'), text);
   await page.click('#node-lead [data-step=lead]');
   assert.match(await page.innerText('.effort-panel'), /System 2 · Responses API/);

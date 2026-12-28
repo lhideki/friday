@@ -108,7 +108,8 @@ export function cheaperAssignments(
     assignModels([copy], catalog, options);
     let best = row.ceiling;
     let replacement;
-    if (!copy.ranking) continue;
+    // Do not silently exchange an already approved, retired generator.
+    if (!copy.ranking?.some(c => c.id === task.model)) continue;
     const preferred = priorityTask === task.id ? priorities : [];
     const ordered = preferred.length
       ? [...preferred.map(id => copy.ranking!.find(c => c.id === id)).filter(r => !!r), ...copy.ranking]

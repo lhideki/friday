@@ -1,6 +1,7 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {estimateWithLanguage} from '../agents/strategy-advice.ts';
 import type {MissionInput} from '../contracts/index.ts';
+import {generationModels, noGenerationModels} from '../fleet/taxonomy.ts';
 import {loadProvider} from '../models/provider.ts';
 import {clean, prepareAttachments} from '../planning/attachments.ts';
 import {plan} from '../planning/planner.ts';
@@ -38,9 +39,18 @@ if (cmd === 'models') {
   const {catalog} = await loadProvider();
   if (!catalog.live) throw Error('OpenAI API キーが未設定です。task key:set で登録してください。');
   if (catalog.discovery?.error) throw Error(catalog.discovery.error);
-  console.log('接続先', catalog.source, '取得', catalog.discovery?.count ?? '手動設定', '候補', catalog.models.length);
+  const generators = generationModels(catalog);
+  console.log(
+    '接続先',
+    catalog.source,
+    '取得',
+    catalog.discovery?.count ?? '手動設定',
+    'System 2 候補',
+    generators.length
+  );
+  if (!generators.length) console.log(noGenerationModels);
   console.table(
-    catalog.models.map(({id, quality, input, cached, output, context, skills, systems, efforts, decisions}) => ({
+    generators.map(({id, quality, input, cached, output, context, skills, systems, efforts, decisions}) => ({
       id,
       quality,
       input,
