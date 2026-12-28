@@ -11,12 +11,13 @@ import type {
 } from '../../contracts/index.ts';
 import {controlRatings, measureTouch, touchRating, widths} from './experience.ts';
 import {captureViews, isolatedPage} from './browser.ts';
-import {action, steps, sourceCheck} from './criteria.ts';
+import {action, reloadAssertions, requiresReload, steps, sourceCheck} from './criteria.ts';
 import {designChecks} from '../../workflows/artifact.ts';
 import {parse} from 'yaml';
 
 interface Verification {
   capture?: Capture;
+  mission?: string;
   user?: boolean;
   policy?: FuzzyPolicy;
   measureControls?: FuzzyPolicy;
@@ -87,7 +88,7 @@ export async function fileChecks(
   files: Files,
   delivery: Pick<Delivery, 'requiredLanguages' | 'interactive'>,
   signal?: AbortSignal,
-  {capture, user = false, policy, measureControls}: Verification = {}
+  {capture, mission, user = false, policy, measureControls}: Verification = {}
 ) {
   const reports: Check[] = [];
   const check = (name: string, ok: unknown, target = 'T2', extra?: Partial<Check>) =>
@@ -96,6 +97,8 @@ export async function fileChecks(
   const source = files['artifact.txt'];
   const criteria = steps.parse(JSON.parse(files['criteria.json']));
   const rendered = ['html', 'svg'].includes(spec.extension);
+  const preserve = !user && rendered && delivery.interactive && mission && requiresReload(mission);
+  const assertions = preserve ? reloadAssertions(criteria) : undefined;
   if (!user) {
     reports.push(...designChecks(spec, delivery));
     const valid = source?.trim() && structure(spec.extension, source);
@@ -117,6 +120,8 @@ export async function fileChecks(
         rendered && criteria.some(c => c.steps.some(action) && !sourceCheck(c.steps.at(-1)!)),
         rendered ? 'T3' : 'T1'
       );
+      if (assertions && !assertions.size)
+        check('操作後に reload を行い、次の操作の前に保持された状態を画面で検査してください', false, 'T3');
     }
     if (!rendered && criteria.some(c => c.steps.some(s => !sourceCheck(s) && s.op !== 'continue'))) {
       check('本文の検査には includes または excludes を指定してください', false, 'T3');
@@ -182,25 +187,45 @@ export async function fileChecks(
           }
         : undefined;
     let previousPassed = true;
+    let missingProof = !!assertions?.size;
+    let probes: Step[] = [];
+    const advice = '操作前と区別できる状態を reload 後に検査してください';
     const outcomes: Check[] = [];
     for (const [i, c] of criteria.entries()) {
       signal?.throwIfAborted();
       const chained = c.steps[0].op === 'continue';
       if (chained && !previousPassed) {
-        check(c.requirement + '(前の手順が未達のため未確認です)', false);
+        check(c.requirement + '(前の手順が未達のため未確認です)', false, outcomes.at(-1)?.target);
         outcomes.push(reports[reports.length - 1]);
         continue;
       }
       if (i && !chained) await reset();
+      // A passing assertion that was already true on a fresh page cannot
+      // distinguish a saved change from a reset. Only probe read operations.
+      if (page && missingProof && !chained) {
+        probes = assertions?.get(c) ?? [];
+        for (const probe of probes) {
+          signal?.throwIfAborted();
+          const initial = await execute(probe, '', page).catch(() => undefined);
+          if (initial === false) {
+            missingProof = false;
+            break;
+          }
+        }
+      }
       const failed = await examine(c, source, page, observe);
       previousPassed = !failed;
       const step = c.steps[failed - 1];
       const detail = failed
         ? '(手順 ' + failed + ' ' + step.op + (step.id ? ' #' + step.id : '') + ' を確認できません)'
         : '';
-      check(c.requirement + detail, !failed, 'T2', {stepsPassed: failed ? failed - 1 : c.steps.length});
+      const weak = failed && missingProof && probes.includes(step);
+      check(c.requirement + detail + (weak ? ' ' + advice : ''), !failed, weak ? 'T3' : 'T2', {
+        stepsPassed: failed ? failed - 1 : c.steps.length
+      });
       outcomes.push(reports[reports.length - 1]);
     }
+    if (missingProof && outcomes.every(c => c.ok)) check(advice, false, 'T3');
     if (page) {
       // Diagnostic replay is evidence about setup, never a passing grade.
       // Recheck the original requirements after the test author repairs them.
