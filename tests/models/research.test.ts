@@ -189,6 +189,72 @@ test('Web 検索の実行契約、並列の個体別成果物、検索料、出�
   }
 });
 
+test('検索の実行記録が欠けた応答と、実行記録が空の応答を区別して精算します', async t => {
+  for (const output of [undefined, null, {}, [{}], [null], []]) {
+    const {provider, searches} = await fakeProvider(() => ({...searchResponse(), output}));
+    const r = fixture(t, provider);
+    const s = await r.wait(r.start({mission: 'Web 検索で調査', iterations: 1}));
+    const {events} = r.read(s.id);
+    const call = expectValue(events.find(e => e.type === 'model_call' && e.api === 'responses'));
+    const usage = events.find(e => e.type === 'usage' && e.api === 'responses');
+    const empty = Array.isArray(output) && !output.length;
+    assert.equal(s.status, 'failed');
+    assert.equal(searches.length, 1);
+    assert.equal(s.reserved, empty ? 0 : call.cap);
+    assert.equal(s.report?.research?.pending, empty ? 0 : 1);
+    assert.equal(
+      s.report?.doubts.some(d => d.includes('未精算')),
+      !empty
+    );
+    if (empty) {
+      assert.equal(usage?.searchCalls, 0);
+      assert.equal(usage?.toolCost, 0);
+    } else assert.equal(usage, undefined);
+  }
+});
+
+test('出典の形式が壊れても、確認できた検索料とトークンは一度だけ計上します', async t => {
+  for (const content of [null, [null], [{type: 'output_text', text: '未確認', annotations: {}}]]) {
+    const {provider, searches} = await fakeProvider(() => {
+      const result = searchResponse();
+      return {...result, output: [result.output[0], {type: 'message', content}]};
+    });
+    const r = fixture(t, provider);
+    const s = await r.wait(r.start({mission: 'Web 検索で調査', iterations: 1}));
+    const usage = r.read(s.id).events.filter(e => e.type === 'usage' && e.api === 'responses');
+    assert.equal(s.status, 'failed');
+    assert.equal(searches.length, 1);
+    assert.equal(s.reserved, 0);
+    assert.equal(s.report?.research?.pending, 0);
+    assert.equal(s.report?.research?.calls, 1);
+    assert.deepEqual(
+      usage.map(e => [e.searchCalls, e.toolCost, e.input, e.output]),
+      [[1, searchFee, 110, 50]]
+    );
+    assert.deepEqual(r.textFiles(s.id, 1, 1), {});
+  }
+});
+
+test('検索のキャッシュ書き込みも入力使用量と照合し、合計が入力を超えたら精算を保留します', async t => {
+  for (const write of [20, 101]) {
+    const {provider, searches} = await fakeProvider(() => {
+      const result = searchResponse();
+      Object.assign(result.usage.input_tokens_details, {cache_write_tokens: write});
+      return result;
+    });
+    const r = fixture(t, provider);
+    const s = await r.wait(r.start({mission: 'Web 検索で調査', iterations: 1}));
+    const {events} = r.read(s.id);
+    const call = expectValue(events.find(e => e.type === 'model_call' && e.api === 'responses'));
+    const usage = events.find(e => e.type === 'usage' && e.api === 'responses');
+    assert.equal(searches.length, 1);
+    assert.equal(s.status, write === 20 ? 'completed' : 'failed');
+    assert.equal(s.reserved, write === 20 ? 0 : call.cap);
+    if (write === 20) assert.deepEqual([usage?.input, usage?.cached, usage?.write], [110, 10, 20]);
+    else assert.equal(usage, undefined);
+  }
+});
+
 test('検索料金はページ閲覧と区別し、複数検索や実行内容が不明な回答は再送せずに止めます', async t => {
   for (const action of ['open_page', 'find_in_page', 'search', 'unknown']) {
     const {provider, searches} = await fakeProvider(() => {
