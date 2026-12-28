@@ -99,7 +99,9 @@ export async function infer(
             settle(reply) {
               const partial = measure(reply);
               runtime.settle(s, meta, partial, cap);
-              runtime.observations.add(s, {...observed, id: task.id + '/shell'}, batch, partial.latencyMs, 1, partial);
+              // This is a metered intermediate reply, not a verified result.
+              const step = {...observed, id: task.id + '/shell'};
+              runtime.observations.add(s, step, batch, partial.latencyMs, null, partial);
               if (partial.cost > cap) throw Error('予約額超過');
             },
             send() {
@@ -257,14 +259,10 @@ export async function infer(
       }
     }
     if (missingOrder) requests.toolDecline = '作成依頼の仕様や入力例を確認できませんでした。';
-    runtime.observations.add(
-      s,
-      observed,
-      batch,
-      usage.latencyMs,
-      ['T2', 'T3'].includes(task.parallelFor ?? task.id) ? null : 1,
-      usage
-    );
+    // A well-formed answer can still fail the requested count, file format
+    // or other independent checks. Wait for verification of this batch.
+    const pending = ['T2', 'T3'].includes(task.parallelFor ?? task.id) || task.files.includes('answer.json');
+    runtime.observations.add(s, observed, batch, usage.latencyMs, pending ? null : 1, usage);
     return {output};
   }
 

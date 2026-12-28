@@ -136,6 +136,25 @@ test('Single でも単発の処理は可能です。別個体の参加、コマ�
   assert.ok(events.every(e => e.reserved >= 0 && e.total + e.reserved <= s.plan.config.budget));
 });
 
+test('旧形式のシェル応答も直近20件の合否に加えず、追送の使用量不明時は初回費用だけを集計します', async t => {
+  const {r, provider} = await prepare(t);
+  const {catalog} = provider;
+  const s = {id: 'synthetic', plan: {catalog}, iteration: 1};
+  const task = {id: 'T2', model: catalog.models[0].id, agent: 'writer', cap: 'cap.draft', api: 'responses'};
+  const partial = {input: 20, output: 10, cached: 3, write: 1, cost: 2, toolCost: 0, latencyMs: 4};
+  const final = {input: 120, output: 45, cached: 5, write: 2, cost: 5, toolCost: 0, latencyMs: 10};
+  for (let batch = 1; batch <= 22; batch++) {
+    // Older versions stored 1 even when the final call was cancelled.
+    r.observations.add(s, {...task, id: 'T2/shell'}, batch, 4, 1, partial);
+    if (batch === 22) break;
+    r.observations.add(s, task, batch, 10, Number(batch === 1), batch === 21 ? undefined : final);
+  }
+  const [row] = r.observations.history(catalog);
+  assert.deepEqual([row.count, row.passed, row.metered, row.avgMs], [20, 0, 19, 14]);
+  assert.deepEqual([row.input, row.output, row.cached, row.write], [140, 55, 8, 3]);
+  assert.equal(row.cost, 20 * partial.cost + 19 * final.cost);
+});
+
 test('未配布の ID とホスト上のファイルは読まず、エラー詳細はモデルに返しません', async t => {
   const {r, provider, complete} = await prepare(t);
   const failures: string[] = [];

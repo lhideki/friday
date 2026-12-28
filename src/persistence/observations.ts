@@ -104,8 +104,8 @@ export class Observations {
   }
   verify(s: Run, reports: {target?: string; ok: boolean}[]) {
     if (!reports.length) return;
-    for (const id of ['T2', 'T3', ...s.plan.tasks.filter(t => t.parallelFor).map(t => t.id)]) {
-      if (!reports.some(r => r.target === id)) continue;
+    for (const id of new Set(reports.map(r => r.target))) {
+      if (!id || !Number.isSafeInteger(s.batches[id])) continue;
       const failed = reports.some(r => !r.ok && r.target === id);
       this.db
         .prepare('UPDATE calls SET passed=? WHERE run=? AND batch=? AND task=? AND passed IS NULL')
@@ -115,18 +115,24 @@ export class Observations {
   history(catalog: Catalog): Observation[] {
     if (!catalog.live) return [];
     const models = new Set(catalog.models.map(model => model.id));
+    // Rank completed attempts before joining the optional shell meter. Older
+    // databases marked the intermediate call as passed. It must contribute
+    // neither a vote nor a slot in the most recent 20 results.
     return this.db
       .prepare(
         `
       WITH ranked AS (
         SELECT *,row_number() OVER (PARTITION BY agent,cap,model,api,system,effort ORDER BY checked DESC,rowid DESC) AS n
-        FROM calls WHERE source=? AND version=? AND passed IS NOT NULL
+        FROM calls WHERE source=? AND version=? AND passed IS NOT NULL AND task NOT GLOB '*/shell'
       )
-      SELECT agent,cap,model,api,system,effort,count(*) AS count,sum(passed) AS passed,
-        round(avg(ms)) AS avgMs,round(avg(input)) AS input,round(avg(output)) AS output,
-        avg(cached) AS cached,avg(writes) AS "write",sum(cost) AS cost,
-        count(cost) AS metered,sum(retry) AS retries,max(checked) AS last
-      FROM ranked WHERE n<=20 GROUP BY agent,cap,model,api,system,effort
+      SELECT r.agent,r.cap,r.model,r.api,r.system,r.effort,count(*) AS count,sum(r.passed) AS passed,
+        round(avg(r.ms+coalesce(p.ms,0))) AS avgMs,
+        round(avg(r.input+coalesce(p.input,0))) AS input,round(avg(r.output+coalesce(p.output,0))) AS output,
+        avg(r.cached+coalesce(p.cached,0)) AS cached,avg(r.writes+coalesce(p.writes,0)) AS "write",
+        sum(coalesce(r.cost+coalesce(p.cost,0),p.cost)) AS cost,
+        count(r.cost) AS metered,sum(r.retry) AS retries,max(r.checked) AS last
+      FROM ranked r LEFT JOIN calls p ON p.run=r.run AND p.batch=r.batch AND p.task=r.task||'/shell'
+      WHERE r.n<=20 GROUP BY r.agent,r.cap,r.model,r.api,r.system,r.effort
     `
       )
       .all(catalog.source, catalog.version ?? null)
