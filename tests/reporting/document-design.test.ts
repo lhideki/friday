@@ -96,6 +96,21 @@ test('報告書の数値と単位はその節の出典と照合し、別の資�
   assert.ok(parse({...doc, sections: [section, {...section, body: '10秒', sources: ['research-1']}]}));
 });
 
+test('万や億を伴う数量を分割せず、倍率を保ったまま根拠と照合します', () => {
+  const parse = (body: string, excerpt = '件数は120件です。') =>
+    parseDocument(
+      JSON.stringify({...authored, sections: [{heading: '記録', kind: 'text', sources: ['answer'], body}]}),
+      [{id: 'answer', label: '本文', excerpt}]
+    );
+  for (const value of ['9万件', '9 万 件', '1億件', '2.5万人', '9兆個', '9万ドル', '8千万件', '10万', '120万件']) {
+    assert.equal(parse('件数は' + value + 'です。'), undefined, value);
+  }
+  assert.ok(parse('1億2000万件', '１億２，０００万 件'));
+  assert.ok(parse('3.5万円', '3.5 万円'));
+  assert.equal(parse('2000万件', '1億2000万件'), undefined);
+  assert.equal(parse('3.5億円', '3.5万円'), undefined);
+});
+
 test('裏付けのない測定値を含む報告書は再生成せず、履歴と書き出しに元の成果を残します', async t => {
   const sections = [{heading: '観測結果', body: '確認できた件数は120件です。'}];
   const document = {

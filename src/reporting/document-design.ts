@@ -91,13 +91,16 @@ function quantities(text: string) {
     .replaceAll('−', '-')
     .replace(/([+-])([¥$€£])/g, '$2$1')
     .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
+    .replace(/(?<=\d)[ \t]+(?=[十百千万億兆])/g, '')
     .trim();
+  // A multiplier is part of the number. Keep mixed amounts such as
+  // 1億2000万 together, so neither 1 nor 2000万 is a separate source value.
   const pattern =
-    /([¥$€£]?)[ \t]{0,3}([+-]?\d+(?:\.\d+)?)[ \t]*(万円|億円|円|ドル|%|件|名|人|年|月|日|時間|時|分|秒|個|台|回|冊|社|km|kg|cm)?/gi;
+    /([¥$€£]?)[ \t]{0,3}([+-]?\d+(?:\.\d+)?(?:[十百千万億兆]+\d+(?:\.\d+)?)*[十百千万億兆]*)[ \t]*(円|ドル|%|件|名|人|年|月|日|時間|時|分|秒|個|台|回|冊|社|km|kg|cm)?/gi;
   return Array.from(normalized.matchAll(pattern), ([match, currency, number, unit]) => ({
     value: currency + number + (unit ?? ''),
     number,
-    measured: !!currency || !!unit,
+    measured: !!currency || !!unit || /[十百千万億兆]/.test(number),
     standalone: match === normalized
   }));
 }
