@@ -3,7 +3,7 @@ import {costChart, fundingLabel, ratingChart, roleChart, testChart} from '../sha
 import {escapeMarkdown} from '../shared/markup.ts';
 import {apiNames, ratingRows, money as usd} from '../shared/metrics.ts';
 import {roleLabel} from '../shared/roles.ts';
-import {answerLayout, reportLayout, type ReportPart} from '../shared/report-layout.ts';
+import {answerLayout, authoredDocument, reportLayout, type ReportPart} from '../shared/report-layout.ts';
 import {briefFor} from './report-content.ts';
 
 type TextBlock = {kind: 'text'; value: string; style: string};
@@ -12,12 +12,13 @@ export type ReportBlock =
   | TextBlock
   | Figure
   | ({kind: 'table'} & Table)
-  | {kind: 'list'; items: string[]}
+  | {kind: 'list' | 'flow'; items: string[]}
   | {kind: 'citation'; title: string; url: string};
 interface ReportSection {
   id: string;
   heading: string;
   blocks: ReportBlock[];
+  evidenceId?: string;
 }
 const previews: Record<string, string> = {
   screen: './preview.png',
@@ -73,7 +74,7 @@ function spendingChart({budget, spent, reserved, remaining, questionCost = 0}: O
   );
 }
 
-function comparisonChart({title, items, scale}: Comparison) {
+function comparisonChart({title, items, scale}: Comparison, style = 'comparison') {
   const max = Math.max(...items.map(i => i.value));
   const range = scale ?? (max || 1);
   const height = items.length * 41 + 24;
@@ -121,7 +122,7 @@ function comparisonChart({title, items, scale}: Comparison) {
       bars +
       '</g></svg>'
   );
-  return figure(title, image, 'comparison');
+  return figure(title, image, style);
 }
 
 function previewImage(bytes: unknown) {
@@ -149,7 +150,7 @@ function researchSection(report: Report, files: Artifacts): ReportSection | null
       simulated.push(perspective);
       continue;
     }
-    blocks.push(text(perspective, 'heading'));
+    blocks.push(text(perspective + ' [' + name.replace('.json', '') + ']', 'heading'));
     blocks.push(text(data.text.slice(0, 16000)));
     const links = new Set();
     for (const c of data.citations) {
@@ -196,7 +197,8 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
     const blocks = [text(answer.summary)];
     if (answer.simulated && !answer.previewOnly && !answer.convert)
       blocks.push(text('モックで作成した下書きです。外部の事実確認は行っていません。', 'note'));
-    add('answer-body', answer.title, ...blocks);
+    add('answer-body', answer.title + ' [answer]', ...blocks);
+    sections.at(-1)!.evidenceId = 'answer';
     for (const part of answerLayout(answer)) {
       if (part === 'prose') {
         add(
@@ -207,8 +209,10 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
       } else if (part === 'preview') {
         const {rows, columns, count} = answer.preview!;
         add('data', 'データの先頭 ' + rows.length + ' 行(全 ' + count + ' 行)', table(columns, rows));
+        sections.at(-1)!.evidenceId = 'answer-preview';
       } else if (part === 'comparison') {
         add('data', answer.comparison!.title, comparisonChart(answer.comparison!));
+        sections.at(-1)!.evidenceId = 'answer-comparison';
       } else {
         const {title, columns, rows, note} = answer.table!;
         add(
@@ -217,6 +221,7 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
           table(columns, rows),
           text(note ?? '件数は空欄を除いた値です。小数は第6位まで表示します。', 'note')
         );
+        sections.at(-1)!.evidenceId = 'answer-table';
       }
     }
   }
@@ -243,6 +248,7 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
           ]
         : [])
     );
+  if (picture) sections.at(-1)!.evidenceId = 'capture';
   if (brief.steps.length) add('guide', '使い始めるには', {kind: 'list', items: brief.steps});
   const research = complete && researchSection(report, files);
   if (research) sections.push(research);
@@ -407,12 +413,55 @@ export function reportDocument(report: Report, files: Artifacts = {}) {
   sections.sort(
     (a, b) => layout.parts.indexOf(sectionParts[a.id] ?? 'audit') - layout.parts.indexOf(sectionParts[b.id] ?? 'audit')
   );
+  const authored = authoredDocument(report);
+  if (authored) {
+    const composed: ReportSection[] = [];
+    for (const [i, section] of authored.sections.entries()) {
+      const reference = text('根拠：' + section.sources.join('、'), 'note');
+      let blocks: ReportBlock[];
+      if (section.kind === 'asset') {
+        const id = section.asset === 'screen' ? 'capture' : 'answer-' + section.asset;
+        const index = sections.findIndex(candidate => candidate.evidenceId === id);
+        if (index < 0) continue;
+        blocks = sections.splice(index, 1)[0].blocks;
+      } else if (section.kind === 'chart') {
+        blocks = [
+          comparisonChart(
+            {title: section.heading + ' (' + section.unit + ')', items: section.items},
+            'authored-chart-' + i
+          ),
+          table(
+            ['項目', '値 (' + section.unit + ')', '根拠'],
+            section.items.map(item => [item.name, String(item.value), item.source])
+          )
+        ];
+      } else if (section.kind === 'text') blocks = [text(section.body)];
+      else if (section.kind === 'table') blocks = [table(section.columns, section.rows)];
+      else blocks = [{kind: section.kind, items: section.items}];
+      composed.push({id: 'authored-' + i, heading: section.heading, blocks: [...blocks, reference]});
+    }
+    for (const section of sections)
+      if (section.evidenceId && section.evidenceId !== 'answer') section.heading += ' [' + section.evidenceId + ']';
+    if (composed.length)
+      sections.unshift(
+        {
+          id: 'authored-intro',
+          heading: '報告の前提',
+          blocks: [text('Reporter が成果と調査記録から構成した文書です。原資料と照合してください。', 'note')]
+        },
+        ...composed
+      );
+  }
+  if (authored) {
+    const checks = sections.find(section => section.id === 'checks');
+    checks?.blocks.unshift(text(report.summary, 'note'));
+  }
   const stamp = source(report.seq) + ' / 仕様 v' + report.rev + ' / 反復 ' + report.iteration;
   return {
-    title: brief.scope,
+    title: authored?.title ?? brief.scope,
     subtitle: report.title,
     goal: brief.goal,
-    summary: report.summary,
+    summary: authored?.summary ?? report.summary,
     next: report.next,
     mode,
     cost: usd(o.spent),
@@ -467,6 +516,7 @@ export function markdown(report: Report, files: Artifacts = {}, options: {relati
           images.add('[' + key + ']: ' + src);
           break;
         }
+        case 'flow':
         case 'list':
           lines.push(...item.items.map((value, i) => i + 1 + '. ' + esc(value)));
           break;

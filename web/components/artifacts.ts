@@ -1,5 +1,5 @@
 import type {Answer, Brief, Research} from '../../src/contracts/index.ts';
-import {answerLayout} from '../../src/shared/report-layout.ts';
+import {answerLayout, type AnswerPart} from '../../src/shared/report-layout.ts';
 import {link, make} from '../dom.ts';
 import {fileUrl} from '../fleet/observatory.ts';
 import type {Artifact} from '../fleet/types.ts';
@@ -58,7 +58,11 @@ export function researchReport(file: Artifact) {
   return section;
 }
 
-export function answerView(base: string, {kind, file, downloads = []}: Pick<Brief, 'kind' | 'file' | 'downloads'>) {
+export function answerView(
+  base: string,
+  {kind, file, downloads = []}: Pick<Brief, 'kind' | 'file' | 'downloads'>,
+  selection: {only?: AnswerPart; omit?: AnswerPart[]} = {}
+) {
   const article = make('article', '', 'written-answer');
   const actions = make('div', '', 'answer-links');
   const links = [['answer.md', '回答を保存(Markdown)↓']];
@@ -73,15 +77,18 @@ export function answerView(base: string, {kind, file, downloads = []}: Pick<Brie
     actions.append(a);
   }
   const body = make('div', '回答を読み込んでいます…');
-  article.append(actions, body);
+  if (!selection.only) article.append(actions);
+  article.append(body);
   sourceText(base + 'answer.json')
     .then(raw => {
       const answer: Answer = JSON.parse(raw);
-      body.replaceChildren(make('h3', answer.title), make('p', answer.summary, 'answer-summary'));
-      if (answer.notice) body.append(make('p', answer.notice, 'warn'));
-      if (answer.simulated && !answer.previewOnly && !answer.convert)
+      body.replaceChildren();
+      if (!selection.only) body.append(make('h3', answer.title), make('p', answer.summary, 'answer-summary'));
+      if (!selection.only && answer.notice) body.append(make('p', answer.notice, 'warn'));
+      if (!selection.only && answer.simulated && !answer.previewOnly && !answer.convert)
         body.append(make('small', 'モックで作成した下書きです。外部の事実確認は行っていません。', 'dim'));
       for (const part of answerLayout(answer)) {
+        if ((selection.only && part !== selection.only) || selection.omit?.includes(part)) continue;
         if (part === 'prose') {
           const prose = make('section', '', 'answer-prose');
           for (const {heading, body: text} of answer.sections) prose.append(make('h4', heading), make('p', text));

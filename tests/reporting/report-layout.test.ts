@@ -92,7 +92,7 @@ test('表、集計グラフ、画像が同じ報告にあっても全て保持�
     status: 'failed',
     iteration: 2,
     doubts: ['反復 2 未確認'],
-    retained: {format: 'file', iteration: 1, source: report.seq - 1, text: '合格版', preview: true}
+    retained: {format: 'file', kind: 'artifact', iteration: 1, source: report.seq - 1, text: '合格版', preview: true}
   };
   const saved = reportDocument(failed, files);
   assert.equal(saved.layout, 'status');

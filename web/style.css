@@ -713,3 +713,15 @@ button.chart-card:hover{border-color:#548481}
   .role-cost-track{grid-area:2/1/3/-1;height:6px}
   .role-cost-value{grid-area:1/2}
 }
+
+.report-authored{display:grid;gap:8px;padding:12px;border:1px solid var(--line,#33465a);border-radius:6px}
+.report-authored h4{margin:10px 0 5px;color:var(--accent,#76d3c5)}
+.report-authored .report-flow{display:grid;gap:15px;padding-left:0;list-style-position:inside}
+.report-authored .report-flow li{position:relative;padding:8px 12px;border:1px solid var(--line,#33465a);border-left:3px solid var(--accent,#76d3c5);border-radius:4px}
+.report-authored .report-flow li:not(:last-child)::after{content:"↓";position:absolute;bottom:-18px;left:50%}
+.report-authored{grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
+.report-authored>*{min-width:0}
+.report-authored .comparison{margin:8px 0}
+.report-authored .comparison>div{grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto}
+.report-authored .comparison meter{width:100%;min-width:0}
+.report-authored .report-table-wrap table{min-width:0}

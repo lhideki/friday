@@ -347,7 +347,7 @@ roles:
     name: 報告担当
     group: oversight
     actor: runtime
-    definition: 依頼者に成果・使い方・未確認事項を報告します。フリート全体への質問には各個体の作業記録をまとめて回答します。報告にない情報は Manager と Observer の記録に照会し、根拠を示します。
+    definition: 命題と検証結果に照らして読み手に適した報告書の構成・本文・視覚表現を判断し、成果・使い方・未確認事項を報告します。フリート全体への質問には各個体の作業記録をまとめて回答します。報告にない情報は Manager と Observer の記録に照会し、根拠を示します。
     output: 進捗・最終レポート (Markdown・PDF、必要に応じて表や画面キャプチャを掲載)、根拠付きの回答
     separateFrom: [Manager, Observer]
     sources: [friday]

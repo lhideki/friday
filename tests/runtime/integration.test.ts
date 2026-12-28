@@ -334,7 +334,7 @@ test('キーだけで候補を取得し、命題だけで管制画面から担�
   const replies: Record<string, object> = {
     VERIFIER: {note: '操作の検査結果を要件と照合しました。'},
     OBSERVER: {note: '操作を確認します。', priority: 'default'},
-    REPORTER: {note: '検査を確認しました。'},
+    REPORTER: {note: '検査を確認しました。', document: ''},
     ...counter,
     Q1: {note: '技術査読です。'},
     U1: {note: '利用者視点の所見です。'}

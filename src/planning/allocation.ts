@@ -149,7 +149,16 @@ export function allocate(
         const shared = mode !== 'fleet' ? tasks.find(t => t.quality)?.model : undefined;
         officers =
           options.languageRoles === true && catalog.live && !local
-            ? officerQuotes(mission, catalog, shared || model, decisions, options.approvedOfficers, preferred, share)
+            ? officerQuotes(
+                mission,
+                catalog,
+                shared || model,
+                decisions,
+                options.approvedOfficers,
+                preferred,
+                share,
+                !share && (attachments.length === 0 || tasks.some(task => task.webSearch))
+              )
             : [];
         if (officers.length) {
           budgetEstimate.officers = officers;
@@ -163,6 +172,38 @@ export function allocate(
         }
         if (officers.length || planning)
           budgetEstimate.recommended = Math.ceil((budgetEstimate.initial + budgetEstimate.retry) / 100) * 100;
+        // Reporting should not lower the execution fleet's model tier solely
+        // to reserve a richer report. If the same tier can fit using the
+        // existing checkpoint-based report, quote that instead; preserve any
+        // previously approved Reporter contract during replanning.
+        if (
+          budgetEstimate.recommended > (limit ?? maxBudget) &&
+          !options.approvedOfficers &&
+          officers.some(o => o.document)
+        ) {
+          const compact = officerQuotes(
+            mission,
+            catalog,
+            shared || model,
+            decisions,
+            undefined,
+            preferred,
+            share,
+            false
+          );
+          const oldCost = officers.reduce((n, o) => n + o.ceiling, 0);
+          const newCost = compact.reduce((n, o) => n + o.ceiling, 0);
+          if (newCost < oldCost) {
+            const initial = budgetEstimate.initial - oldCost + newCost;
+            const recommended = Math.ceil((initial + budgetEstimate.retry) / 100) * 100;
+            if (recommended <= (limit ?? maxBudget)) {
+              officers = compact;
+              budgetEstimate.officers = compact;
+              budgetEstimate.initial = initial;
+              budgetEstimate.recommended = recommended;
+            }
+          }
+        }
         if (budgetEstimate.recommended <= (limit ?? maxBudget)) break;
       }
     } catch (error) {

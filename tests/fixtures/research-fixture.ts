@@ -175,7 +175,7 @@ export async function fakeProvider(
     TOOLREVIEW: {approve: true, note: '後続の処理に利用できます。'},
     VERIFIER: {note: '検査記録と要件を照合しました。'},
     OBSERVER: {note: '検査結果を確認し、使いやすさの改善を優先します。', priority: 'default'},
-    REPORTER: {note: '検査の結果と残る確認事項をまとめました。'},
+    REPORTER: {note: '検査の結果と残る確認事項をまとめました。', document: ''},
     ...counter,
     A1: {note: '助言です。'},
     Q1: {note: '技術査読の所見です。'},
@@ -225,7 +225,12 @@ export async function fakeProvider(
         reply && 'fleet' in reply && !schema.properties.fleet
           ? Object.fromEntries(Object.entries(reply).filter(([key]) => key !== 'fleet'))
           : reply;
-      return generationReply(url, answerForStep);
+      return generationReply(
+        url,
+        task === 'REPORTER' && answerForStep && !schema.properties.document
+          ? {note: (answerForStep as {note: string}).note}
+          : answerForStep
+      );
     }
   );
   assertConnected(provider);
