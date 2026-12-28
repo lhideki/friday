@@ -6,7 +6,7 @@ import {bindInstances, dependencyGraph, designGraph} from '../fleet/formation.ts
 import {assignDuties} from '../fleet/strategy.ts';
 import {limitFor} from '../fleet/scaling.ts';
 import {conceptId, generationModels, modelPolicy, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
-import {stagesFor} from './deliverables.ts';
+import {isWriting, stagesFor} from './deliverables.ts';
 import {requiredLanguages, requestedOperations} from './mission.ts';
 import type {MissionScope} from './scope.ts';
 import {createTask} from './task.ts';
@@ -27,6 +27,9 @@ export function orderAssignments(p: Plan, flow: string) {
   const a = p.tasks.find(t => t.id === first),
     b = p.tasks.find(t => t.id === second);
   if (!a || !b || a.join || b.join) return;
+  // An explicit handoff replaces the default serial order in either direction.
+  const analysis = first === 'T3' ? a : b;
+  if (analysis.after) analysis.after = analysis.after.filter(id => id !== 'T2');
   a.deps = a.deps.filter(d => d !== second);
   if (!b.deps.includes(first)) b.deps.push(first);
   b.needs = [...new Set([...(b.needs ?? []), ...a.files])];
@@ -110,8 +113,9 @@ export function assignTasks(scope: MissionScope, registry: typeof taxonomy.agent
     supported && webSearch ? researchTasks(combine ? [perspectives.join('・')] : perspectives, registry, single) : [];
   const researchIds = research.map(t => t.id);
 
-  const graphSteps = supported && !researchOnly ? stageGraph(stages, shared || single) : [];
-  const workTasks = graphSteps.map(({id, name, cap, deps, files, quality, input, output, tool, needs}) => {
+  const sequence = single && isWriting(workflow) ? 'serial' : shared || single ? 'handoff' : 'parallel';
+  const graphSteps = supported && !researchOnly ? stageGraph(stages, sequence) : [];
+  const workTasks = graphSteps.map(({id, name, cap, deps, after, files, quality, input, output, tool, needs}) => {
     const role =
       id === 'T5'
         ? 'Verifier'
@@ -156,6 +160,7 @@ export function assignTasks(scope: MissionScope, registry: typeof taxonomy.agent
       ...(workflow ? {workflow} : {}),
       ...(id === 'T2' && delivery.useSource && !delivery.convert ? {useSource: true} : {}),
       deps: id === 'T1' ? researchIds : id === 'T2' && delivery.dynamic ? [...deps, ...researchIds] : deps,
+      ...(after ? {after} : {}),
       needs,
       ...(tool ? {tool} : {}),
       ...(quality && scope.agentTools && (!tool || delivery.dynamic) ? {agentTools: true} : {}),

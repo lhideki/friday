@@ -34,7 +34,7 @@ export function resolveWork<T extends {files: string[]; needs?: string[]}>(
 
 // Ordinary app and document stages also publish contracts. Preserve their
 // stable event IDs and model envelopes when deriving edges from the files.
-export function stageGraph(stages: Stages, single = false) {
+export function stageGraph(stages: Stages, sequence: 'parallel' | 'serial' | 'handoff' = 'parallel') {
   const contracts = Object.entries(stages).map(([id, [name, cap, deps, files, quality, input, output, options]]) => {
     const needs = deps.flatMap(d => stages[d][3]);
     return {id, name, cap, needs, files, quality, input, output, ...options};
@@ -44,8 +44,11 @@ export function stageGraph(stages: Stages, single = false) {
   return order.map((step, i) => {
     const deps = [...new Set(step.needs.map(file => owners.get(file)!))];
     const previous = order[i - 1]?.id;
-    if (single && previous && !deps.includes(previous)) deps.push(previous);
+    // A shared time slot alone does not make an earlier result an input.
+    // Keep real transfers (e.g. artifact facts) in the invalidation graph.
+    const extra = previous && !deps.includes(previous);
+    if (sequence === 'handoff' && extra) deps.push(previous);
     for (const file of step.files) owners.set(file, step.id);
-    return {...step, deps};
+    return {...step, deps, ...(sequence === 'serial' && extra ? {after: [previous]} : {})};
   });
 }

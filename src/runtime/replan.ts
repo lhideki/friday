@@ -10,6 +10,7 @@ import {candidateSlot} from '../fleet/worker-team.ts';
 import {toolIntent} from '../shared/tool-intent.ts';
 import {canProposeTool} from '../tools/maker/contract.ts';
 import {classifyMission, hasLegacyAssignment, taxonomy} from '../fleet/taxonomy.ts';
+import {orderAssignments} from '../planning/assignments.ts';
 import {missionParts, revisedMission} from '../planning/mission.ts';
 import {plan} from '../planning/planner.ts';
 import {savedOptions} from '../planning/scope.ts';
@@ -90,6 +91,10 @@ function revision(runtime: Runtime, s: Run, attachments: Attachment[]) {
       ['handoff', 'design'].includes(previous.delivery.purpose ?? '') ||
       (previous.searches > 0 && previous.delivery?.format === 'text' && attachments.length > 0)
   };
+  // The delegation belongs to the committed design. A replacement design
+  // must start with the strategy's own order and notification permissions.
+  const {flow} = proposal;
+  delete proposal.flow;
   const next = plan(
     {
       ...savedOptions(config, previous.resolved),
@@ -133,6 +138,10 @@ function revision(runtime: Runtime, s: Run, attachments: Attachment[]) {
     // Preserve the model and effort that produced the reused artifact.
     Object.assign(t, old);
     reuse.push(t);
+    if (t.id === 'T1' && flow) {
+      proposal.flow = flow;
+      orderAssignments(next, flow);
+    }
   }
   if (next.delivery.format === 'file' && reuse.some(t => t.id === 'T1')) next.delivery.file = previous.delivery.file;
   next.estimate = next.tasks.reduce((sum, t) => sum + t.cost, 0);
