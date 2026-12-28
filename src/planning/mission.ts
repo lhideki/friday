@@ -9,7 +9,7 @@ const transform =
 // Pair the brackets once, including nested quotations. Looking for a
 // closing bracket from every unmatched opener can stall the live preview.
 const closing: Record<string, string> = {'「': '」', '『': '』', '“': '”'};
-function replaceQuotes(text: string, replace: (value: string) => string) {
+function replaceQuotes(text: string, replace: (value: string, start: number, end: number) => string) {
   const ends = new Map<number, number>(),
     open: Record<string, number[]> = {'」': [], '』': [], '”': []};
   for (const match of text.matchAll(/\x60{3}[\s\S]*?\x60{3}|\x60[^\x60]*\x60|"[^"\n]+"|[「」『』“”]/g)) {
@@ -24,11 +24,35 @@ function replaceQuotes(text: string, replace: (value: string) => string) {
   for (let i = 0; i < text.length; i++) {
     const end = ends.get(i);
     if (!end) continue;
-    result += text.slice(start, i) + replace(text.slice(i, end));
+    result += text.slice(start, i) + replace(text.slice(i, end), i, end);
     start = end;
     i = end - 1;
   }
   return result + text.slice(start);
+}
+
+// Only explicit literal requirements in the instruction are enforceable.
+// Quoted examples, nested instructions, code and source rows are data.
+export function requiredPhrases(mission: string) {
+  const {directive} = missionParts(mission);
+  const phrases = new Set<string>();
+  replaceQuotes(directive, (quote, start, end) => {
+    const value = quote.slice(1, -1);
+    if (!value.trim() || quote.startsWith('`') || /[\r\n]/.test(value)) return '';
+    const after = directive.slice(end, end + 80);
+    const before = directive.slice(Math.max(0, start - 80), start);
+    const clause = before.split(/[。！？!?.\n]/).at(-1) ?? '';
+    if (/場合|なら|れば|とき|時は|際は|例えば|たとえば|例[:：]/.test(clause)) return '';
+    const explicit =
+      /^\s*(?:という(?:文字列|語句|フレーズ|文言|一文)を(?:必ず)?|を(?:必ず(?:そのまま)?|そのまま))(?:(?:明記|記載|挿入)して|含めて)(?:ください|下さい)?(?:[。！!]|$)/.test(
+        after
+      ) ||
+      (/(?:^|[.!?。]\s+)(?:please\s+)?include the exact (?:phrase|word|string)\s+$/i.test(before) &&
+        /^\s*(?:[.!?]|$)/.test(after));
+    if (explicit) phrases.add(value);
+    return '';
+  });
+  return [...phrases];
 }
 
 export const calculation =
