@@ -1,9 +1,10 @@
 import {auditEstimate} from '../agents/audit.ts';
 import {unmet} from '../agents/improvements.ts';
 import {estimateWork} from '../agents/manager.ts';
-import {consultOfficer} from '../agents/officers.ts';
-import type {Attachment, Check, Run} from '../contracts/index.ts';
+import {consultOfficer, officerReserve} from '../agents/officers.ts';
+import type {Attachment, Check, Run, Task} from '../contracts/index.ts';
 import {assignModels} from '../models/selection.ts';
+import {roleChoices} from '../models/role-selection.ts';
 import {limitOutputEffort} from '../models/agent-models.ts';
 import {fundOptional, intervene, recordReassignment, type OptionalFunding} from './funding.ts';
 import {repairSupport} from './participation.ts';
@@ -18,6 +19,7 @@ function alternatives(runtime: Runtime, s: Run, targets: string[], invalid: stri
   const failed = s.plan.tasks.filter(t => targets.includes(t.id) && t.quality && !t.webSearch);
   const history = runtime.observations.history(catalog);
   const replacements = [];
+  const priorities = new Map<string, Iterable<Task>>();
   for (const task of failed) {
     const next = {...task};
     const options = {
@@ -31,7 +33,9 @@ function alternatives(runtime: Runtime, s: Run, targets: string[], invalid: stri
     };
     if (canSwitch && task.model) {
       const avoid = {[task.id]: [...(s.avoid[task.id] ?? []), task.model]};
-      assignModels([next], catalog, {...options, avoid});
+      const selection = {...options, avoid};
+      assignModels([next], catalog, selection);
+      if (next.model) priorities.set(task.id, roleChoices(next, catalog, selection));
     }
     // With automatic repairs, a settled schema mismatch may also be
     // corrected by the same model. Keep pins and search limits intact.
@@ -46,7 +50,7 @@ function alternatives(runtime: Runtime, s: Run, targets: string[], invalid: stri
     }
     if (next.model && (next.model !== task.model || next.effort !== task.effort)) replacements.push(next);
   }
-  return replacements;
+  return {replacements, priorities};
 }
 
 // A repair is only worthwhile if we can also integrate and verify it.
@@ -114,26 +118,40 @@ export async function evaluate(
   const retry = s.plan.tasks.filter(t => pending.has(t.id));
   const replacementsFor = (keepModel = false) => {
     const candidates = alternatives(runtime, s, targets, invalid, keepModel);
-    for (const task of candidates)
+    for (const task of candidates.replacements)
       if (atLimit.includes(task.id)) {
         task.models = {...task.models};
         limitOutputEffort(task, s.plan.catalog);
       }
     return candidates;
   };
-  let replacements = replacementsFor();
+  const candidates = replacementsFor();
+  let replacements = candidates.replacements;
   const specFile = retry.length && runtime.textFiles(s.id, s.rev, s.iteration)['spec.json'];
   const spec = specFile ? JSON.parse(specFile) : undefined;
-  const quote = () => {
-    const tasks = retry.map(t => replacements.find(item => item.id === t.id) ?? t);
+  const quote = (changes = replacements, buffer = 0) => {
+    const tasks = retry.map(t => changes.find(item => item.id === t.id) ?? t);
     const manager = estimateWork(s, s.plan, tasks, attachments, spec, feedback);
-    const audit = auditEstimate({...s, plan: {...s.plan, tasks}, done: []}, manager, tasks);
+    const audit = auditEstimate({...s, plan: {...s.plan, tasks}, done: []}, manager, tasks, buffer);
     return {manager, audit};
   };
+  // Preserve the approved assessment and report. Keep output-limit repairs
+  // on their compact path even when a more expensive model is available.
+  for (const [id, choices] of candidates.priorities) {
+    const index = replacements.findIndex(t => t.id === id);
+    if (index < 0 || atLimit.includes(id)) continue;
+    for (const choice of choices) {
+      if (choice.model === replacements[index].model) break;
+      const proposal = replacements.with(index, choice);
+      if (quote(proposal, officerReserve(s)).audit.decision !== 'approve') continue;
+      replacements = proposal;
+      break;
+    }
+  }
   let {manager, audit} = quote();
   const first = audit;
   if ((!invalid || s.plan.config.iterations === null) && replacements.length && audit.decision === 'adjust') {
-    replacements = replacementsFor(true);
+    replacements = replacementsFor(true).replacements;
     ({manager, audit} = quote());
   }
   // Retry the whole path on a copy, including reviewers and integration.

@@ -1,7 +1,8 @@
-import {officerQuotes} from '../agents/officers.ts';
+import {fitVerifier, officerQuotes} from '../agents/officers.ts';
 import type {Catalog, Estimate, Observation, OfficerQuote, Projection, Task} from '../contracts/index.ts';
-import {rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
+import {taxonomy} from '../fleet/taxonomy.ts';
 import {requestsFor} from '../models/request.ts';
+import {roleChoices} from '../models/role-selection.ts';
 import {assignModels} from '../models/selection.ts';
 import {maxBudget, projectBudget, suggestBudget} from './budget.ts';
 import type {MissionScope} from './scope.ts';
@@ -56,26 +57,37 @@ export function allocate(
   };
   let budgetEstimate: Estimate | null = null,
     budgetProjection: Projection | null = null;
+  const trials =
+    adaptive &&
+    delivery.dynamic &&
+    delivery.metricGoal &&
+    policy.reviews.includes('Reviewer') &&
+    !features.skipReviews?.includes('Reviewer')
+      ? policy.targetTrials
+      : 0;
+  const share = trials && limit ? Math.floor((limit - (planning?.spent ?? 0)) / trials) : undefined;
   // Prioritize difficult coding only with an explicit goal and enough
   // headroom for another full attempt. Never override a pin or an auction.
-  const assign = (budget: number, preferred: string) => {
-    assignModels(tasks, catalog, {...selection, budget});
+  const assign = (budget: number, preferred: string, reviewTier: string) => {
+    const options = {...selection, budget};
+    assignModels(tasks, catalog, options);
     if (preferred)
       for (const t of tasks) {
-        if (
-          !t.quality ||
-          t.auction ||
-          !rolePolicy(catalog, t.role) ||
-          !t.ranking?.some(r => r.id === preferred && !r.reasons.length)
-        )
-          continue;
-        const ranking = t.ranking;
-        assignModels([t], catalog, {...selection, budget, preferred});
-        t.ranking = ranking;
-        t.excluded = ranking
-          .filter(r => r.id !== preferred)
-          .map(r => r.id + ' ' + (r.reasons.join('、') || '役割別の優先順'));
-        t.reason = '役割別の優先順で、必要な能力とフリートの予算を満たすモデルを選びました。';
+        const tier = t.tool === 'assess' ? reviewTier : preferred;
+        if (!tier) continue;
+        for (const choice of roleChoices(t, catalog, options, tier)) {
+          // Repeated assessments use the same per-trial allowance as officers.
+          // Do not lower the planning tier just to reserve a costlier review.
+          if (
+            share &&
+            t.tool === 'assess' &&
+            requestsFor(choice, {config: {mission, allowJoins}, catalog, delivery}, undefined, [], attachments)
+              .ceiling > share
+          )
+            continue;
+          Object.assign(t, choice);
+          break;
+        }
       }
     const t = tasks.find(item => item.tool === 'cap.fit' && item.quality);
     if (
@@ -114,17 +126,9 @@ export function allocate(
     }
   };
   let officers: OfficerQuote[] = [];
-  let preferred = '';
+  let preferred = '',
+    reviewTier = '';
   if (supported) {
-    const trials =
-      adaptive &&
-      delivery.dynamic &&
-      delivery.metricGoal &&
-      policy.reviews.includes('Reviewer') &&
-      !features.skipReviews?.includes('Reviewer')
-        ? policy.targetTrials
-        : 0;
-    const share = trials && limit ? Math.floor((limit - (planning?.spent ?? 0)) / trials) : undefined;
     // Quote the complete team at each eligible tier, including inspection,
     // reporting, planning already paid and the proposed repair allowance.
     const tiers =
@@ -132,9 +136,16 @@ export function allocate(
         ? taxonomy.roleDefaults.models.filter(id => catalog.models.some(m => m.id === id && !m.decisionOnly))
         : [];
     try {
-      for (const tier of [...tiers, '']) {
-        preferred = tier;
-        assign(maxBudget, preferred);
+      // Before changing the planning tier or the report contract, price the
+      // same number of high-effort reviews at each affordable lower tier.
+      const reviews = features.userReview || tasks.some(t => t.tool === 'assess');
+      const choices = [...tiers, ''].flatMap((tier, index) =>
+        (reviews ? [...tiers.slice(index), ''] : ['']).map(review => ({tier, review}))
+      );
+      for (const choice of choices) {
+        preferred = choice.tier;
+        reviewTier = choice.review;
+        assign(maxBudget, preferred, reviewTier);
         budgetEstimate = suggestBudget({
           mission,
           features,
@@ -143,35 +154,42 @@ export function allocate(
           tasks,
           attachments,
           selection,
+          reviewTier,
           delivery
         });
         if (!budgetEstimate) break;
         const shared = mode !== 'fleet' ? tasks.find(t => t.quality)?.model : undefined;
-        officers =
-          options.languageRoles === true && catalog.live && !local
-            ? officerQuotes(
-                mission,
-                catalog,
-                shared || model,
-                decisions,
-                options.approvedOfficers,
-                preferred,
-                share,
-                !share && (attachments.length === 0 || tasks.some(task => task.webSearch))
-              )
-            : [];
-        if (officers.length) {
-          budgetEstimate.officers = officers;
-          budgetEstimate.initial += officers.reduce((n, o) => n + o.ceiling, 0);
-        }
         if (planning) {
           budgetEstimate.planning = planning;
           budgetEstimate.initial += planning.spent;
           if (assessment?.strategy === resolved)
             budgetEstimate.retry = Math.ceil((budgetEstimate.retry * assessment.repairPercent) / 100);
         }
+        const allowance = Math.floor((limit ?? maxBudget) / 100) * 100 - budgetEstimate.initial - budgetEstimate.retry;
+        const quoteOfficers = (compose: boolean) => {
+          if (options.languageRoles !== true || !catalog.live || local) return [];
+          const quoted = officerQuotes(
+            mission,
+            catalog,
+            shared || model,
+            decisions,
+            options.approvedOfficers,
+            preferred,
+            share,
+            compose
+          );
+          return mode === 'fleet' && !model && !options.approvedOfficers
+            ? fitVerifier(mission, catalog, quoted, allowance)
+            : quoted;
+        };
+        officers = quoteOfficers(!share && (attachments.length === 0 || tasks.some(task => task.webSearch)));
+        if (officers.length) {
+          budgetEstimate.officers = officers;
+          budgetEstimate.initial += officers.reduce((n, o) => n + o.ceiling, 0);
+        }
         if (officers.length || planning)
           budgetEstimate.recommended = Math.ceil((budgetEstimate.initial + budgetEstimate.retry) / 100) * 100;
+        if (reviewTier && budgetEstimate.recommended > (limit ?? maxBudget)) continue;
         // Reporting should not lower the execution fleet's model tier solely
         // to reserve a richer report. If the same tier can fit using the
         // existing checkpoint-based report, quote that instead; preserve any
@@ -181,16 +199,7 @@ export function allocate(
           !options.approvedOfficers &&
           officers.some(o => o.document)
         ) {
-          const compact = officerQuotes(
-            mission,
-            catalog,
-            shared || model,
-            decisions,
-            undefined,
-            preferred,
-            share,
-            false
-          );
+          const compact = quoteOfficers(false);
           const oldCost = officers.reduce((n, o) => n + o.ceiling, 0);
           const newCost = compact.reduce((n, o) => n + o.ceiling, 0);
           if (newCost < oldCost) {
@@ -230,7 +239,7 @@ export function allocate(
   const budget = limit ?? Math.min(recommended ?? 0, maxBudget);
   if ((recommended ?? 0) > maxBudget && limit === undefined) issues.push('推奨予算が設定上限を超えます');
   const available = Math.max(0, budget - (planning?.spent ?? 0));
-  if (supported) assign(available, preferred);
+  if (supported) assign(available, preferred, reviewTier);
   const estimate = tasks.reduce((s, t) => s + t.cost, 0);
 
   return {

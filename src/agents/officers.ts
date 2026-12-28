@@ -102,7 +102,9 @@ function jobFor(
     request,
     contextBytes: compose ? 22500 : 5600,
     limit: generation?.limit ?? (compose ? 2600 : 850),
-    effort: generation?.effort ?? undefined,
+    // The verifier returns one short note. Pin its policy effort explicitly
+    // so a stronger model does not also expand the 850-token output budget.
+    effort: generation?.effort ?? (role === 'Verifier' ? rolePolicy(catalog, role)?.effort : undefined),
     ...options
   });
 }
@@ -147,6 +149,26 @@ export function officerQuotes(
       : [];
   });
   return router ? [router, ...assessors] : assessors;
+}
+
+// A stronger verification note should not by itself displace the authored
+// report or the execution tier. Keep the same effort and operation types.
+export function fitVerifier(mission: string, catalog: Catalog, officers: OfficerQuote[], allowance: number) {
+  const current = officers.find(o => o.role === 'Verifier');
+  const policy = rolePolicy(catalog, 'Verifier');
+  if (!current || !policy) return officers;
+  const available = allowance - officers.reduce((n, o) => n + (o === current ? 0 : o.ceiling), 0);
+  if (available <= 0 || available >= current.ceiling) return officers;
+  const decisions = current.calls.some(c => c.api === 'decisions');
+  // Quote the whole operation. A model can fit the generation alone but
+  // silently lose its Decisions call at the edge of the allowance.
+  for (const model of policy.models) {
+    const job = jobFor('Verifier', mission, catalog, {decisions, model});
+    if (!job || job.ceiling > available || job.calls.length !== current.calls.length) continue;
+    if (job.calls.at(-1)?.effort !== current.calls.at(-1)?.effort) continue;
+    return officers.map(o => (o === current ? publicJob(job) : o));
+  }
+  return officers;
 }
 
 // Optional joins and extra iterations must leave the approved assessment

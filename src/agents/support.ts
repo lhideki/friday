@@ -1,7 +1,8 @@
 import type {Catalog, Instruction, Join, Selection, Task} from '../contracts/index.ts';
 import {bindInstances} from '../fleet/formation.ts';
 import {divideReview} from '../fleet/scaling.ts';
-import {modelPolicy, taxonomy} from '../fleet/taxonomy.ts';
+import {modelPolicy, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
+import {roleChoices} from '../models/role-selection.ts';
 import {assignModels} from '../models/selection.ts';
 import {isWriting} from '../planning/deliverables.ts';
 import {createTask} from '../planning/task.ts';
@@ -56,7 +57,7 @@ export function supportTasks(
   join: Join,
   count: number,
   catalog: Catalog,
-  options: Omit<Selection, 'mode'> & {mode?: string},
+  options: Omit<Selection, 'mode'> & {mode?: string; reviewTier?: string},
   instructions: Instruction[] = []
 ): Task[] {
   const c = contracts[join.role];
@@ -136,6 +137,16 @@ export function supportTasks(
     );
   }
   bindInstances(tasks, instructions);
-  assignModels(tasks, catalog, {...options, mode: 'fleet'});
+  for (const task of tasks) {
+    const policy = rolePolicy(catalog, task.role);
+    if (policy) task.preferredEffort = policy.effort;
+  }
+  const selection = {...options, mode: 'fleet'};
+  assignModels(tasks, catalog, selection);
+  if (options.reviewTier)
+    for (const task of tasks) {
+      const first = roleChoices(task, catalog, selection, options.reviewTier).next();
+      if (!first.done) Object.assign(task, first.value);
+    }
   return tasks;
 }

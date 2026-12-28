@@ -192,6 +192,12 @@ test('指定予算と利用可能モデルを守り、再配分後も同じ Work
   const preferred = taxonomy.routing['cap.fit'].targetModels;
   assert.ok(preferred);
   const trainer = expectValue(s.plan.tasks.find(t => t.cap === 'cap.fit'));
+  assert.equal(s.plan.tasks.find(t => t.id === 'T1')?.model, 'gpt-6.3-astra');
+  for (const id of ['Q1', 'U1']) {
+    const review = expectValue(s.plan.tasks.find(t => t.id === id));
+    assert.equal(review.model, 'gpt-5.4-mini');
+    assert.equal(review.effort, 'high');
+  }
   assert.ok(trainer.focus?.includes(taxonomy.routing[trainer.cap].focus));
   assert.match(expectValue(trainer.focus), /計算結果の限界/);
   assert.equal(calls[0].model, preferred[0]);

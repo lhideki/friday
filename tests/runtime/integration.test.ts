@@ -353,11 +353,7 @@ test('キーだけで候補を取得し、命題だけで管制画面から担�
       const {model, task, schema, effort} = generationRequest(init);
       assert.equal(
         effort,
-        ['ESTIMATE', 'T1', 'T4', 'OBSERVER', 'REPORTER'].includes(task)
-          ? 'high'
-          : ['Q1', 'U1', 'VERIFIER'].includes(task)
-            ? 'low'
-            : 'none'
+        ['ESTIMATE', 'T1', 'T4', 'Q1', 'U1', 'VERIFIER', 'OBSERVER', 'REPORTER'].includes(task) ? 'high' : 'none'
       );
       (task === 'ESTIMATE' ? estimates : calls).push([task, model]);
       const reply =
