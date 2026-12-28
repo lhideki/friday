@@ -9,7 +9,7 @@ modelSkills:
 
 # Planning は Manager が担当します。API キーで利用でき、必要な能力と予算の条件を満たすモデルを上から選びます。
 roleDefaults:
-  roles: [Manager, Observer, Reporter]
+  roles: [Manager, Reviewer, UserReviewer, Verifier, Observer, Reporter]
   effort: high
   models:
     - gpt-6.3-astra

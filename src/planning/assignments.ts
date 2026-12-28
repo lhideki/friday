@@ -165,7 +165,7 @@ export function assignTasks(scope: MissionScope, registry: typeof taxonomy.agent
       input,
       output,
       ...modelPolicy(cap, context),
-      ...(rolePolicy(catalog, agent?.role) ? {preferredEffort: taxonomy.roleDefaults.effort} : {}),
+      ...(rolePolicy(catalog, agent?.role, cap) ? {preferredEffort: taxonomy.roleDefaults.effort} : {}),
       ...(code ? {skill: 'coding'} : {})
     });
   });

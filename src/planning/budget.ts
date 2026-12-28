@@ -39,8 +39,9 @@ export function suggestBudget({
   tasks,
   attachments,
   selection,
+  reviewTier,
   delivery
-}: BudgetInput & {tasks: Task[]; delivery: Delivery}): Estimate | null {
+}: BudgetInput & {tasks: Task[]; delivery: Delivery; reviewTier?: string}): Estimate | null {
   if (!tasks.length || tasks.some(t => !t.model)) return null;
   const plan = {config: {mission, allowJoins: selection.allowJoins}, catalog, delivery};
   const amounts: Estimate['amounts'] = {},
@@ -83,6 +84,7 @@ export function suggestBudget({
     const users = supportTasks({role: 'UserReviewer', reason: userReviewReason}, count, catalog, {
       ...selection,
       preferred: preferred ?? undefined,
+      reviewTier,
       budget: maxBudget,
       workflow: tasks.find(t => t.id === 'T1')?.workflow
     });
@@ -92,7 +94,14 @@ export function suggestBudget({
       const quotes = users.map(t => requestsFor(t, plan, undefined, []));
       const amount = quotes.reduce((sum, q) => sum + q.ceiling, extra);
       const decisions = quotes.flatMap(q => q.items.filter(c => c.purpose === 'decision'));
-      userReview = {count, amount, estimate: users.reduce((sum, t) => sum + t.cost, 0), decisions};
+      const model = users.every(t => t.model === users[0].model) ? users[0].model : undefined;
+      userReview = {
+        count,
+        amount,
+        estimate: users.reduce((sum, t) => sum + t.cost, 0),
+        decisions,
+        ...(model ? {model} : {})
+      };
       initial += amount;
       if (iterations !== 1) retry += amount;
     }

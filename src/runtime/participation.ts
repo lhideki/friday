@@ -22,7 +22,7 @@ import type {
 } from '../contracts/index.ts';
 import {bindInstances, dependencyGraph} from '../fleet/formation.ts';
 import {limitFor, reviewSize} from '../fleet/scaling.ts';
-import {classifyMission, taxonomy} from '../fleet/taxonomy.ts';
+import {classifyMission, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
 import {decisionsEnabled} from '../models/agent-models.ts';
 import {validate} from '../planning/assignments.ts';
 import {clean} from '../planning/attachments.ts';
@@ -294,15 +294,28 @@ export function reviewJoin(
         ? limitFor('UserReviewer')
         : reviewSize(s.plan.config.mission, s.plan.features)
       : 1;
+  const {config, catalog, tasks} = s.plan;
+  const quoted = request.role === 'UserReviewer' ? s.plan.budgetEstimate?.userReview : undefined;
+  const tier = quoted ? quoted.model : tasks.find(t => t.role === 'Manager' && t.id === 'T4')?.model;
+  const policy = rolePolicy(catalog, request.toolRequest ? 'Verifier' : request.role);
+  const tiers =
+    tier && config.mode === 'fleet' && !config.model && policy?.models.includes(tier)
+      ? policy.models.slice(policy.models.indexOf(tier))
+      : [];
   let initial;
   // Fewer instances share the same checks when the full split exceeds the cap.
   for (let count = desired; count >= 1; count--) {
-    const result = quote(s, request, spec, attachments, history, count);
-    result.review.desired = desired;
-    result.review.granted = result.next ? count : 0;
-    initial ??= result.review.audit;
-    if (initial?.shortfall) result.review.before = initial;
-    if (result.next || count === 1 || !result.review.required) return result;
+    // Price the full path at each review tier before reducing the number of
+    // independent reviews. The final quote uses the ordinary eligible model.
+    for (const reviewTier of [...tiers, '']) {
+      const result = quote(s, request, spec, attachments, history, count, reviewTier);
+      result.review.desired = desired;
+      result.review.granted = result.next ? count : 0;
+      initial ??= result.review.audit;
+      if (initial?.shortfall) result.review.before = initial;
+      if (result.next || !result.review.required || !result.review.audit?.shortfall) return result;
+      if (!reviewTier && count === 1) return result;
+    }
   }
   throw Error('参加する担当の個体数を確認してください。');
 }
@@ -313,7 +326,8 @@ function quote(
   spec: object,
   attachments: Attachment[],
   history: Observation[],
-  count: number
+  count: number,
+  reviewTier: string
 ): Admission {
   const {config, catalog} = s.plan;
   const remaining = workBudget(s) - s.cost - s.reserved;
@@ -378,6 +392,7 @@ function quote(
     catalog,
     {
       preferred,
+      reviewTier,
       disableDecisions: !decisionsEnabled(config),
       history,
       seconds: config.seconds,

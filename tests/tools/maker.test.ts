@@ -69,6 +69,8 @@ test('ToolMaker と独立した Verifier が検査し、担当が SDK のシェ�
   const checker = expectValue(calls.find(c => c.task === 'V1'));
   assert.equal(creator.role, 'ToolMaker');
   assert.equal(checker.role, 'Verifier');
+  assert.equal(creator.effort, 'medium');
+  assert.equal(checker.effort, 'high');
   assert.notEqual(creator.instance, checker.instance);
   assert.equal(creator.shell, false);
   assert.equal(checker.shell, false);

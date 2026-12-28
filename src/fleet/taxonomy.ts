@@ -35,9 +35,18 @@ export function modelPolicy(cap: string, context?: string) {
 
 // Only the intersection with this key's catalog can be selected. Offline
 // scripts and catalogs without these models keep their capability defaults.
-export function rolePolicy(catalog: Catalog, role?: string) {
+export function rolePolicy(catalog: Catalog, role?: string, cap?: string) {
   const {roles, effort, models} = taxonomy.roleDefaults;
-  if (!catalog.live || !role || !roles.includes(role)) return;
+  if (!catalog.live || !role) return;
+  // A single executor still plans and integrates. Inherit the policy of the
+  // specialist for this capability only, without granting roles or access.
+  const delegated =
+    role === 'Generalist' &&
+    cap &&
+    Object.values(taxonomy.agents).some(
+      a => roles.includes(a.role) && a.skills.some(skill => conceptId(skill) === cap)
+    );
+  if (!roles.includes(role) && !delegated) return;
   const available = models.filter(id => catalog.models.some(m => m.id === id && !m.decisionOnly));
   return available.length ? {effort, models: available} : undefined;
 }

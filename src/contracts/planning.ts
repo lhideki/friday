@@ -127,7 +127,7 @@ export interface Estimate {
   calls: Record<string, Quote[]>;
   officers?: OfficerQuote[];
   planning?: Receipt;
-  userReview?: {count: number; amount: number; estimate: number; decisions: Quote[]};
+  userReview?: {count: number; amount: number; estimate: number; decisions: Quote[]; model?: string};
 }
 
 export interface Projection extends Pick<Estimate, 'initial' | 'retry' | 'recommended' | 'role'> {

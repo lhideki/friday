@@ -60,7 +60,7 @@ async function setup(t: TestContext, overrides: Replies = {}, options: RuntimeOp
   };
 }
 
-test('Planning、Manager、Observer、Reporter は予算と利用権の範囲で上位モデルと high を使います', async t => {
+test('Planning、Manager、Verifier、Observer、Reporter は予算と利用権の範囲で上位モデルと high を使います', async t => {
   const {estimate, input, provider, runtime, chats, ask} = await setup(t);
   provider.catalog.models = [...openAIModels].reverse();
   const plan = await estimate(input);
@@ -70,13 +70,14 @@ test('Planning、Manager、Observer、Reporter は予算と利用権の範囲で
   const s = await runtime.wait(runtime.start(launch));
   assert.equal(s.status, 'completed');
   await ask(s.id, {at: s.seq, question: 'どの検査に合格しましたか？', target: 'fleet'});
-  for (const task of ['ESTIMATE', 'T1', 'T4', 'OBSERVER', 'REPORTER', 'QUESTION']) {
+  for (const task of ['ESTIMATE', 'T1', 'T4', 'VERIFIER', 'OBSERVER', 'REPORTER', 'QUESTION']) {
     const req = expectValue(chats.find(c => c.task === task));
     assert.equal(req.model, 'gpt-6.3-astra', task);
     assert.equal(req.effort, 'high', task);
-    assert.ok(req.limit >= 2000);
+    if (task === 'VERIFIER') assert.equal(req.limit, 850);
+    else assert.ok(req.limit >= 2000);
   }
-  assert.equal(chats.find(c => c.task === 'VERIFIER')?.effort, 'low');
+  assert.equal(chats.find(c => c.task === 'T3')?.effort, 'none');
   assert.equal(s.plan.officers?.find(o => o.role === 'Router')?.calls[0].effort, null);
   assert.ok(s.cost <= s.plan.config.budget && s.reserved === 0);
   const next = {...input, draftId: crypto.randomUUID()};

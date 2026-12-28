@@ -276,10 +276,7 @@ test('推定と回答は確認なしで LLM を呼び、実行時だけ費用を
       await page.innerText('#node-' + role + ' .effort-line .generation-model'),
       chats.slice(-3)[index].model
     );
-    assert.match(
-      await page.innerText('#node-' + role + ' .effort-line'),
-      role === 'reviewer' ? /System 2[\s\S]*low/ : /System 2[\s\S]*high/
-    );
+    assert.match(await page.innerText('#node-' + role + ' .effort-line'), /System 2[\s\S]*high/);
   }
   await page.click('#reportSummary');
   assert.match(await page.innerText('#reportContent'), /検査の結果と残る確認事項/);
