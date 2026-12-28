@@ -4,6 +4,8 @@ import type {DocumentEvidence} from './document-design.ts';
 // into the prompt or treat the output of a calculation as a new source.
 interface Fact {
   label: string;
+  start: number;
+  approximate: boolean;
   annotation?: string;
   explicit: boolean;
   amount: string;
@@ -52,7 +54,17 @@ function measures(value: string) {
     const label = subject.match(/[\p{L}][\p{L}\d_-]{0,39}$/u)?.[0] ?? '';
     const annotation = text.slice(match.index + raw.length).match(/^\s*\(([\p{L}][\p{L}\d_-]{0,39})\)/u)?.[1];
     const explicit = subject !== prefix || /^[a-z][\w-]*$/i.test(label) || /\s$/.test(before);
-    result.push({label, annotation, explicit, amount, unit: currency + (suffix ?? ''), per, raw});
+    result.push({
+      label,
+      start: match.index,
+      approximate: before.trimEnd().endsWith('約'),
+      annotation,
+      explicit,
+      amount,
+      unit: currency + (suffix ?? ''),
+      per,
+      raw
+    });
     end = match.index + raw.length;
   }
   return result;
@@ -88,6 +100,27 @@ export function attributed(value: string, facts: Fact[], subjects: string[] = []
         names.every(name => name === f.label)
     );
   });
+}
+
+// A chart omits the quote, so the axis must carry the full original unit.
+// A substring such as g inside kg would change the displayed magnitude.
+export function chartUnit(quote: string, value: string, unit: string, excerpt: string) {
+  if (!quote.includes(unit)) return false;
+  const [q, extra] = measures(quote);
+  if (extra || q?.approximate) return false;
+  const full = q?.per ? q.unit + '/' + q.per : q?.unit;
+  if (full && (q?.amount !== value || !normalize(unit).startsWith(full))) return false;
+  // Check the boundary in the original excerpt as well as the quote.
+  // This also handles literal units outside the prose vocabulary.
+  const compact = (s: string) => normalize(s).replace(/[ \t]/g, '');
+  const axis = compact(unit);
+  const amount = /^[¥$€£]/.test(axis) ? axis[0] + value + axis.slice(1) : value + axis;
+  const sample = compact(quote);
+  const start = sample.indexOf(amount);
+  if (start < 0) return false;
+  const rest =
+    sample.slice(start + amount.length) || excerpt.slice(excerpt.indexOf(quote) + quote.length).normalize('NFKC');
+  return !/^(?:[\p{L}\d]|\s*\/)/u.test(rest) || /^(?:です|でした|を|で|と|が|に|から)/.test(rest);
 }
 
 // Original quotes must select one whole, labelled operand. A substring of a
@@ -207,6 +240,37 @@ export function calculate(section: Calculation, evidence: DocumentEvidence[], fa
     b = operand(right, evidence, facts);
   }
   if (!a || !b || a.label === b.label || !matches(a, b, op, result, prefix.endsWith('約'))) return;
+  if (facts.some(f => f.label === normalize(section.heading))) return;
   const note = implicit ? '' : assumption ? '推定値 (前提は' + assumption + ') ' : '算出値 ';
-  return note + section.body.trim() + ' (' + left + ' ' + (op === '/' ? '÷' : op) + ' ' + right + ')';
+  const text = note + section.body.trim() + ' (' + left + ' ' + (op === '/' ? '÷' : op) + ' ' + right + ')';
+  return {text, result, op, estimate: !!assumption};
+}
+
+export type VerifiedCalculation = NonNullable<ReturnType<typeof calculate>>;
+
+// Check the result and its meaning before removing just that span from the
+// source-only checks. Never append derived quantities to document evidence.
+export function directClaims(value: string, verified: VerifiedCalculation[]) {
+  if (!verified.length) return value;
+  let text = normalize(value);
+  for (const claim of measures(text).reverse()) {
+    const supported = verified.some(({result, op, estimate}) => {
+      if (
+        claim.annotation ||
+        claim.amount !== result.amount ||
+        claim.unit !== result.unit ||
+        claim.per !== result.per ||
+        (result.approximate && !claim.approximate)
+      )
+        return false;
+      const subject = claim.label.replace(/^で/, '');
+      if (estimate) return /^(?:推定値?|推計値?|estimate)$/i.test(subject);
+      if (!subject || /^(?:算出値|計算結果)$/.test(subject)) return true;
+      if (op === '+') return /^(?:合計|総計|合算|total|sum)$/i.test(subject);
+      if (op === '-') return /^(?:差|差分|差額|difference)$/i.test(subject);
+      return /^(?:比率|単位あたり|単位当たり|rate|ratio)$/i.test(subject);
+    });
+    if (supported) text = text.slice(0, claim.start) + ' ' + text.slice(claim.start + claim.raw.length);
+  }
+  return text;
 }

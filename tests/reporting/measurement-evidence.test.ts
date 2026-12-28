@@ -59,6 +59,8 @@ test('同じ抜粋の値でも対象が異なる引用は本文・表・見出�
     {...text('結果です。'), heading: 'A=200件'},
     {...base, kind: 'list', items: ['B=120件']},
     {...base, kind: 'flow', items: ['確認', 'A=200件']},
+    {...base, heading: 'A', kind: 'list', items: ['200件']},
+    {...base, heading: 'A', kind: 'flow', items: ['確認', '200件']},
     {...table, rows: [['A', '200件']]},
     {...table, rows: [['A', '200']]},
     {...table, rows: [['C', '200件']]},
@@ -82,6 +84,37 @@ test('同じ抜粋の値でも対象が異なる引用は本文・表・見出�
   };
   assert.ok(parse(chart, 'A=200件、B=120件'));
   assert.equal(parse(chart, 'AA=200件、B=120件'), undefined);
+});
+
+test('グラフは倍率や分母も含めて出典と同じ単位に限ります', () => {
+  for (const [full, part] of [
+    ['億円', '円'],
+    ['万円', '万'],
+    ['kg', 'g'],
+    ['kgf', 'kg'],
+    ['kg/個', 'kg'],
+    ['時間', '時'],
+    ['人日', '人'],
+    ['ポイント', 'ポイ']
+  ]) {
+    const items = [
+      {name: 'A', value: '120', source: 'answer', quote: 'A=120' + full},
+      {name: 'B', value: '200', source: 'answer', quote: 'B=200' + full}
+    ];
+    const excerpt = items.map(i => i.quote).join('、');
+    const chart = {...base, kind: 'chart', unit: full, items};
+    assert.ok(parse(chart, excerpt), full);
+    assert.ok(parse(chart, items.map(i => i.quote).join(' ')), full);
+    assert.equal(parse({...chart, unit: part}, excerpt), undefined, part);
+    const truncated = items.map(item => ({...item, quote: item.quote.replace(full, part)}));
+    assert.equal(parse({...chart, unit: part, items: truncated}, excerpt), undefined, part);
+  }
+  for (const kind of ['list', 'flow']) assert.ok(parse({...base, kind, heading: 'A', items: ['確認', '120件']}));
+  const money = [
+    {name: 'A', value: '120', source: 'answer', quote: 'A=$120'},
+    {name: 'B', value: '200', source: 'answer', quote: 'B=$200'}
+  ];
+  assert.ok(parse({...base, kind: 'chart', unit: '$', items: money}, 'A=$120、B=$200'));
 });
 
 test('単位あたりの値を原資料の二量から検算し、丸め・単位・曖昧さを検出します', () => {
@@ -113,8 +146,36 @@ test('単位あたりの値を原資料の二量から検算し、丸め・単�
 
 const calculation = {...base, kind: 'calculation', op: '+', inputs: ['A=120件', 'B=200件'], body: '320件'};
 
+test('要約・題名は検算済みの結果を参照でき、結果を別の入力や引用には流用できません', () => {
+  const title = '合計320件';
+  const summary = 'A=120件、B=200件で合計は320件です。';
+  const result = parse(calculation, counts, {title, summary});
+  assert.equal(result?.title, title);
+  assert.equal(result?.summary, summary);
+  assert.ok(parse({...calculation, op: '-', body: '-80件'}, counts, {summary: '差は-80件です。'}));
+  for (const summary of ['A=320件', '差は320件', '合計は321件', '合計320人', '合計は320件、A=200件', '合計320件 (A)'])
+    assert.equal(parse(calculation, counts, {summary}), undefined, summary);
+  assert.equal(parse({...calculation, body: '321件'}, counts, {title}), undefined);
+  const ratio = text('約0.13kg/個');
+  const source = '総量 1kg、個数 8個';
+  assert.ok(parse(ratio, source, {summary: '比率は約0.13kg/個です。'}));
+  assert.equal(parse(ratio, source, {summary: '比率は0.13kg/個です。'}), undefined);
+  const estimate = {...calculation, assumption: '二つの記録に重複がない'};
+  assert.ok(parse(estimate, counts, {summary: '推定値は320件です。'}));
+  assert.equal(parse(estimate, counts, {summary: '合計は320件です。'}), undefined);
+  const reused = {...calculation, inputs: ['合計320件', 'B=200件'], body: '520件'};
+  for (const extra of [reused, text('合計320件')]) {
+    for (const sections of [
+      [calculation, extra],
+      [extra, calculation]
+    ])
+      assert.equal(parse(calculation, counts, {sections}), undefined);
+  }
+});
+
 test('計算の入力は節の原文と照合し、推定の前提は結果と一緒に残します', () => {
   assert.ok(parse(calculation));
+  assert.equal(parse({...calculation, heading: 'A'}), undefined);
   assert.ok(parse({...calculation, op: '-', body: '-80件'}));
   const estimate = {
     ...calculation,
@@ -156,7 +217,7 @@ test('確定した引用・導出値・前提付き推定だけが報告書と�
     [amounts, text('約5kg/個'), null],
     [amounts, text('個数が変わらないと仮定した推定値は約4kg/個です。'), /個数が変わらない/],
     [amounts, text('推定値は約4kg/個です。'), null],
-    [counts, calculation, /320件/],
+    [counts, calculation, /合計は320件です/],
     [counts, {...calculation, body: '321件'}, null]
   ] as const) {
     const sections = [{heading: '記録', body: excerpt}];
@@ -165,7 +226,10 @@ test('確定した引用・導出値・前提付き推定だけが報告書と�
       T2: {sections},
       T3: {points: ['件数を確認します。']},
       T4: {title: '成果', summary, sections},
-      REPORTER: {note: '記録を参照してください。', document: design(section)}
+      REPORTER: {
+        note: '記録を参照してください。',
+        document: design(section, section === calculation ? {summary: '合計は320件です。'} : {})
+      }
     });
     const r = new Runtime({dir: ':memory:', provider});
     t.after(() => r.close());
