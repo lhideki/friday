@@ -1,5 +1,5 @@
 import {describeTime} from '../../src/shared/time.ts';
-import type {DashboardInfo, MissionInput, Plan} from '../../src/contracts/index.ts';
+import type {DashboardInfo, MissionInput, OfficerQuote, Plan} from '../../src/contracts/index.ts';
 import {initialEstimate} from '../../src/shared/metrics.ts';
 import {canJoin, primaryRole, roleLabel} from '../../src/shared/roles.ts';
 import {$, make, table} from '../dom.ts';
@@ -8,6 +8,12 @@ import {renderForecast} from './visuals.ts';
 
 type StrategyLabels = Record<string, string>;
 export type LaunchInput = MissionInput & {budget: number; budgetMode: string};
+
+function officerLabel(officer: OfficerQuote) {
+  const label = roleLabel(officer.role);
+  if (officer.role !== 'Reporter') return label;
+  return label + (officer.document ? ' (根拠から執筆予定)' : ' (記録から構成)');
+}
 
 export function showInference(plan: Plan, info: DashboardInfo, strategyLabels: StrategyLabels, run: string) {
   const {config: c, resolved, suggestedStrategy = resolved} = plan;
@@ -236,7 +242,7 @@ export function breakdown(plan: Plan) {
         )
       );
     for (const officer of b.officers ?? []) {
-      box.append(make('p', roleLabel(officer.role) + '　' + usd(officer.ceiling), 'cost-row'));
+      box.append(make('p', officerLabel(officer) + '　' + usd(officer.ceiling), 'cost-row'));
       for (const call of officer.calls)
         box.append(
           make(
@@ -380,7 +386,7 @@ export function renderQuote(quote: Plan, data: LaunchInput, strategyLabels: Stra
   $('runOfficers').hidden = !b.officers?.length;
   $('runOfficers').textContent =
     (b.officers ?? [])
-      .map(o => roleLabel(o.role) + ' · ' + (o.calls.at(-1)?.model ?? '—') + '(' + usd(o.expected) + ')')
+      .map(o => officerLabel(o) + ' · ' + (o.calls.at(-1)?.model ?? '—') + '(' + usd(o.expected) + ')')
       .join('、') + ' の判断も含みます。命題の指示部、編成、検査結果や進捗の要約を各担当に必要な範囲で送ります。';
   $('runLowBudget').hidden = data.budget >= b.initial;
   const decisions = [
