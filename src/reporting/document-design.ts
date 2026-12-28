@@ -2,6 +2,7 @@ import type {Answer, Artifacts, Research, Run} from '../contracts/index.ts';
 import type {AuthoredDocument, DocumentSection} from '../contracts/reports.ts';
 import {line} from '../models/language.ts';
 import {answerLayout} from '../shared/report-layout.ts';
+import {attributed, calculate, factsFor, rateClaim} from './measurement-evidence.ts';
 
 export interface DocumentEvidence {
   id: string;
@@ -97,15 +98,30 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
       data.sections.length > 8
     )
       return;
+    const references = new Set(data.sections.flatMap((s: DocumentSection) => s.sources));
+    const all = factsFor(evidence.filter(e => references.has(e.id)));
+    if (!attributed(data.title, all) || !attributed(data.summary, all)) return;
     const sections: DocumentSection[] = [];
     const assets = new Set<string>();
-    for (const section of data.sections) {
+    for (const proposed of data.sections) {
+      let section = proposed;
       if (
         !safeText(section.heading, 100) ||
         !strings(section.sources, 6, 32) ||
         !section.sources.every((id: string) => evidence.some(e => e.id === id))
       )
         return;
+      const selected = evidence.filter(e => section.sources.includes(e.id));
+      const facts = factsFor(selected);
+      if (!attributed(section.heading, facts)) return;
+      if (section.kind === 'text') {
+        if (!safeText(section.body, 1000)) return;
+        if (rateClaim(section.body, facts)) section = {...proposed, kind: 'calculation'};
+        else if (!attributed(section.body, facts, [section.heading])) return;
+      }
+      if (section.kind === 'list' || section.kind === 'flow') {
+        if (!strings(section.items, 8, 250) || !section.items.every((item: string) => attributed(item, facts))) return;
+      }
       const base = {heading: section.heading, sources: [...new Set<string>(section.sources)]};
       switch (section.kind) {
         case 'text':
@@ -127,6 +143,15 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
             !section.rows.every((row: unknown) => strings(row, 5, 200) && row.length === section.columns.length)
           )
             return;
+          if (!section.columns.every((column: string) => attributed(column, facts))) return;
+          for (const row of section.rows) {
+            if (
+              !row.every((cell: string, i: number) =>
+                attributed(cell, facts, [row[0], section.columns[i]], i ? row[0] : undefined)
+              )
+            )
+              return;
+          }
           sections.push({...base, kind: 'table', columns: section.columns, rows: section.rows});
           break;
         case 'chart': {
@@ -150,6 +175,7 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
               !/^\d{1,12}(?:\.\d{1,6})?$/.test(item.value) ||
               !safeText(item.quote, 200) ||
               !origin?.excerpt?.includes(item.quote) ||
+              !attributed(item.quote, factsFor([origin]), [item.name], item.name) ||
               !item.quote.includes(item.name) ||
               !item.quote.includes(section.unit) ||
               JSON.stringify(
@@ -165,6 +191,13 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
           }
           if (!items.some(i => i.value > 0)) return;
           sections.push({...base, kind: 'chart', unit: section.unit, items});
+          break;
+        }
+        case 'calculation': {
+          if (!safeText(section.body, 500)) return;
+          const body = calculate(proposed, selected, facts);
+          if (!safeText(body, 1000)) return;
+          sections.push({...base, kind: 'text', body});
           break;
         }
         case 'asset': {
