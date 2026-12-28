@@ -1,5 +1,6 @@
 import type {Page} from 'playwright';
 import type {Check, FuzzyPolicy, Rating, Section} from '../../contracts/index.ts';
+import {documentProse, editDocumentProse} from '../../shared/document-prose.ts';
 
 // A point is a heuristic degree of ease, never a probability or a human vote.
 // Keep fixed pass/fail checks independent of this evidence.
@@ -185,23 +186,28 @@ export function layoutSections(sections: Section[], presets: Record<string, stri
       })
       .join('');
   };
-  return sections.map(({heading, body}, i) => ({
+  return sections.map(({heading, body, ...metadata}, i) => ({
     heading: presets.headings
       ? (presets.headings === 'section' ? '第' + (i + 1) + '節　' : i + 1 + '. ') + heading
       : heading,
     body: presets.reading
-      ? body
-          .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/)
-          .map(split)
-          .join('')
-      : body
+      ? editDocumentProse(body, value =>
+          value
+            .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/)
+            .map(split)
+            .join('')
+        )
+      : body,
+    ...metadata
   }));
 }
 
 export function readingRating(policy: FuzzyPolicy, sections: Pick<Section, 'body'>[]) {
   // Count Unicode code points. The report contains lengths only.
   const sentences = sections
-    .flatMap(s => s.body.split(/[。！？!?\n]+|(?<=\.)\s+/))
+    .flatMap(s => documentProse(s.body))
+    .flatMap(block => (block.kind === 'text' ? [block.value] : [...block.columns, ...block.rows.flat()]))
+    .flatMap(value => value.split(/[。！？!?\n]+|(?<=\.)\s+/))
     .map(s => Array.from(s.trim()).length);
   const longest = Math.max(0, ...sentences);
   const trials = [35, 24, 48, 30, 40]
@@ -212,7 +218,9 @@ export function readingRating(policy: FuzzyPolicy, sections: Pick<Section, 'body
     policy,
     '文の追いやすさ',
     ease,
-    '句点や改行で区切った最長の部分は ' + longest + ' 文字です。1行あたりの文字数を変えて必要な行数を推定しました。',
+    '句点・改行・表のセルで区切った最長の部分は ' +
+      longest +
+      ' 文字です。1行あたりの文字数を変えて必要な行数を推定しました。',
     trials
   );
 }
