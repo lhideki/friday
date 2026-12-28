@@ -7,6 +7,7 @@ import {plan} from '../planning/planner.ts';
 import {exportSnapshot, writeReport} from '../reporting/report-files.ts';
 import {resumeReview} from '../runtime/replan.ts';
 import {Runtime} from '../runtime/runtime.ts';
+import {comparisonCosts} from './compare.ts';
 import {updateModels} from './model-updates.ts';
 import {parseCommand} from './options.ts';
 import {resumeMission, showPlan, showQuote} from './presentation.ts';
@@ -208,7 +209,8 @@ async function saveResult(runtime: Runtime, id: string, mode: string, estimated:
     retries: audit.events.filter(e => e.type === 'retry' && e.phase !== 'enhancement').length,
     improvements: audit.events.filter(e => e.quality?.accepted).length,
     tokens: state.input + state.output,
-    estimatedUSD: state.cost / 1e6,
+    cost: state.cost,
+    toolCost: audit.events.reduce((n, e) => n + (e.type === 'usage' ? (e.toolCost ?? 0) : 0), 0),
     unsettled: state.reserved
   };
   console.log(
@@ -217,7 +219,7 @@ async function saveResult(runtime: Runtime, id: string, mode: string, estimated:
     audit.events.at(-1)?.text,
     run.checks + '/' + run.total,
     run.ms + 'ms',
-    run.estimatedUSD + ' USD'
+    run.cost / 1e6 + ' USD'
   );
   if (estimated)
     console.log(
@@ -263,16 +265,15 @@ try {
         group.push(run);
         results.push(run);
       }
-      const passed = group.filter(r => r.status === 'completed').length;
-      const sum = (key: 'ms' | 'retries' | 'unsettled' | 'estimatedUSD') => group.reduce((n, r) => n + r[key], 0);
+      const {passed, ...costs} = comparisonCosts(group);
       report.push({
         mode,
         runs: repeats,
         passed,
         successRate: passed / repeats,
-        avgMs: sum('ms') / repeats,
-        retries: sum('retries'),
-        costPerSuccess: passed && !sum('unsettled') ? sum('estimatedUSD') / passed : null
+        avgMs: group.reduce((n, r) => n + r.ms, 0) / repeats,
+        retries: group.reduce((n, r) => n + r.retries, 0),
+        ...costs
       });
     }
   if (cmd === 'compare') {
@@ -283,9 +284,15 @@ try {
         {
           mission,
           live,
-          scope: '推論費のみ。ツール・基盤費未計測。モックの料金と使用量は合成値',
+          scope:
+            '推計額は推論費とツール料(Web 検索)を含む USD 表示です。基盤費は含みません。未精算の予約額(unsettled)はマイクロドルです。モックの料金と使用量は合成値です。',
           report,
-          results
+          results: results.map(({cost, toolCost, ...run}) => ({
+            ...run,
+            estimatedUSD: cost / 1e6,
+            inferenceUSD: (cost - toolCost) / 1e6,
+            toolUSD: toolCost / 1e6
+          }))
         },
         null,
         2
