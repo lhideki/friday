@@ -96,34 +96,12 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
   assert.equal(s.report.manager.done, 13);
   await page.goto(base + '/?run=' + id);
   await page.locator('#reportSummary').waitFor();
-  assert.equal(await page.locator('#metrics svg[role=img]').count(), 3);
-  const roleCosts = page.locator('#metrics .role-cost-card');
+  assert.equal(await page.locator('#metrics svg[role=img]').count(), 4);
   const expectedRoles = s.report.metrics?.roles?.toSorted((a, b) => b.cost - a.cost) ?? [];
   assert.ok(expectedRoles.length >= 6);
-  assert.equal(await roleCosts.locator('.role-cost-row').count(), expectedRoles.length);
-  assert.deepEqual(
-    await roleCosts.locator('.role-cost-amount').allTextContents(),
-    expectedRoles.map(row => '$' + (row.cost / 1e6).toFixed(6))
-  );
-  for (const width of [1440, 800, 390, 320]) {
-    await page.setViewportSize({width, height: 900});
-    assert.ok(await roleCosts.evaluate(el => el.scrollWidth <= el.clientWidth));
-    assert.ok(
-      await roleCosts.locator('.role-cost-row').evaluateAll(rows =>
-        rows.every(row => {
-          const label = row.querySelector('b')!;
-          const bounds = label.getBoundingClientRect();
-          return (
-            bounds.height >= 13 &&
-            parseFloat(getComputedStyle(label).fontSize) >= 13 &&
-            row.querySelector('.role-cost-track')!.getBoundingClientRect().width > 0
-          );
-        })
-      )
-    );
-  }
-  await page.setViewportSize({width: 1440, height: 900});
-  if (process.env.FR_COST_AFTER) await roleCosts.screenshot({path: process.env.FR_COST_AFTER});
+  const roleCosts = page.locator('#metrics .chart-card').filter({hasText: '役割別の費用'});
+  assert.equal(await roleCosts.locator('.role-cost-slice').count(), 4);
+  assert.match((await roleCosts.locator('svg').getAttribute('aria-label')) ?? '', /役割別費用の構成比/);
   assert.match(await page.innerText('#metrics'), /役割別の費用/);
   assert.equal(await page.locator('#result .fuzzy-reading meter').count(), 1);
   assert.equal(await page.locator('#nodes .node-ratings meter').count(), 1);
@@ -175,6 +153,7 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
   );
   assert.equal(await page.locator('#reportContent .chart-grid svg[role=img]').count(), 3);
   assert.equal(await page.locator('#reportContent .role-cost-row').count(), expectedRoles.length);
+  assert.equal(await page.locator('#reportContent .role-cost-share').count(), expectedRoles.length);
   assert.deepEqual(
     await page.locator('#reportContent .role-cost-amount').allTextContents(),
     expectedRoles.map(row => '$' + (row.cost / 1e6).toFixed(6))

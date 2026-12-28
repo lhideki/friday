@@ -5,6 +5,8 @@ import {
   intervalChart,
   progressChart,
   ratingChart,
+  roleCostDonut,
+  roleCostShare,
   testChart
 } from '../../src/shared/charts.ts';
 import type {Trace} from '../../src/shared/coordination.ts';
@@ -84,19 +86,20 @@ function card(name: string, chart: Chart | undefined, hint: string, action?: () 
 }
 
 // Unlike a scaled SVG, this list keeps its actual font size as roles join.
-// Every bar uses the same denominator and every dollar amount remains visible.
-function roleCostCard(rows: Metrics['roles'], hint: string, action?: () => void) {
-  const panel = make(action ? 'button' : 'section', '', 'chart-card role-cost-card');
+// Every bar uses the same total and every dollar amount remains visible.
+function roleCostCard(rows: Metrics['roles'], hint: string) {
+  const panel = make('section', '', 'chart-card role-cost-card');
   panel.append(make('strong', '役割別の費用'));
   if (!rows?.length) panel.append(make('span', '記録を待っています', 'empty-chart'));
   else {
     const items = rows.toSorted((a, b) => b.cost - a.cost);
-    const max = Math.max(1, items[0].cost);
+    const total = items.reduce((sum, row) => sum + row.cost, 0);
     const list = make('span', '', 'role-cost-list');
     list.setAttribute('role', 'img');
     list.setAttribute(
       'aria-label',
-      '役割別費用。' + items.map(r => roleLabel(r.role) + ' ' + money(r.cost)).join('、')
+      '役割別費用。' +
+        items.map(r => roleLabel(r.role) + ' ' + roleCostShare(r.cost, total) + ' ' + money(r.cost)).join('、')
     );
     for (const [i, {role, cost}] of items.entries()) {
       const row = make('span', '', 'role-cost-row');
@@ -106,15 +109,19 @@ function roleCostCard(rows: Metrics['roles'], hint: string, action?: () => void)
       if (name !== role) label.append(make('span', name, 'role-cost-name'));
       const track = make('span', '', 'role-cost-track');
       const bar = make('span', '', 'role-cost-bar' + (i ? '' : ' highest'));
-      bar.style.width = (100 * cost) / max + '%';
+      bar.style.width = (total ? (100 * cost) / total : 0) + '%';
       track.append(bar);
-      row.append(label, track, make('span', money(cost), 'role-cost-amount'));
+      const value = make('span', '', 'role-cost-value');
+      value.append(
+        make('span', roleCostShare(cost, total), 'role-cost-share'),
+        make('span', money(cost), 'role-cost-amount')
+      );
+      row.append(label, track, value);
       list.append(row);
     }
     panel.append(list);
   }
-  panel.append(make('small', hint + (action ? ' ↗' : '')));
-  if (action) panel.onclick = action;
+  panel.append(make('small', hint));
   return panel;
 }
 
@@ -159,12 +166,14 @@ export function renderMetrics(
           '参照元を下の履歴で確認できます'
         )
       ]
-    : [card('累積費用', costChart(metrics.costs), '予算の ' + used + ' を使用', () => showNode('observer'))];
+    : [
+        card('累積費用', costChart(metrics.costs), '予算の ' + used + ' を使用', () => showNode('observer')),
+        card('役割別の費用', roleCostDonut(metrics.roles), '合計 ' + money(current.total), openReport)
+      ];
   root.replaceChildren(
     card('作業の進捗', progress, '担当と作業の内訳', () => showNode(owner)),
     ...middle,
-    card('反復ごとの合格数', testChart(tests), caption, openReport),
-    ...(!plan.local ? [roleCostCard(metrics.roles, '合計 ' + money(current.total), openReport)] : [])
+    card('反復ごとの合格数', testChart(tests), caption, openReport)
   );
   const target = root.children[index];
   if (target instanceof HTMLElement) target.focus({preventScroll: true});
