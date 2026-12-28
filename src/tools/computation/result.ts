@@ -79,17 +79,22 @@ function repeatedIdea(sections: Answer['sections']) {
 }
 
 function allowsRepetition(mission: string) {
+  // Only grant an exception for a positive instruction. A mention of
+  // repetition may itself be a prohibition or a quotation.
   return missionParts(mission)
-    .instruction.split(/[。.!?！？\n]/)
-    .some(
-      sentence =>
-        /(?:同じ|同一の?|共通の?)(?:本文|文面|説明|内容|文章)|繰り返して|重複(?:可|を許)|\b(?:repeat|duplicate|same (?:text|body|description))\b/i.test(
-          sentence
-        ) &&
-        !/禁止|不可|いけません|避け|しない|せず|さず|ないで|\b(?:not|no|avoid|never|without|\w+n['’]t)\b/i.test(
-          sentence
+    .instruction.split(/[。.!！、,;\n]/)
+    .some(part => {
+      const clause = part.trim();
+      return (
+        /重複(?:可|を許可(?:します|する|してください)|を認めます)$/.test(clause) ||
+        /(?:同じ|同一の?|共通の?)(?:本文|文面|説明|内容|文章)(?:を(?:繰り返して|使って|使用して|再利用して)|にして)(?:ください|も構いません|もよいです)$/.test(
+          clause
+        ) ||
+        /^(?:please |you may )?(?:use|repeat|reuse) (?:the same|identical) (?:text|body|description|content)(?: for (?:all|each)(?: \w+)?)?$/i.test(
+          clause
         )
-    );
+      );
+    });
 }
 
 export function outputChecks(

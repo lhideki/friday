@@ -70,6 +70,8 @@ test('見出し自体に内容がある案、異なる本文、繰り返しの�
     [mission, ['記録', '準備', '見直し'].map(heading => ({heading, body: '朝に行います。'}))],
     [mission, sections],
     ['アイデアを3つ提案し、各項目で同じ本文を繰り返してください。', repeated],
+    ['アイデアを3つ提案してください。内容の重複を許可します。', repeated],
+    ['アイデアを3つ提案してください。重複可。', repeated],
     ['Give me 3 ideas. Use the same description for each.', repeated],
     ['比較の要点を3つ挙げてください。', repeated]
   ] as const) {
@@ -84,6 +86,10 @@ test('見出し自体に内容がある案、異なる本文、繰り返しの�
 test('繰り返しの禁止や引用文は同一提案を許可する指示にしません', async t => {
   for (const request of [
     'アイデアを3つ提案し、同じ本文を繰り返してはいけません。',
+    'アイデアを3つ提案し、同じ内容にならないようにしてください。',
+    'アイデアを3つ提案し、重複を許可しません。',
+    'アイデアを3つ提案し、同じ説明を使わずにお願いします。',
+    'Give me 3 ideas. Avoid using the same description.',
     '「同じ本文を繰り返して」の改善アイデアを3つ提案してください。',
     'Give me 3 ideas. Do not repeat the same text.'
   ]) {
