@@ -1,4 +1,5 @@
 import type {Answer, Attachment, Delivery, Files, Table, TablePreview} from '../../contracts/index.ts';
+import {missionParts} from '../../planning/mission.ts';
 import {csvFor, readTable, tableInputs} from './tabular.ts';
 
 // Only these fixed filenames can be granted to the editor. Code examples
@@ -62,8 +63,37 @@ export function renderResult(
   return {};
 }
 
+// A heading may itself carry the idea. Only disregard a plain ordinal label,
+// and compare the actual text rather than inferring semantic similarity.
+function repeatedIdea(sections: Answer['sections']) {
+  const numbered =
+    /^(?:(?:案|提案|候補|選択肢|項目|アイデア|idea|option|proposal|item)?\s*#?\d{1,2}|第\d{1,2}案)[.:]?$/i;
+  const seen = new Set<string>();
+  for (const {heading, body} of sections) {
+    if (!numbered.test(heading.normalize('NFKC').trim())) continue;
+    const text = body.trim().replace(/\s+/g, ' ');
+    if (seen.has(text)) return true;
+    seen.add(text);
+  }
+  return false;
+}
+
+function allowsRepetition(mission: string) {
+  return missionParts(mission)
+    .instruction.split(/[。.!?！？\n]/)
+    .some(
+      sentence =>
+        /(?:同じ|同一の?|共通の?)(?:本文|文面|説明|内容|文章)|繰り返して|重複(?:可|を許)|\b(?:repeat|duplicate|same (?:text|body|description))\b/i.test(
+          sentence
+        ) &&
+        !/禁止|不可|いけません|避け|しない|せず|さず|ないで|\b(?:not|no|avoid|never|without|\w+n['’]t)\b/i.test(
+          sentence
+        )
+    );
+}
+
 export function outputChecks(
-  check: (name: string, ok: unknown) => void,
+  check: (name: string, ok: unknown, target?: string) => void,
   delivery: Delivery,
   answer: Answer,
   files: Files,
@@ -76,6 +106,18 @@ export function outputChecks(
       '指定された ' + count + ' 件を1件ずつ別の節に示します',
       answer.sections.length === count && new Set(answer.sections.map(s => s.heading)).size === count
     );
+  if (
+    count &&
+    delivery.purpose === 'ideas' &&
+    !file &&
+    !answer.simulated &&
+    repeatedIdea(answer.sections) &&
+    !allowsRepetition(mission)
+  ) {
+    if (repeatedIdea(JSON.parse(files['draft.json']).sections))
+      check('原稿の番号だけが異なる提案を、それぞれ別の内容にしてください', false, 'T2');
+    check('回答の番号だけが異なる提案を、それぞれ別の内容にしてください', false);
+  }
   if (!file) return;
   const {body, preview} = renderResult(delivery, answer, attachments, mission);
   const format = file.split('.')[1].toUpperCase();
