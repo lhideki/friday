@@ -146,6 +146,55 @@ test('単位あたりの値を原資料の二量から検算し、丸め・単�
 
 const calculation = {...base, kind: 'calculation', op: '+', inputs: ['A=120件', 'B=200件'], body: '320件'};
 
+test('計算に使う数量は抜粋中の単位の途中で切りません', () => {
+  for (const [unit, prefix] of [
+    ['人日', '人'],
+    ['kgf', 'kg'],
+    ['kg·m', 'kg'],
+    ['kg²', 'kg'],
+    ['時間', '時'],
+    ['kg/個', 'kg'],
+    ['kg／台', 'kg']
+  ]) {
+    const inputs = ['工数A=120' + prefix, '工数B=200' + prefix];
+    const add = {...calculation, inputs, body: '320' + prefix};
+    assert.ok(parse(add, inputs.join('、')), prefix);
+    const source = '工数A=120' + unit + '、工数B=200' + unit;
+    assert.equal(parse(add, source), undefined, unit);
+    assert.equal(parse(text(inputs[0]), source), undefined, unit);
+  }
+  assert.equal(parse(text('4人/個'), '総量 480人日、個数 120個'), undefined);
+  assert.equal(parse(text('4kg/人'), '総量 480kg、個数 120人日'), undefined);
+  assert.ok(parse(text('工数A=120人日です。'), '工数A=120人日'));
+  assert.ok(parse(text('Aは120件あります。')));
+  const add = {...calculation, inputs: ['A=120人', 'B=200人'], body: '320人'};
+  assert.equal(parse(add, 'A=120人日、A は120人、B=200人'), undefined);
+  assert.ok(parse(add, 'A=120人日、A=120人、B=200人'));
+});
+
+test('概数を含む演算は入力と結果・要約に概数であることを残します', () => {
+  for (const inputs of [
+    ['総量 約480kg', '個数 120個'],
+    ['総量 480kg', '個数 約120個'],
+    ['総量 約480kg', '個数 約120個']
+  ]) {
+    const source = inputs.join('、');
+    for (const section of [text('4kg/個'), {...calculation, op: '/', inputs, body: '4kg/個'}]) {
+      assert.equal(parse(section, source), undefined);
+      const marked = {...section, body: '約4kg/個'};
+      assert.equal(parse(marked, source, {summary: '比率は4kg/個です。'}), undefined);
+      const verified = parse(marked, source, {summary: '比率は約4kg/個です。'})?.sections[0];
+      assert.ok(verified?.kind === 'text');
+      assert.equal(verified.body, '算出値 約4kg/個 (' + inputs.join(' ÷ ') + ')');
+    }
+  }
+  const inputs = ['A=約120件', 'B=200件'];
+  assert.equal(parse({...calculation, inputs}, inputs.join('、')), undefined);
+  assert.ok(parse({...calculation, inputs, body: '約320件'}, inputs.join('、')));
+  assert.equal(parse(text('A=120件'), inputs.join('、')), undefined);
+  assert.ok(parse(text('A=約120件'), inputs.join('、')));
+});
+
 test('要約・題名は検算済みの結果を参照でき、結果を別の入力や引用には流用できません', () => {
   const title = '合計320件';
   const summary = 'A=120件、B=200件で合計は320件です。';
@@ -213,6 +262,9 @@ test('確定した引用・導出値・前提付き推定だけが報告書と�
   for (const [excerpt, section, pattern] of [
     [counts, text('A=120件'), /A=120件/],
     [counts, text('A=200件'), null],
+    ['工数A=120人日、工数B=200人日', {...calculation, inputs: ['工数A=120人', '工数B=200人'], body: '320人'}, null],
+    ['総量 約480kg、個数 120個', text('4kg/個'), null],
+    ['総量 約480kg、個数 120個', text('約4kg/個'), /約4kg\/個 \(総量 約480kg ÷ 個数 120個\)/],
     ['総売上 133,212 億円、期末 56,659 店舗', text('約 2.35 億円／店'), /2\.35/],
     [amounts, text('約5kg/個'), null],
     [amounts, text('個数が変わらないと仮定した推定値は約4kg/個です。'), /個数が変わらない/],

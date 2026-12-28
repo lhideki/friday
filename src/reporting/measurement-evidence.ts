@@ -10,6 +10,7 @@ interface Fact {
   explicit: boolean;
   amount: string;
   unit: string;
+  continuation: string;
   per?: string;
   raw: string;
 }
@@ -23,6 +24,14 @@ function normalize(value: string) {
     .replace(/(?<=\d)[ \t]+(?=[十百千万億兆])/g, '')
     .replace(/(?<=[十百千万億兆])[ \t]+(?=[十百千万億兆円件人台個])/g, '')
     .trim();
+}
+
+// Keep an unrecognised unit ending for literal comparison. It must never
+// turn a supported prefix into an operand (e.g. kgf into kg).
+function unitContinuation(rest: string) {
+  return (
+    rest.match(/^(?:(?!です|でした|あり|ある|を|で|と|が|に|から|は|の)[\p{L}\d])+|^\s*[/·⋅^]\s*[\p{L}\d]*/u)?.[0] ?? ''
+  );
 }
 
 function measures(value: string) {
@@ -52,7 +61,8 @@ function measures(value: string) {
       .trimEnd()
       .replace(/[」』"”]$/, '');
     const label = subject.match(/[\p{L}][\p{L}\d_-]{0,39}$/u)?.[0] ?? '';
-    const annotation = text.slice(match.index + raw.length).match(/^\s*\(([\p{L}][\p{L}\d_-]{0,39})\)/u)?.[1];
+    const rest = text.slice(match.index + raw.length);
+    const annotation = rest.match(/^\s*\(([\p{L}][\p{L}\d_-]{0,39})\)/u)?.[1];
     const explicit = subject !== prefix || /^[a-z][\w-]*$/i.test(label) || /\s$/.test(before);
     result.push({
       label,
@@ -62,6 +72,7 @@ function measures(value: string) {
       explicit,
       amount,
       unit: currency + (suffix ?? ''),
+      continuation: unitContinuation(rest),
       per,
       raw
     });
@@ -80,7 +91,7 @@ export function attributed(value: string, facts: Fact[], subjects: string[] = []
     names.push(normalize(row));
   const values = measures(value);
   if (names.length && /^[+-]?\d+(?:\.\d+)?$/.test(normalize(value)))
-    return names.every(name => facts.some(f => f.label === name && f.amount === normalize(value)));
+    return names.every(name => facts.some(f => f.label === name && f.amount === normalize(value) && !f.approximate));
   return values.every(q => {
     // Japanese prose may introduce a quoted label without a space. Keep the
     // label boundary, so that A cannot be taken from a longer name like AA.
@@ -94,6 +105,8 @@ export function attributed(value: string, facts: Fact[], subjects: string[] = []
       f =>
         f.amount === q.amount &&
         f.unit === q.unit &&
+        f.continuation === q.continuation &&
+        (!f.approximate || q.approximate) &&
         f.per === q.per &&
         (!label || label === f.label) &&
         (!tagged || q.annotation === f.label) &&
@@ -120,14 +133,14 @@ export function chartUnit(quote: string, value: string, unit: string, excerpt: s
   if (start < 0) return false;
   const rest =
     sample.slice(start + amount.length) || excerpt.slice(excerpt.indexOf(quote) + quote.length).normalize('NFKC');
-  return !/^(?:[\p{L}\d]|\s*\/)/u.test(rest) || /^(?:です|でした|を|で|と|が|に|から)/.test(rest);
+  return !unitContinuation(rest);
 }
 
 // Original quotes must select one whole, labelled operand. A substring of a
 // number, a label borrowed from a different result, or an uncited source is
 // not an operand. Only the small fixed set of operations below is permitted.
 function operand(quote: unknown, evidence: DocumentEvidence[], facts: Fact[]) {
-  if (typeof quote !== 'string' || quote.length > 160 || !evidence.some(e => e.excerpt?.includes(quote))) return;
+  if (typeof quote !== 'string' || !quote || quote.length > 160) return;
   const [q, extra] = measures(quote);
   const text = normalize(quote);
   if (!q?.label || extra || q.per || !text.endsWith(q.raw)) return;
@@ -135,12 +148,28 @@ function operand(quote: unknown, evidence: DocumentEvidence[], facts: Fact[]) {
     text
       .slice(0, -q.raw.length)
       .trimEnd()
+      .replace(/約$/, '')
+      .trimEnd()
       .replace(/[=:はが]$/, '')
       .trimEnd() !== q.label
   )
     return;
-  if (!facts.some(f => f.label === q.label && f.unit === q.unit && f.amount === q.amount && !f.per)) return;
-  return q;
+  const cited = evidence.some(({excerpt = ''}) => {
+    for (let i = excerpt.indexOf(quote); i !== -1; i = excerpt.indexOf(quote, i + quote.length)) {
+      if (!unitContinuation(excerpt.slice(i + quote.length).normalize('NFKC'))) return true;
+    }
+    return false;
+  });
+  if (!cited) return;
+  return facts.find(
+    f =>
+      f.label === q.label &&
+      f.unit === q.unit &&
+      f.amount === q.amount &&
+      f.approximate === q.approximate &&
+      !f.continuation &&
+      !f.per
+  );
 }
 
 // Use integer fractions to check exact decimal results and rounding at the
@@ -154,6 +183,7 @@ function decimal(value: string) {
 
 const sameUnit = (u: string, v?: string) => u === v || (u === '店舗' && v === '店');
 function matches(a: Fact, b: Fact, op: string, output: Fact, approximate: boolean) {
+  if (a.continuation || b.continuation || ((a.approximate || b.approximate) && !approximate)) return false;
   const x = decimal(a.amount),
     y = decimal(b.amount),
     z = decimal(output.amount);
@@ -221,7 +251,10 @@ export function calculate(section: Calculation, evidence: DocumentEvidence[], fa
     [b] = denominator;
     if (!a.label || !b.label) return;
     const original = (f: Fact) =>
-      f.label + ' ' + f.raw.replace(/^\d+/, whole => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+      f.label +
+      ' ' +
+      (f.approximate ? '約' : '') +
+      f.raw.replace(/^\d+/, whole => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
     left = original(a);
     right = original(b);
   } else {
@@ -257,6 +290,7 @@ export function directClaims(value: string, verified: VerifiedCalculation[]) {
     const supported = verified.some(({result, op, estimate}) => {
       if (
         claim.annotation ||
+        claim.continuation ||
         claim.amount !== result.amount ||
         claim.unit !== result.unit ||
         claim.per !== result.per ||
