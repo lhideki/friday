@@ -241,7 +241,9 @@ export class CompletionQueue {
     };
     job.then(
       () => settle(),
-      error => settle(error ?? Error('作業を中断しました。'))
+      // A promise can reject with false, 0 or an empty string. The
+      // scheduler must never interpret such a rejection as success.
+      error => settle(error || Error('作業を中断しました。'))
     );
   }
   async next() {
