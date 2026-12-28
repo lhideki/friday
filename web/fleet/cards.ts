@@ -69,9 +69,9 @@ export function updateNode(node: Card, fresh: ReadonlySet<number>, available: Re
   const el = $('node-' + node.id);
   const {selected, steps} = node;
   const instance = node.displayMember ?? node.instance;
-  const active = steps.find(n => n.active);
+  const running = steps.find(n => n.phase === 'running');
   const shown = steps.find(n => n.id === node.step);
-  el.className = 'node ' + (active?.phase ?? node.phase) + (selected ? ' selected' : '');
+  el.className = 'node ' + (running?.phase ?? node.phase) + (selected ? ' selected' : '');
   el.dataset.role = node.role;
   el.dataset.group = instance?.group ?? '';
   el.dataset.step = node.step;
@@ -107,7 +107,7 @@ export function updateNode(node: Card, fresh: ReadonlySet<number>, available: Re
     else if (node.task?.role !== instance.role && node.task?.role)
       identity.append(make('span', '兼務　' + roleLabel(node.task.role)));
     if (node.task?.join || node.task?.parallelFor) identity.append(make('span', '途中参加', 'joined-badge'));
-    if (active?.task) identity.append(make('span', '稼働中 ' + active.task.id, 'active-badge'));
+    if (running?.active && running.task) identity.append(make('span', '稼働中 ' + running.task.id, 'active-badge'));
     identity.title =
       '個体 ID　' + instance.id + '　同じ役割の ' + instance.count + ' 個体のうち ' + instance.ordinal + ' 番目';
     for (const [index, button] of [...el.querySelectorAll<HTMLButtonElement>('.step-choice')].entries()) {
@@ -177,7 +177,8 @@ export function updateNode(node: Card, fresh: ReadonlySet<number>, available: Re
       node.description +
       ' · ' +
       [...decision.children, ...effort.children].map(e => e.textContent + ' · ').join('') +
-      phases[node.phase]
+      phases[node.phase] +
+      (running?.task && running !== shown ? ' · ' + running.task.id + ' 稼働中' : '')
   );
   const model = part(el, '.node-model');
   const heading = steps.length > 1 && node.task ? node.task.perspective || node.task.name : instance?.behavior;
@@ -186,7 +187,7 @@ export function updateNode(node: Card, fresh: ReadonlySet<number>, available: Re
   model.textContent = node.description.startsWith(prefix) ? node.description.slice(prefix.length) : node.description;
   model.title = model.textContent;
   const completed = steps.filter(n => n.phase === 'done').length;
-  part(el, '.state').textContent = active
+  part(el, '.state').textContent = running
     ? '● RUN'
     : steps.length > 1 &&
         completed &&
