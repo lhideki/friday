@@ -61,6 +61,8 @@ export interface WritingSpec extends Prose {
   headings?: string;
 }
 export interface Answer extends Article {
+  // Preserve the exact downloadable Markdown of older checkpoints.
+  markdownVersion?: 2;
   downloads?: {file: string; label: string}[];
   simulated?: boolean;
   table?: Table & {title?: string; note?: string; tables?: number};

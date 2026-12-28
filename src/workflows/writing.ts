@@ -13,6 +13,7 @@ import type {
 } from '../contracts/index.ts';
 import {clean} from '../planning/attachments.ts';
 import {missionParts} from '../planning/mission.ts';
+import {documentProse} from '../shared/document-prose.ts';
 import {escapeMarkdown} from '../shared/markup.ts';
 import {layoutSections} from '../tools/verification/experience.ts';
 
@@ -158,6 +159,7 @@ export function prepareWriting(
           ])
         );
         answer.sections = layoutSections(answer.sections, presets);
+        answer.markdownVersion = 2;
         return {'answer.json': encode(answer), 'answer.md': answerMarkdown(answer)};
       }
       const {table, points}: Findings = JSON.parse(files['findings.json']);
@@ -173,6 +175,7 @@ export function prepareWriting(
       if (!answer.title || !answer.summary || !answer.sections) throw Error('文書の構成が不足しています。');
       const result: Answer = {
         ...answer,
+        markdownVersion: 2,
         title: answer.title,
         summary: answer.summary,
         sections: answer.sections,
@@ -211,7 +214,19 @@ export function answerMarkdown(answer: Answer) {
   if (answer.file) lines.push('保存ファイル　`' + answer.file + '`', '');
   for (const section of answer.sections) {
     if (answer.tableBody) continue;
-    lines.push('## ' + esc(section.heading), '', section.body.split('\n').map(esc).join('  \n'), '');
+    const literal = (value: string) => value.split('\n').map(esc).join('  \n');
+    const blocks = answer.markdownVersion === 2 && !answer.file && !answer.convert ? documentProse(section.body) : [];
+    lines.push('## ' + esc(section.heading), '');
+    if (!blocks.some(block => block.kind === 'table')) lines.push(literal(section.body));
+    else {
+      const row = (values: string[]) => '| ' + values.map(esc).join(' | ') + ' |';
+      for (const block of blocks) {
+        if (block.kind === 'text') lines.push(literal(block.value));
+        else lines.push(row(block.columns), row(block.columns.map(() => '---')), ...block.rows.map(row));
+        lines.push('');
+      }
+    }
+    lines.push('');
   }
   if (answer.preview) {
     const {columns, rows, count} = answer.preview;

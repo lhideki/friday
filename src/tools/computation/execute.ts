@@ -15,7 +15,6 @@ import type {
   PredictionJob,
   Program,
   Propose,
-  Section,
   Table,
   Task,
   ToolProposal,
@@ -128,7 +127,7 @@ const descriptions: Record<string, {title: string; note: string; summary: (rows:
   }
 };
 
-function compose(plan: Plan, files: Files, decision: unknown): Files {
+function compose(plan: Plan, files: Files, decision: unknown, modernMarkdown = true): Files {
   const reports: Answer[] = (plan.delivery.goals ?? []).map((name): Answer => {
     if (name === 'metrics.json') return predictionReport(JSON.parse(files[name]));
     if (plan.delivery.dynamic && name === 'result.csv') {
@@ -186,7 +185,8 @@ function compose(plan: Plan, files: Files, decision: unknown): Files {
     }
     sections.push({heading: '次の一手(AI の提案)', body: readReview('T4', decision).note, topic: 'recommendation'});
   }
-  const answer = {
+  const answer: Answer = {
+    ...(modernMarkdown ? {markdownVersion: 2 as const} : {}),
     title: reports.length === 1 || plan.delivery.metric ? main.title : plan.delivery.name + 'の結果',
     summary: main.summary,
     sections,
@@ -347,9 +347,10 @@ export function verifyTools(plan: Plan, files: Files, attachments: Attachment[])
       );
     }
     if ('labeled' in data) predictionChecks(data, rounds, files, check);
-    const sections: Section[] = JSON.parse(files['answer.json']).sections;
+    const savedAnswer: Answer = JSON.parse(files['answer.json']);
+    const sections = savedAnswer.sections;
     const proposal = plan.delivery.assisted ? {note: sections.at(-1)?.body} : undefined;
-    const expected = compose(plan, files, proposal);
+    const expected = compose(plan, files, proposal, savedAnswer.markdownVersion === 2);
     check(
       'レポートの数値、表、グラフと保存ファイルが計算結果に一致します',
       Object.keys(expected).every(f => files[f] === expected[f]) && plan.delivery.downloads?.every(d => files[d.file]),
