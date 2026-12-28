@@ -7,7 +7,7 @@ import {assignModels} from './selection.ts';
 // the complete plan or repair before committing the assignment.
 export function* roleChoices(task: Task, catalog: Catalog, options: Selection, tier?: string) {
   if (!task.quality || task.auction || options.mode !== 'fleet' || options.preferred) return;
-  const policy = rolePolicy(catalog, task.role);
+  const policy = rolePolicy(catalog, task.role, task.cap);
   const ranking = task.ranking;
   if (!policy || !ranking) return;
   const start = tier ? policy.models.indexOf(tier) : 0;

@@ -136,7 +136,7 @@ export async function consultRouter(runtime: Runtime, s: Run, attachments: Attac
             attachments,
             undefined,
             runtime.observations.history(catalog)
-          ).filter(({task}) => !rolePolicy(catalog, task.role))
+          ).filter(({task}) => !rolePolicy(catalog, task.role, task.cap))
         : [];
     for (const {task: next} of candidates) {
       const current = s.plan.tasks.find(t => t.id === next.id)!;

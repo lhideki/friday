@@ -33,6 +33,42 @@ async function fixture(t: TestContext) {
   return {r, provider, chats};
 }
 
+test('単一構成でも兼務する計画と統合に優先順を適用し、制作と分析の推論量は維持します', async t => {
+  const {r, provider, chats} = await fixture(t);
+  const decide = provider.decide!;
+  provider.decide = async request => {
+    const response = await decide(request);
+    for (const answer of response.answers ?? []) if (answer.name === 'routing') answer.choice = 'economy';
+    return response;
+  };
+  const input = {...options, strategy: 'single'};
+  const preview = r.preview(input);
+  for (const task of preview.tasks.filter(t => t.quality)) {
+    const lead = ['T1', 'T4'].includes(task.id);
+    assert.equal(task.role, 'Generalist');
+    assert.equal(task.instance, 'solo');
+    assert.equal(task.model, lead ? 'gpt-6.3-astra' : 'gpt-5.4-mini');
+    assert.equal(task.effort, lead ? 'high' : 'low');
+  }
+  const s = await r.wait(r.start(input));
+  assert.equal(s.status, 'completed');
+  assert.equal(s.iteration, 2);
+  assert.ok(r.read(s.id).events.some(e => e.assessment?.choice === 'economy'));
+  assert.ok(chats.filter(c => c.task === 'T1' || c.task === 'T4').every(c => c.limit === 3200));
+  assert.deepEqual(
+    chats.filter(c => c.task === 'T1' || c.task === 'T4').map(c => [c.model, c.effort]),
+    [
+      ['gpt-6.3-astra', 'high'],
+      ['gpt-6.3-astra', 'high'],
+      ['gpt-6.2-astra', 'high']
+    ]
+  );
+  assert.ok(s.cost <= input.budget && !s.reserved);
+  assert.ok(!s.plan.tasks.some(t => t.join));
+  const pinned = r.preview({...input, model: 'gpt-5.4-mini'});
+  assert.ok(pinned.tasks.filter(t => t.quality).every(t => t.model === 'gpt-5.4-mini'));
+});
+
 test('実績で上位モデルが外れた作業だけ次の役割別候補を使い、指定されたモデルは維持します', async t => {
   const {r, provider} = await fixture(t);
   const task = r.preview(options).tasks.find(t => t.id === 'T4')!;

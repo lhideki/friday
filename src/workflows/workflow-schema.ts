@@ -8,10 +8,10 @@ import {isRecord} from '../shared/guards.ts';
 // Model selection and request reservation use the same response limits.
 export function envelope(task: Task) {
   const base = baseEnvelope(task);
-  // A high-effort Manager must fit reasoning and the structured handoff
+  // High-effort planning and integration must fit reasoning and the handoff
   // inside one quoted output limit. Keep earlier approvals unchanged.
   if (
-    task.role === 'Manager' &&
+    (task.role === 'Manager' || task.role === 'Generalist') &&
     task.preferredEffort === 'high' &&
     !task.adjustments &&
     ['T1', 'T4'].includes(task.id)
