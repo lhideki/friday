@@ -140,6 +140,24 @@ function renderControls() {
   $('cursor').textContent = cursor + ' / ' + events.length;
 }
 
+let connected = false;
+function syncLiveNodes() {
+  $('graph').toggleAttribute(
+    'data-live',
+    connected &&
+      follow &&
+      !playback &&
+      state?.status === 'running' &&
+      cursor === state.seq &&
+      frame?.status === 'running'
+  );
+}
+function syncVisibility() {
+  $('graph').toggleAttribute('data-hidden', document.hidden);
+}
+document.addEventListener('visibilitychange', syncVisibility);
+syncVisibility();
+
 function render(fresh: ReadonlySet<number> = new Set()) {
   const seen = events.slice(0, cursor);
   const plan = seen.findLast(e => e.definition)?.definition || events[0]?.definition || draft;
@@ -178,6 +196,7 @@ function render(fresh: ReadonlySet<number> = new Set()) {
       : []
   );
   pipeline.render(frame, selection, fresh, available);
+  syncLiveNodes();
   inspect(frame, selection, info.taxonomy, seek, select, available, instruct, questionsPanel.open);
   renderResult(seen, run, frame);
   if (run) stream.render(frame, seen, selection, follow, events.length);
@@ -266,6 +285,8 @@ function reset(id: string) {
   run = id;
   events = [];
   state = null;
+  connected = false;
+  syncLiveNodes();
   draft = null;
   cursor = 0;
   follow = true;
@@ -290,6 +311,8 @@ function pollEvents(settling = false, ms = state?.status === 'paused' ? 1000 : 2
     () =>
       refresh(true).catch(e => {
         if (token !== generation) return;
+        connected = false;
+        syncLiveNodes();
         if (e.status === 404 || (!active() && !settling)) return error(e);
         stream.disconnected();
         pollEvents(settling, 1000);
@@ -303,8 +326,11 @@ async function refresh(changesOnly = false) {
     requestedAccount = questionLedgerVersion(questionUsage);
   const result = await api.read(run, events.length, changesOnly, questionUsage, stream.traceCursor);
   if (token !== generation) return;
+  const reconnected = !connected;
+  connected = true;
   stream.receiveTraces(result.trace ?? []);
   if (result.unchanged) {
+    if (reconnected) syncLiveNodes();
     if (stream.offline && frame) stream.render(frame, events.slice(0, cursor), selection, follow, events.length);
     else stream.renderTraces(follow, cursor);
     pollEvents(result.settling);
@@ -333,7 +359,7 @@ async function refresh(changesOnly = false) {
   resumeReview = result.resumeReview;
   for (const e of result.events) if (e.seq === events.length + 1) events.push(e);
   if (follow) cursor = events.length;
-  if (before !== events.length || stream.offline) {
+  if (before !== events.length || stream.offline || reconnected) {
     const fresh =
       follow && state.status === 'running' ? new Set(events.slice(before).map(e => e.seq)) : new Set<number>();
     if (follow && before && state.status === 'completed') {

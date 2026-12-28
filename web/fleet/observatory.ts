@@ -506,6 +506,13 @@ export function project(plan: Plan, seen: RunEvent[]): Frame {
     } else if (e.type === 'scale') {
       frame.scales.push(e);
       frame.pool = e.active ?? {};
+      // A failed invocation may release its slot without a finish while a peer is still working.
+      for (const change of e.changes ?? []) {
+        for (const {task} of change.released ?? []) {
+          const released = nodes[slotFor(task)];
+          if (released?.phase === 'running') released.phase = 'stopped';
+        }
+      }
       add('observer', e, action, e.text);
     } else if (e.type === 'recovery') {
       frame.pool = {};
@@ -665,7 +672,7 @@ export function project(plan: Plan, seen: RunEvent[]): Frame {
       // Manager reviews a tool proposal on the existing card. Like the
       // common roles, this call has its own batch but no task start.
       if (node.officer?.task === e.task || e.task === 'TOOLREVIEW' || (node.task?.quality && node.task.tool)) {
-        node.phase = 'running';
+        if (e.type === 'model_call') node.phase = 'running';
         if (!node.calls.some(c => c.start.batch === e.batch)) node.calls.push({start: e});
       }
       const call = node.calls.find(c => c.start.batch === e.batch);
@@ -714,15 +721,15 @@ export function project(plan: Plan, seen: RunEvent[]): Frame {
     }
   }
   const stopped = ['blocked', 'failed', 'cancelled', 'limit'].includes(status);
-  nodes.observer.phase = stopped
-    ? 'stopped'
-    : status === 'completed'
-      ? 'done'
-      : status === 'paused'
-        ? 'paused'
-        : 'running';
-  if (nodes.reporter) nodes.reporter.phase = stopped || status === 'completed' ? 'done' : nodes.observer.phase;
-  if (status === 'completed') add('observer', current, 'DONE', seen.length + ' イベントを記録 · 監査 JSON 出力可');
+  // Audit records and report snapshots do not start an Observer or Reporter call.
+  if (status === 'completed') {
+    nodes.observer.phase = 'done';
+    if (nodes.reporter) nodes.reporter.phase = 'done';
+    add('observer', current, 'DONE', seen.length + ' イベントを記録 · 監査 JSON 出力可');
+  }
+  if (status === 'paused') {
+    for (const n of Object.values(nodes)) if (n.phase === 'running') n.phase = 'paused';
+  }
   if (stopped) {
     for (const n of Object.values(nodes)) if (['running', 'waiting'].includes(n.phase)) n.phase = 'stopped';
     add('output', current, 'STOP', current.text);

@@ -169,6 +169,7 @@ for (const approve of [false, true])
     await page.click('#start');
     await page.click('#confirmRun');
     await page.locator('#managerProposal').waitFor();
+    assert.equal(await page.locator('#graph[data-live]').count(), 0);
     assert.match(await page.innerText('#managerProposal'), /制約と反証.*保存の制約/);
     assert.match(await page.innerText('#searchQuote'), /追加で 1 回.*再設計を含む予約上限/);
     assert.ok(await page.isDisabled('#resume'));

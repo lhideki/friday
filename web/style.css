@@ -186,7 +186,6 @@ h2,h3{font-size:13px;font-weight:700;letter-spacing:.3px}
 [data-role=UserReviewer]{--accent:#f2a7cf}
 .legend [data-active]:not([data-active="0"])::after{content:" · 稼働 " attr(data-active);color:var(--green)}
 .active-badge,.scale b{color:var(--green)}
-.node[data-active]{box-shadow:0 0 0 1px var(--accent),0 0 16px color-mix(in srgb,var(--accent) 18%,transparent)}
 .user-checks{padding:8px 10px;border:1px solid var(--line);border-radius:5px;text-align:left}
 #result .user-checks{flex:1 1 280px;min-width:0;align-self:stretch;overflow-wrap:anywhere}
 .user-checks p{margin:4px 0;line-height:1.6;font-size:12px}
@@ -217,6 +216,15 @@ h2,h3{font-size:13px;font-weight:700;letter-spacing:.3px}
 .node.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 0 24px color-mix(in srgb,var(--accent) 18%,transparent)}
 .node.running{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 6%,#101a28),#101a28)}
 .node .bar{height:2px;background:var(--accent);opacity:.75}
+/* Keep the role colour on selected cards. The live sweep never crosses text or moves a wire. */
+.graph[data-live] .node.running:not(.selected){border-color:var(--cyan);box-shadow:0 0 0 1px #59d8c98a,0 0 18px #59d8c929}
+.graph[data-live] .node.running .state{background:var(--cyan);color:var(--bg);box-shadow:0 0 0 3px var(--cyan);border-radius:1px;font-weight:700}
+.graph[data-live] .node.running .bar{position:relative;opacity:1;background:#21545c}
+@media(prefers-reduced-motion:no-preference){
+  .graph[data-live] .node.running .bar::after{content:"";position:absolute;inset:0 auto 0 0;width:46%;pointer-events:none;background:linear-gradient(90deg,transparent,#72ffee 65%,#efffff 84%,transparent);box-shadow:0 0 7px #59d8c96b;animation:nodeSweep 2s linear infinite}
+  .graph[data-hidden] .node.running .bar::after{animation-play-state:paused}
+}
+@keyframes nodeSweep{from{transform:translateX(-100%)}to{transform:translateX(218%)}}
 .node-steps:not([hidden]){display:flex;flex-wrap:wrap;gap:4px;padding:7px 8px 0}
 .step-choice{position:relative;z-index:2;font-size:11px;line-height:1.4;padding:4px 7px;min-height:26px;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--muted)}
 .step-choice[aria-pressed=true],.node-actions [aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,#111d2c)}

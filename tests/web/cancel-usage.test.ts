@@ -22,6 +22,7 @@ test('中止をすぐに表示し、遅れて精算した判定料を再読み�
     await page.click('#intervene');
     await page.click('#cancel');
     await page.locator('#status').filter({hasText: '中止'}).waitFor();
+    assert.equal(await page.locator('#graph[data-live]').count(), 0);
     const cancel = runtime.state(id);
     assert.equal(await page.innerText('#cost'), '$0.000000');
     assert.match(await page.innerText('#result'), /未精算/);
