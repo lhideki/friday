@@ -24,7 +24,9 @@ export interface Control {
 }
 
 export interface LiveTrace {
+  // Stable row identity; revision advances when more text arrives.
   id: number;
+  revision: number;
   anchor: number;
   ms: number;
   agent: string;
