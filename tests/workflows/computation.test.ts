@@ -6,7 +6,8 @@ import {fleetCheck} from '../../src/cli/fleet-check.ts';
 import {resolveTables} from '../../src/tools/computation/data-sources.ts';
 import {verifyTools} from '../../src/tools/computation/execute.ts';
 import {metricRequest, predictionData} from '../../src/tools/computation/prediction/data.ts';
-import {compare, partition} from '../../src/tools/computation/prediction/experiment.ts';
+import {compare, json, partition} from '../../src/tools/computation/prediction/experiment.ts';
+import {answerMarkdown} from '../../src/workflows/writing.ts';
 import {readTable} from '../../src/tools/computation/tabular.ts';
 import type {Files, PredictionMetrics, RuntimeOptions} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
@@ -238,6 +239,12 @@ test('任意の列名の二表で学習し、検証用の証拠と個別予測�
   assert.doesNotMatch(JSON.stringify(r.read(s.id)), /south|north/);
   const verify = (changed: Files) => verifyTools(s.plan, {...files, ...changed}, prepareAttachments(attachments));
   assert.ok(verify({}).every(c => c.ok));
+  // Old, already saved computation artifacts must verify byte-for-byte,
+  // including when a paused run is resumed immediately before verification.
+  const legacy = JSON.parse(files['answer.json']);
+  delete legacy.markdownVersion;
+  assert.ok(verify({'answer.json': json(legacy), 'answer.md': answerMarkdown(legacy)}).every(c => c.ok));
+  assert.ok(verify({'answer.json': json({...legacy, markdownVersion: 3})}).some(c => !c.ok));
   const corruptions: Files[] = [
     {'submission.csv': files['submission.csv'].replace('61,1', '62,1')},
     {'submission.csv': files['submission.csv'].replace('64,1', '64,0')},
