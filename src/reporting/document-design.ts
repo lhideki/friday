@@ -19,6 +19,35 @@ export interface DocumentEvidence {
   asset?: 'screen' | 'comparison' | 'table' | 'preview';
 }
 
+// Only whole sentences can serve as evidence. Slicing inside a number or
+// compound unit would create a different, apparently verifiable fact.
+// Reserve the opening context and quantified statements first. Keep their
+// source order and separate omissions so distant fragments cannot join.
+const sentences = new Intl.Segmenter('ja', {granularity: 'sentence'});
+function excerptOf(value: string, limit: number) {
+  const text = line(value, Infinity);
+  if (text.length <= limit) return text;
+  const parts = Array.from(sentences.segment(text), part => part.segment);
+  const kept = new Set<number>();
+  // Under NFKC an ellipsis becomes periods. Keep the following number
+  // separate so it cannot look like part of a decimal.
+  const gap = '… ';
+  let size = gap.length;
+  function include(i: number) {
+    // Replace one gap with its retained sentence and any remaining gaps.
+    const left = i > 0 && !kept.has(i - 1);
+    const right = i + 1 < parts.length && !kept.has(i + 1);
+    const next = size + parts[i].length + (Number(left) + Number(right) - 1) * gap.length;
+    if (next > limit) return;
+    kept.add(i);
+    size = next;
+  }
+  for (const [i, part] of parts.entries()) if (!i || /\p{Nd}/u.test(part.replace(/\[\d+\]/g, ''))) include(i);
+  for (const i of parts.keys()) if (!kept.has(i)) include(i);
+  const result = parts.map((part, i) => (kept.has(i) ? part : !i || kept.has(i - 1) ? gap : '')).join('');
+  return /[\p{L}\p{N}]/u.test(result.replace(/\[\d+\]/g, '')) ? result.trim() : '';
+}
+
 // Give the reporting call only bounded excerpts of the deliverable it is
 // reporting on, never raw attachments, tool input, prompts or source files.
 // Attachment-derived answers remain local; their existing visuals can be
@@ -42,16 +71,13 @@ export function documentEvidence(s: Run, files: Artifacts): DocumentEvidence[] {
     Array.isArray(answer.sections)
   ) {
     if (!hasAttachments && !answer.simulated && !answer.previewOnly) {
-      evidence.push({
-        id: 'answer',
-        label: '成果物本文',
-        excerpt: line(
-          [answer.title, answer.summary, ...answer.sections.map(section => section.heading + '：' + section.body)].join(
-            '\n'
-          ),
-          1600
-        )
-      });
+      const excerpt = excerptOf(
+        [answer.title, answer.summary, ...answer.sections.map(section => section.heading + '：' + section.body)].join(
+          '\n'
+        ),
+        1600
+      );
+      if (excerpt) evidence.push({id: 'answer', label: '成果物本文', excerpt});
     }
     for (const part of answerLayout(answer)) {
       if (part === 'prose') continue;
@@ -73,12 +99,9 @@ export function documentEvidence(s: Run, files: Artifacts): DocumentEvidence[] {
     if (!/^research-[1-3]\.json$/.test(file)) continue;
     const research = read<Research>(file);
     if (!research || research.mock || typeof research.text !== 'string' || !Array.isArray(research.citations)) continue;
-    evidence.push({
-      id: file.replace('.json', ''),
-      label: line(research.perspective, 100),
-      // The original source and its citations stay in the report appendix.
-      excerpt: line(research.text, Math.floor(3600 / Math.max(1, s.plan.searches ?? 1)))
-    });
+    // The original source and its citations stay in the report appendix.
+    const excerpt = excerptOf(research.text, Math.floor(3600 / Math.max(1, s.plan.searches ?? 1)));
+    if (excerpt) evidence.push({id: file.replace('.json', ''), label: line(research.perspective, 100), excerpt});
   }
   return evidence;
 }
