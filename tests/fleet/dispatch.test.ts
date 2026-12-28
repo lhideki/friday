@@ -43,6 +43,56 @@ const beforeTimeout = <T>(promise: Promise<T>) =>
     })
   ]);
 
+test('判定の失敗理由が偽値でも同じ担当へ再送せず、送信済みの予約だけを残します', async t => {
+  for (const reason of [false, 0, '', NaN, null, undefined]) {
+    let attempts = 0;
+    const {provider, chats} = await fakeProvider(undefined, {}, () => {
+      if (++attempts > 1) throw Error('再送を検出しました。');
+      throw reason;
+    });
+    const r = setup(t, provider);
+    const id = r.start({mission: options.mission, budget: options.budget, iterations: 1});
+    const state = await r.wait(id);
+    const {events} = r.read(id);
+    const sent = events.filter(e => e.type === 'model_call');
+    assert.equal(attempts, 1);
+    assert.equal(state.status, 'failed');
+    assert.deepEqual(
+      sent.map(e => [e.task, e.api]),
+      [['T1', 'decisions']]
+    );
+    assert.equal(state.reserved, sent[0].cap);
+    assert.equal(state.cost, 0);
+    assert.equal(chats.length, 0);
+    assert.equal(events.at(-1)?.type, 'error');
+    assert.throws(() => r.control(id, 'resume'));
+  }
+});
+
+test('生成の失敗理由が空文字でも、確定した判定をやり直さず生成の予約を保ちます', async t => {
+  let attempts = 0;
+  const {provider, decisions} = await fakeProvider(undefined, {}, undefined, () => {
+    if (++attempts > 1) throw Error('再送を検出しました。');
+    throw '';
+  });
+  const r = setup(t, provider);
+  const id = r.start({mission: options.mission, budget: options.budget, iterations: 1});
+  const state = await r.wait(id);
+  const {events} = r.read(id);
+  const sent = events.filter(e => e.type === 'model_call');
+  assert.equal(state.status, 'failed');
+  assert.equal(attempts, 1);
+  assert.equal(decisions.length, 1);
+  assert.equal(sent.length, 2);
+  assert.equal(state.reserved, sent[1].cap);
+  assert.equal(state.cost, 10);
+  assert.deepEqual(
+    events.filter(e => e.type === 'usage').map(e => e.api),
+    ['decisions']
+  );
+  assert.deepEqual(state.done, []);
+});
+
 test('開始条件を満たした作業だけを優先順、同点では到着順に配送し、待機を加算します', () => {
   const jobs = [
     ['A1', 'Advisor'],
