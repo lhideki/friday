@@ -19,5 +19,5 @@ export const replies: Record<string, object> = {
   },
   VERIFIER: {note: '申し込み手順を確認しました。'},
   OBSERVER: {priority: 'default', note: '予約方法が明記されています。'},
-  REPORTER: {note: '参加方法をまとめました。'}
+  REPORTER: {note: '参加方法をまとめました。', document: ''}
 };

@@ -78,6 +78,7 @@ export interface Quote extends Binding {
 }
 
 export interface OfficerQuote {
+  document?: boolean;
   task: string;
   role: string;
   ceiling: number;

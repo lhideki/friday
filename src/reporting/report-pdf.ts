@@ -63,6 +63,8 @@ function renderBlock(item: ReportBlock) {
         esc(item.caption) +
         '</figcaption></figure>'
       );
+    case 'flow':
+      return '<ol class="report-flow">' + item.items.map(value => '<li>' + esc(value) + '</li>').join('') + '</ol>';
     case 'list':
       return '<ol>' + item.items.map(value => '<li>' + esc(value) + '</li>').join('') + '</ol>';
     case 'citation':

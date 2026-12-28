@@ -18,6 +18,7 @@ import {canJoin, roleLabel} from '../shared/roles.ts';
 import {improvements, qualityRatings} from '../tools/verification/experience.ts';
 import {routerQuote} from './router.ts';
 import {nextOpportunity, unmet} from './improvements.ts';
+import {documentEvidence, parseDocument, type DocumentEvidence} from '../reporting/document-design.ts';
 
 interface OfficerContext {
   mission: string;
@@ -39,6 +40,7 @@ interface OfficerContext {
   advice?: string;
   outputs?: string[];
   improvements?: string[];
+  deliverables?: DocumentEvidence[];
 }
 
 const profiles: Record<string, LanguageProfile> = {
@@ -60,26 +62,45 @@ const profiles: Record<string, LanguageProfile> = {
     task: 'REPORTER',
     skill: 'writing',
     instruction:
-      '命題を提示した方に、Manager の進捗と Observer の監査から、得られた成果と次に確認する点を短く説明してください。数値の再掲、未検証の性能や外部での成功の断定は禁止です。note に記入します。',
-    properties: {note: {type: 'string'}}
+      '命題と成果の根拠から読み手が何を理解・判断・実行できるべきかを考え、報告書そのものを設計・執筆してください。' +
+      'note は監査と次の確認事項の短い総括です。document は JSON 文字列で、title、summary、sections を持ちます。' +
+      '各 section は heading、sources (提供された deliverables の id の配列)、kind を持ちます。' +
+      'kind は text (body)、list (items)、flow (順序に意味のある steps を items に)、table (columns と rows、定性的比較や対応関係)、asset (asset に提供された id) のいずれかです。' +
+      '同じ単位と条件で比較できる実測値が資料に明記されている場合だけ chart (unit と items、各 item は name、value: 資料と同じ十進数の文字列、source: id、quote: 名称・単一の値・単位を含む原文の連続部分) も選べます。換算や推定、定性的な評価の数値化はしないでください。' +
+      '読み手と目的に合わせて要点、順序、情報量、表や流れ図、既存の画像・数値グラフの使用を選択してください。' +
+      '根拠が不足する場合は明記し、裏付けのない数値・因果・出典・URL・画像を作らないでください。無意味な図表や監査数値の重複を避け、最大8節とします。' +
+      '資料がない、または報告書の根拠が弱い場合は document を空文字にしてください。文書の検査合格は事実の独立検証を意味しません。',
+    properties: {note: {type: 'string'}, document: {type: 'string'}}
   }
+};
+
+// A private/local-only deliverable must not acquire a new transfer or
+// displace its execution budget merely to re-author material unavailable
+// to the reporting model. The existing deterministic report is still saved.
+const compactReporter: LanguageProfile = {
+  task: 'REPORTER',
+  skill: 'writing',
+  instruction:
+    '命題を提示した方に、Manager の進捗と Observer の監査から、得られた成果と次に確認する点を短く説明してください。数値の再掲、未検証の性能や外部での成功の断定は禁止です。note に記入します。',
+  properties: {note: {type: 'string'}}
 };
 
 function jobFor(
   role: string,
   mission: string,
   catalog: Catalog,
-  options: {model?: string; decisions?: boolean; preferred?: string; available?: number},
+  options: {model?: string; decisions?: boolean; preferred?: string; available?: number; compose?: boolean},
   prior?: OfficerQuote
 ) {
   const request = line(missionParts(mission).instruction, 400);
   const generation = prior?.calls.at(-1);
+  const compose = role === 'Reporter' && (prior ? prior.document === true : options.compose !== false);
   return languageJob(catalog, {
-    ...profiles[role],
+    ...(role === 'Reporter' && !compose ? compactReporter : profiles[role]),
     role,
     request,
-    contextBytes: 5600,
-    limit: generation?.limit ?? 850,
+    contextBytes: compose ? 22500 : 5600,
+    limit: generation?.limit ?? (compose ? 2600 : 850),
     effort: generation?.effort ?? undefined,
     ...options
   });
@@ -94,7 +115,8 @@ export function officerQuotes(
   decisions: boolean,
   approved?: OfficerQuote[],
   preferred?: string,
-  share?: number
+  share?: number,
+  compose = true
 ): OfficerQuote[] {
   const router = decisions ? routerQuote(catalog, mission, approved) : undefined;
   const assessors = Object.keys(profiles).flatMap(role => {
@@ -103,7 +125,8 @@ export function officerQuotes(
     const options = {
       model: previous?.calls.at(-1)?.model ?? model,
       preferred: rolePolicy(catalog, role) ? preferred : undefined,
-      decisions: decisions && (!previous || previous.calls.some(c => c.api === 'decisions'))
+      decisions: decisions && (!previous || previous.calls.some(c => c.api === 'decisions')),
+      compose
     };
     // When a goal calls for many trials, prefer an assessment that leaves
     // room for those trials. A share is not a reason to omit a role.
@@ -111,8 +134,16 @@ export function officerQuotes(
       share && !model && !approved && rolePolicy(catalog, role)
         ? jobFor(role, mission, catalog, {...options, available: share})
         : undefined;
-    const job = economical ?? jobFor(role, mission, catalog, options, previous);
-    return job ? [publicJob(job)] : [];
+    // If the full document allowance cannot fit the per-role share, retain
+    // the compact reporter before increasing the approved expenditure.
+    const compact =
+      !economical && share && !approved && role === 'Reporter' && compose
+        ? jobFor(role, mission, catalog, {...options, compose: false, available: share})
+        : undefined;
+    const job = economical ?? compact ?? jobFor(role, mission, catalog, options, previous);
+    return job
+      ? [{...publicJob(job), ...(job.format.json_schema.schema.properties.document ? {document: true} : {})}]
+      : [];
   });
   return router ? [router, ...assessors] : assessors;
 }
@@ -222,13 +253,18 @@ export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
   if (s.cost + s.reserved + job.ceiling > workBudget(s) || limit <= 0)
     return skip('残予算または残り時間が不足するため、記録に基づく結果を表示します。');
   const context: OfficerContext = evidence(s, role);
+  if (role === 'Reporter' && spec.document)
+    context.deliverables = documentEvidence(s, runtime.files(s.id, s.rev, s.iteration));
   const consulted = await consultModel(runtime, s, job, context, data => {
-    const note = line(data.note, 400);
+    let note = line(data.note, 400);
     if (!note || /https?:\/\/|[\u0000-\u0008]/.test(note)) throw Error('所見が不正です。');
     const priority = context.candidates?.find(c => c.key === data.priority)?.key;
     if (role === 'Observer' && data.priority !== 'default' && !priority) throw Error('候補外の改善です。');
     const model = job.calls.at(-1)?.model;
-    notes[role] = {role, model, rev: s.rev, iteration: s.iteration, note, priority};
+    const document = role === 'Reporter' ? parseDocument(data.document, context.deliverables ?? []) : undefined;
+    if (role === 'Reporter' && spec.document && !document)
+      note = line(note + ' 報告書の構成を確認できないため、検証済みの記録から報告書を作成します。', 400);
+    notes[role] = {role, model, rev: s.rev, iteration: s.iteration, note, priority, ...(document ? {document} : {})};
     runtime.record(s, 'role_opinion', note, {agent, role, task, batch, opinion: notes[role]});
   });
   if (!consulted && s.status === 'running') skip('所見を確認できないため、検証済みの記録を使用します。');

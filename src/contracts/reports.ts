@@ -20,6 +20,18 @@ export interface Preview {
   iteration: number;
   mobile: boolean;
 }
+export type DocumentSection = {heading: string; sources: string[]} & (
+  | {kind: 'text'; body: string}
+  | {kind: 'list' | 'flow'; items: string[]}
+  | {kind: 'table'; columns: string[]; rows: string[][]}
+  | {kind: 'chart'; unit: string; items: {name: string; value: number; source: string}[]}
+  | {kind: 'asset'; asset: 'screen' | 'comparison' | 'table' | 'preview'}
+);
+export interface AuthoredDocument {
+  title: string;
+  summary: string;
+  sections: DocumentSection[];
+}
 export interface Opinion {
   role: string;
   model?: string;
@@ -27,6 +39,7 @@ export interface Opinion {
   iteration: number;
   note: string;
   priority?: string;
+  document?: AuthoredDocument;
   skipped?: boolean;
 }
 export interface Repair {

@@ -1,6 +1,6 @@
 import type {Brief, ManagerReport, ObserverReport, Report} from '../../src/contracts/index.ts';
 import {roleLabel} from '../../src/shared/roles.ts';
-import {reportLayout, type ReportPart} from '../../src/shared/report-layout.ts';
+import {authoredDocument, reportLayout, type AnswerPart, type ReportPart} from '../../src/shared/report-layout.ts';
 import {$, link, make} from '../dom.ts';
 import {apiLabel, usd} from '../fleet/observatory.ts';
 import type {Seek} from '../fleet/types.ts';
@@ -86,7 +86,7 @@ export function retainedView(report: Report, showPreview = false) {
   return section;
 }
 
-function overview(report: Report) {
+function overview(report: Report, selected: {omit?: AnswerPart[]; screen?: boolean} = {}) {
   const {brief} = report;
   const section = make('section', '', 'report-overview');
   const base = '/apps/' + report.id + '/' + report.rev + '/' + report.iteration + '/';
@@ -102,9 +102,9 @@ function overview(report: Report) {
     guide.append(steps);
   }
   if (guide.childElementCount && !brief?.answer) section.append(guide);
-  if (ready && brief?.answer) section.append(answerView(base, brief));
+  if (ready && brief?.answer) section.append(answerView(base, brief, {omit: selected.omit}));
   if (report.retained) section.append(retainedView(report, true));
-  if (ready && brief?.preview) {
+  if (ready && brief?.preview && !selected.screen) {
     const gallery = make('div', '', 'report-gallery');
     gallery.append(screen(base + 'preview.png', 'PC', '検査したアプリの画面'));
     if (brief.mobile)
@@ -228,6 +228,66 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
     make('strong', report.summary, 'report-lead'),
     make('p', report.next)
   );
+  const authored = authoredDocument(report);
+  const selected: {omit: AnswerPart[]; screen?: boolean} = {omit: []};
+  if (authored) {
+    const doc = make('section', '', 'report-authored');
+    doc.append(
+      make('h3', authored.title),
+      make('p', authored.summary),
+      make('p', 'Reporter が成果と調査記録から構成しました。原資料と照合してください。', 'dim')
+    );
+    for (const part of authored.sections) {
+      const section = make('section');
+      section.append(make('h4', part.heading));
+      if (part.kind === 'asset') {
+        const base = '/apps/' + report.id + '/' + report.rev + '/' + report.iteration + '/';
+        if (part.asset === 'screen' && report.brief?.preview) {
+          const gallery = make('div', '', 'report-gallery');
+          gallery.append(screen(base + 'preview.png', 'PC', '検査したアプリの画面'));
+          if (report.brief.mobile) gallery.append(screen(base + 'mobile.png', 'スマホ', '幅390px で確認した画面'));
+          section.append(gallery, make('p', '検査時の画面です。表示内容は試験用データです。', 'dim'));
+          selected.screen = true;
+        } else if (part.asset !== 'screen' && report.brief?.answer) {
+          section.append(answerView(base, report.brief, {only: part.asset}));
+          selected.omit.push(part.asset);
+        } else continue;
+      } else if (part.kind === 'text') section.append(make('p', part.body));
+      else if (part.kind === 'chart') {
+        const chart = make('figure', '', 'comparison');
+        const max = Math.max(...part.items.map(item => item.value));
+        for (const item of part.items) {
+          const row = make('div');
+          const meter = make('meter');
+          meter.max = max;
+          meter.value = item.value;
+          meter.setAttribute('aria-label', item.name);
+          row.append(make('span', item.name), meter, make('b', item.value + ' ' + part.unit));
+          chart.append(row);
+        }
+        section.append(chart);
+      } else if (part.kind === 'table') {
+        const table = make('table');
+        const head = table.createTHead().insertRow();
+        for (const column of part.columns) head.append(make('th', column));
+        const body = table.createTBody();
+        for (const row of part.rows) {
+          const tr = body.insertRow();
+          for (const cell of row) tr.insertCell().textContent = cell;
+        }
+        const wrap = make('div', '', 'report-table-wrap');
+        wrap.append(table);
+        section.append(wrap);
+      } else {
+        const list = make('ol', '', part.kind === 'flow' ? 'report-flow' : '');
+        for (const item of part.items) list.append(make('li', item));
+        section.append(list);
+      }
+      section.append(make('p', '根拠：' + part.sources.join('、'), 'dim'));
+      doc.append(section);
+    }
+    main.append(doc);
+  }
   const opinions = make('section', '', 'report-opinions');
   for (const opinion of report.opinions ?? []) {
     opinions.append(
@@ -260,7 +320,7 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
     }
   }
   const parts: Partial<Record<ReportPart, HTMLElement>> = {
-    result: overview(report),
+    result: overview(report, selected),
     ...(report.status === 'completed' && !report.doubts.length && report.brief?.comparison
       ? {comparison: comparison(report)}
       : {}),

@@ -63,3 +63,12 @@ export function answerLayout(answer: Answer): AnswerPart[] {
   if (prose) parts.push('prose');
   return parts;
 }
+
+// A generated document belongs only to the accepted revision/iteration.
+// Progress, failed and historical checkpoints keep the deterministic view.
+export function authoredDocument(report: Report) {
+  if (report.status !== 'completed' || report.doubts.length) return;
+  return report.opinions?.find(
+    o => o.role === 'Reporter' && !o.skipped && o.rev === report.rev && o.iteration === report.iteration
+  )?.document;
+}
