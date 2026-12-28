@@ -1,4 +1,5 @@
 import {fitVerifier, officerQuotes} from '../agents/officers.ts';
+import {quoteReadings} from '../agents/reviewer.ts';
 import type {Catalog, Estimate, Observation, OfficerQuote, Projection, Task} from '../contracts/index.ts';
 import {taxonomy} from '../fleet/taxonomy.ts';
 import {requestsFor} from '../models/request.ts';
@@ -233,6 +234,7 @@ export function allocate(
     if (!budgetProjection) issues.push('概算に必要なモデル候補がありません');
   }
   // Once a cap has been displayed and submitted it wins, including on replan.
+  quoteReadings(scope, catalog, tasks, officers, budgetEstimate);
   if (budgetEstimate) budgetEstimate.role = 'Manager';
   if (budgetProjection) budgetProjection.role = 'Manager';
   const recommended = (budgetEstimate ?? budgetProjection)?.recommended;

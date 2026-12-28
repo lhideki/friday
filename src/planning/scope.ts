@@ -47,6 +47,7 @@ function normalize(options: PlanOptions, catalog: Catalog) {
     (strategy !== 'auto' && !Object.hasOwn(taxonomy.structures, strategy)) ||
     !['fleet', 'uniform', 'single'].includes(mode) ||
     typeof fault !== 'boolean' ||
+    (options.finalReview !== undefined && !['independent', 'self'].includes(options.finalReview)) ||
     (options.allowJoins !== undefined && typeof options.allowJoins !== 'boolean') ||
     !['auto', 'manual'].includes(budgetMode) ||
     (budgetMode === 'manual' && limit === undefined) ||

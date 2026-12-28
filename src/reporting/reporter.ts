@@ -12,6 +12,8 @@ const milestones = new Set([
   'role_joined',
   'role_opinion',
   'role_skipped',
+  'final_review',
+  'report_retry',
   'manager_estimate',
   'budget_intervention',
   'observer_audit',
@@ -281,7 +283,20 @@ export function reportAt(s: Run, event: RunEvent): Report | undefined {
     manager.outputs = [];
     manager.researchFiles = [];
   }
-  const summary = headline(s, event, manager, observer, doubts);
+  let summary = headline(s, event, manager, observer, doubts);
+  if (s.plan.config.finalReview) {
+    const result = (target: 'answer' | 'report') => {
+      const reading = s.finalReview?.[target];
+      return reading?.rev === s.rev && reading.iteration === s.iteration ? reading.reason : '未確認';
+    };
+    summary +=
+      (s.plan.config.finalReview === 'self' ? ' 自己査読' : ' 独立査読') +
+      ' (回答 ' +
+      result('answer') +
+      '、報告書 ' +
+      result('report') +
+      ')';
+  }
   const next = nextStep(s, manager, observer, doubts);
   const brief = userBrief(s, manager, observer, doubts, refs.preview);
   return {

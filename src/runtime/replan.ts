@@ -221,6 +221,9 @@ export function offerResearch(runtime: Runtime, s: Run, attachments: Attachment[
 
 // Reject an incompatible instruction while the user can still edit it.
 export function checkSteeredRoles(runtime: Runtime, s: Run, change: Instruction) {
+  // Once a reading has started, a new revision would send a new set of
+  // documents under the old consent. Pausing and cancellation remain available.
+  if (s.finalReview) throw Error('最終査読が始まっています。条件の変更は新しい実行で指定してください。');
   if (hasLegacyAssignment(s.plan))
     throw Error('現在の生成候補にないモデルが含まれます。追加指示は新しい実行で指定してください。');
   if (change.target !== 'fleet' || canJoin(s.plan)) return;

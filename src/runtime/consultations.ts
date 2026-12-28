@@ -1,6 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import type {Assessment, Bill, Consultation, Ledger, MissionInput, Receipt, Run} from '../contracts/index.ts';
+import type {Assessment, Bill, Consultation, Ledger, MissionInput, Plan, Receipt, Run} from '../contracts/index.ts';
 import {runLanguage} from '../models/language.ts';
 import {readJson} from '../persistence/sqlite.ts';
 import type {Runtime} from './runtime.ts';
@@ -9,6 +9,24 @@ import {ModelHttpError} from '../models/http-error.ts';
 // Only the commitment to the draft and validated structured results are
 // stored here. No prompt, attachment bytes or credential goes to disk.
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Bind the browser confirmation to the reviewed data and officer terms.
+// Never trust a client-supplied list of jobs or substitute a different key's model.
+export function reviewConsent({config, resolved, officers, searches}: Plan) {
+  return digest([
+    config.finalReview,
+    config.mission,
+    config.model,
+    config.mode,
+    config.allowJoins,
+    config.budgetMode,
+    config.budget,
+    config.iterations,
+    config.seconds,
+    resolved,
+    searches,
+    officers
+  ]);
+}
 const conflict = (text: string) => Object.assign(Error(text), {status: 409});
 export const draftScope = (id: unknown) =>
   typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id) ? 'draft:' + id : undefined;
@@ -44,7 +62,8 @@ export function planKey(config: MissionInput) {
     config.iterations ?? null,
     config.seconds ?? null,
     config.live !== false,
-    config.allowJoins !== false
+    config.allowJoins !== false,
+    ...(config.finalReview ? [config.finalReview] : [])
   ]);
 }
 

@@ -1,4 +1,4 @@
-import type {MetricGoal, Plan, StrategyBrief} from './planning.ts';
+import type {MetricGoal, Plan, ReviewTarget, StrategyBrief} from './planning.ts';
 import type {ReportSources} from './reports.ts';
 import type {Join} from './tasks.ts';
 
@@ -65,7 +65,21 @@ interface RepairWork {
   previous?: string | null;
 }
 
+export interface Reading {
+  target: ReviewTarget;
+  source: string;
+  rev: number;
+  iteration: number;
+  verdict: 'clear' | 'revise' | 'unavailable';
+  issue?: 'missing' | 'meaning' | 'evidence';
+  reason: string;
+  criterion?: number;
+  section?: number;
+}
+
 export interface ReviewInput {
+  finding?: Check;
+  buffer?: number;
   phase?: 'verification' | 'format' | 'execution' | 'dispatch';
   reports?: Check[];
   work?: RepairWork[];

@@ -1,7 +1,7 @@
 import {readFileSync, statSync} from 'node:fs';
 import {basename} from 'node:path';
 import {parseArgs} from 'node:util';
-import type {Upload} from '../contracts/index.ts';
+import type {ReviewMode, Upload} from '../contracts/index.ts';
 import {attachmentLimits} from '../planning/attachments.ts';
 import {maxBudget} from '../planning/budget.ts';
 import {sample} from '../planning/scope.ts';
@@ -15,6 +15,7 @@ const flags = {
   live: {type: 'boolean'},
   mock: {type: 'boolean'},
   'no-join': {type: 'boolean'},
+  'final-review': {type: 'string'},
   file: {type: 'string', multiple: true},
   strategy: {type: 'string'},
   budget: {type: 'string'},
@@ -68,6 +69,9 @@ export function parseCommand(argv: string[]) {
     auto = cmd === 'mission' || preview;
   const live = cmd === 'mission' || resuming || !!values.live;
   const mock = !!values.mock;
+  const finalReview = values['final-review'];
+  if (finalReview !== undefined && (!auto || (finalReview !== 'independent' && finalReview !== 'self')))
+    throw Error('plan または mission に --final-review=independent または --final-review=self を指定してください。');
   if (mock && live) throw Error('実モデルを使うコマンドと --mock は併用できません。');
   if (values.live && cmd !== 'demo' && cmd !== 'compare')
     throw Error('--live は demo または compare で指定してください。');
@@ -127,6 +131,7 @@ export function parseCommand(argv: string[]) {
     pdf: !!values.pdf,
     preview,
     allowJoins: !values['no-join'],
+    finalReview: finalReview as ReviewMode | undefined,
     auto,
     resuming,
     quoting: resuming && !approval,

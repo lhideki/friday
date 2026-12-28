@@ -1,7 +1,7 @@
 import type {BatchAudit, BudgetAudit, Intervention, WorkEstimate} from './budget.ts';
 import type {DecisionOutcome, Tokens} from './models.ts';
 import type {Plan, Quote, StrategyBrief} from './planning.ts';
-import type {Advice, Check, Improvement, ImprovementResult} from './quality.ts';
+import type {Advice, Check, Improvement, ImprovementResult, Reading} from './quality.ts';
 import type {Opinion, Report} from './reports.ts';
 import type {Recommendation, Transfer} from './requests.ts';
 import type {ActivePool, ResumeReview} from './run.ts';
@@ -86,6 +86,7 @@ export interface EventDetail extends Partial<Tokens> {
   assessment?: DecisionOutcome;
   command?: {name: string; hash: string};
   opinion?: Opinion;
+  reading?: Reading;
   advice?: Advice;
   review?: Review;
   intervention?: Intervention;

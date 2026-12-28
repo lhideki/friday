@@ -96,7 +96,13 @@ export function renderCounters(frame: Frame, follow: boolean, atEnd: boolean, qu
     'pill ' + (status === 'running' || status === 'completed' ? 'live' : status === 'ready' ? '' : 'warn');
   $('iteration').textContent = 'LOOP ' + String(current?.iteration || 1).padStart(2, '0');
   const agents = members(plan);
-  const officers = plan.officers ?? [];
+  const officers = (plan.officers ?? []).filter(
+    o =>
+      !o.reading ||
+      (o.reading.target === 'answer' &&
+        plan.config.finalReview === 'independent' &&
+        !agents.some(a => a.id === o.reading?.instance))
+  );
   $('instances').hidden = !agents.length;
   const activeAgents = Object.values(frame.pool).flat();
   $('instances').textContent =

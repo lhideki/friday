@@ -11,6 +11,7 @@ export type LaunchInput = MissionInput & {budget: number; budgetMode: string};
 
 function officerLabel(officer: OfficerQuote) {
   const label = roleLabel(officer.role);
+  if (officer.reading) return label + (officer.reading.target === 'answer' ? ' (回答査読)' : ' (報告書査読)');
   if (officer.role !== 'Reporter') return label;
   return label + (officer.document ? ' (根拠から執筆予定)' : ' (記録から構成)');
 }
@@ -388,6 +389,13 @@ export function renderQuote(quote: Plan, data: LaunchInput, strategyLabels: Stra
     (b.officers ?? [])
       .map(o => officerLabel(o) + ' · ' + (o.calls.at(-1)?.model ?? '—') + '(' + usd(o.expected) + ')')
       .join('、') + ' の判断も含みます。命題の指示部、編成、検査結果や進捗の要約を各担当に必要な範囲で送ります。';
+  if (data.finalReview)
+    $('runOfficers').textContent +=
+      (data.finalReview === 'self' ? ' 自己査読' : ' 独立査読') +
+      'に命題原文、受入条件、回答全文、報告書と総括' +
+      (quote.searches ? '、公開調査の抜粋' : '') +
+      'を送ります。' +
+      (quote.config.iterations === 1 ? '修正なしです。' : '予算・時間・反復の上限内で修正と再査読は最大1回です。');
   $('runLowBudget').hidden = data.budget >= b.initial;
   const decisions = [
     ...quote.tasks.map(t => t.models?.decision).filter(d => d != null),

@@ -10,13 +10,15 @@ export function showPlan(p: Plan, iterations?: number) {
   if (p.delivery?.notice) console.log(p.delivery.notice);
   console.log('編成', p.resolved, p.reason);
   console.log('役割の途中参加', config.allowJoins ? '許可' : 'なし');
+  if (config.finalReview) console.log('文章の最終査読', config.finalReview === 'self' ? '自己査読' : '独立査読');
   if (config.planning) {
     const {spent, model, effort, assessment, fallback} = config.planning;
     console.log('推定費(予算内)', spent / 1e6, 'USD', model, effort ?? '既定', assessment?.budgetReason ?? fallback);
   }
   for (const officer of p.officers ?? [])
     console.log(
-      roleLabel(officer.role),
+      roleLabel(officer.role) +
+        (officer.reading ? (officer.reading.target === 'answer' ? ' (回答査読)' : ' (報告書査読)') : ''),
       officer.calls.map(c => c.model + (c.effort ? ' (effort ' + c.effort + ')' : '')).join(' → '),
       '予約上限',
       officer.ceiling / 1e6,

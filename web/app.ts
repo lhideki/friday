@@ -61,11 +61,15 @@ function bind(id: string, action: () => unknown) {
 }
 function config() {
   const engine = $('engine').value;
+  const review = $('finalReview').value;
+  const finalReview: LaunchInput['finalReview'] =
+    liveForm() && (review === 'independent' || review === 'self') ? review : undefined;
   const mission = $('mission').value.trim() || (attachments.files.length ? '添付資料の要件を満たしてください。' : '');
   return {
     mission,
     strategy: $('strategy').value,
     mode: $('mode').value,
+    finalReview,
     attachments: attachments.files,
     allowJoins: $('strategy').value !== 'single' && joinPreference,
     ...(autoBudget ? {} : {budget: Math.round($('budget').valueAsNumber * 1e6)}),
@@ -89,6 +93,7 @@ function syncJoins(plan?: Plan) {
 
 function updateSummary() {
   const c = config();
+  $('finalReview').closest('label')!.hidden = !c.live;
   const d = info.live?.discovery;
   $('start').textContent = planning ? '推定して実行' : c.live ? '実行' : 'モック実行';
   $('start').setAttribute('aria-haspopup', c.live ? 'dialog' : 'false');
@@ -387,6 +392,7 @@ async function load(id: string): Promise<void> {
     draftId = crypto.randomUUID();
     cachedEstimate = undefined;
     joinPreference = true;
+    $('finalReview').value = '';
     autoBudget = true;
     $('engine').value = info.live ? 'live' : 'mock';
     $('strategy').value = 'auto';
@@ -408,6 +414,7 @@ async function load(id: string): Promise<void> {
   if (state && run === id) {
     const c = state.plan.config;
     joinPreference = c.allowJoins !== false;
+    $('finalReview').value = c.finalReview ?? '';
     const engine = info.live ? (c.model ? 'id:' + c.model : 'live') : 'mock';
     $('engine').value = engine;
     if (!$('engine').value) $('engine').value = info.live ? 'live' : 'mock';
@@ -489,6 +496,7 @@ function invalidateEstimate(field?: string) {
     $('history').value = '';
     attachments.showHistory([]);
     if (field === 'mission' || field === 'attachments') {
+      $('finalReview').value = '';
       $('strategy').value = 'auto';
       $('mode').value = 'fleet';
       autoBudget = true;
@@ -637,6 +645,7 @@ bind('start', async () => {
   if (quote.issues.length || !quote.budgetEstimate) throw Error(quote.issues.join(' / ') || '費用を見積もれません');
   if (quote.local) return launch(data, false);
   data.decisions = renderQuote(quote, data, strategyLabels);
+  if (data.finalReview) data.reviewConsent = quote.reviewConsent;
   pendingRun = {ticket, data};
   $('runDialog').showModal();
 });

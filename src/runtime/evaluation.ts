@@ -9,7 +9,8 @@ import {roleChoices} from '../models/role-selection.ts';
 import {limitOutputEffort} from '../models/agent-models.ts';
 import {fundOptional, intervene, recordReassignment, type OptionalFunding} from './funding.ts';
 import {repairSupport} from './participation.ts';
-import {finishRefinement, startRefinement} from './refinement.ts';
+import {reviewDelivery} from './final-review.ts';
+import {finishRefinement, nextIteration, startRefinement} from './refinement.ts';
 import type {Runtime} from './runtime.ts';
 
 // Quote a replacement without changing the recorded assignment. Never
@@ -103,7 +104,16 @@ export async function evaluate(
     await consultOfficer(runtime, s, 'Observer');
     if (s.status !== 'running') return;
   }
-  if (!invalid && reports.length && !failed.length && startRefinement(runtime, s, attachments)) return;
+  if (!s.finalReview && !invalid && reports.length && !failed.length && startRefinement(runtime, s, attachments))
+    return;
+  let finding: Check | undefined;
+  if (s.plan.config.finalReview && !invalid && !designIssues && reports.length && !failed.length) {
+    if (s.pending.length) return;
+    finding = await reviewDelivery(runtime, s);
+    if (s.status !== 'running') return;
+    if (finding) failed.push(finding);
+    else if (!s.officerNotes?.Reporter?.document) return; // Report-only correction is queued.
+  }
   const targets = [...new Set(failed.map(f => f.target).filter((id): id is string => !!id))];
   const feedback = failed.map(f => f.name);
   if (s.plan.config.iterations === null && failed.length) {
@@ -157,7 +167,7 @@ export async function evaluate(
   let replacements = candidates.replacements;
   const specFile = retry.length && runtime.textFiles(s.id, s.rev, s.iteration)['spec.json'];
   const spec = specFile ? JSON.parse(specFile) : undefined;
-  const quote = (changes = replacements, buffer = 0) => {
+  const quote = (changes = replacements, buffer = s.plan.config.finalReview ? officerReserve(s) : 0) => {
     const tasks = retry.map(t => changes.find(item => item.id === t.id) ?? t);
     const manager = estimateWork(s, s.plan, tasks, attachments, spec, feedback);
     const audit = auditEstimate({...s, plan: {...s.plan, tasks}, done: []}, manager, tasks, buffer);
@@ -249,10 +259,30 @@ export async function evaluate(
     reports,
     userChecks,
     work,
-    stop: invalidQuote ? 'strategy' : unavailable ? 'unavailable' : undefined
+    finding,
+    buffer: s.plan.config.finalReview && work.length ? audit.buffer : 0,
+    stop: invalidQuote
+      ? 'strategy'
+      : unavailable
+        ? 'unavailable'
+        : s.plan.config.finalReview && audit.shortfall
+          ? 'budget'
+          : s.finalReview?.correction && failed.length
+            ? 'stalled'
+            : undefined
   });
   if (advice.decision === 'complete') {
-    if (s.plan.officers) {
+    if (s.plan.config.finalReview) {
+      if (
+        s.finalReview?.answer?.verdict !== 'clear' ||
+        s.finalReview.report?.verdict !== 'clear' ||
+        !s.officerNotes?.Reporter?.document
+      ) {
+        s.status = 'failed';
+        runtime.record(s, 'error', '最終査読が完了していないため確定しません。');
+        return;
+      }
+    } else if (s.plan.officers) {
       await consultOfficer(runtime, s, 'Reporter');
       if (s.status !== 'running') return;
     }
@@ -274,10 +304,14 @@ export async function evaluate(
     runtime.record(s, s.status === 'limit' ? 'limit' : 'error', advice.text);
     return;
   }
+  if (finding && s.finalReview) {
+    s.finalReview.correction = s.finalReview.answer;
+    delete s.finalReview.answer;
+  }
   s.feedback = feedback;
   if (!invalid && s.repairProgress) s.repairProgress.findings = failed.map(f => f.name);
   s.done = s.done.filter(id => !pending.has(id));
-  s.iteration++;
+  s.iteration = finding ? nextIteration(s) : s.iteration + 1;
   for (const replacement of replacements) {
     const task = s.plan.tasks.find(t => t.id === replacement.id);
     if (!task) throw Error('再割り当てできる作業が見つかりません。');
@@ -335,7 +369,7 @@ export async function evaluate(
       );
     }
   }
-  if (!invalid) repairSupport(s, advice);
+  if (!invalid && !finding) repairSupport(s, advice);
   runtime.record(s, 'retry', feedback.join(' / ') + ' → ' + targets.join(',') + ' に差し戻しました。', {
     targets,
     affected: [...pending],

@@ -35,7 +35,7 @@ interface Selection {
 const scores = (state: Checkpoint) => Object.fromEntries(qualityRatings(state).map(f => [f.aspect, f.score]));
 
 // Rejections restore the baseline, but their artifact IDs are never reused.
-const nextIteration = (s: Run) => Math.max(s.iteration, s.qualityHistory?.at(-1)?.iteration ?? 0) + 1;
+export const nextIteration = (s: Run) => Math.max(s.iteration, s.qualityHistory?.at(-1)?.iteration ?? 0) + 1;
 
 // Keep the verified version until a new candidate passes the same checks.
 // The checkpoint deliberately excludes costs, clocks, reservations and usage.

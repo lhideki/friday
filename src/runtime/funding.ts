@@ -145,7 +145,11 @@ function estimate(
     '残作業を ' + usd(manager.expected) + ' と見積もりました。予約額の合計は ' + usd(manager.ceiling) + ' です。',
     {agent: manager.owner, role: manager.role, estimate: manager}
   );
-  return {manager, estimateId, audit: auditEstimate(s, manager, ready)};
+  return {
+    manager,
+    estimateId,
+    audit: auditEstimate(s, manager, ready, s.plan.config.finalReview ? officerReserve(s) : 0)
+  };
 }
 
 // Coordinate the two roles at a dispatch boundary. A constrained plan may
@@ -202,7 +206,7 @@ export function fundBatch(
       );
       for (let n = sorted.length - 1; n > 0; n--) {
         const subset = sorted.slice(0, n);
-        const audit = auditEstimate(s, result.manager, subset);
+        const audit = auditEstimate(s, result.manager, subset, s.plan.config.finalReview ? officerReserve(s) : 0);
         if (!['approve', 'watch'].includes(audit.decision)) continue;
         const deferred = original.filter(t => !subset.includes(t)).map(t => t.id);
         intervene(

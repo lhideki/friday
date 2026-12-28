@@ -83,6 +83,7 @@
         <div class="options">
           <label>生成モデル<select id="engine"><option value="mock">モック</option></select></label>
           <label>生成モデルの割当<select id="mode"><option value="fleet">作業別に自動選択</option><option value="uniform">共通モデル</option></select></label>
+          <label hidden>文章の最終査読<select id="finalReview"><option value="">なし</option><option value="independent">独立査読</option><option value="self">自己査読</option></select></label>
           <label>最大反復<input type="number" id="iterations" min="1" max="6" placeholder="自動" title="空欄なら予算・時間と進展に応じて自動調整します。1〜6回を指定するとその回数で停止します。"></label>
           <label>時間上限(秒)<input type="number" id="seconds" min="1" max="86400" placeholder="自動" title="フリート全体の上限です。空欄なら推定値を使い、推定がない場合は1時間です。1〜86400秒で指定できます。"></label>
           <label class="check"><input type="checkbox" id="fault" checked>初回に保存不具合を注入</label>

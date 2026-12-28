@@ -22,6 +22,7 @@ function retainedVersion(db: DatabaseSync, report: Report, message?: string): Re
   const baseline = readJson<Checkpoint>(row.baseline);
   const {observation, iteration, results, plan, done} = baseline;
   if (
+    plan?.config.finalReview ||
     observation?.decision !== 'enhance' ||
     observation.issues?.length ||
     observation.rev !== rev ||
