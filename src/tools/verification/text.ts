@@ -55,6 +55,20 @@ function coverage(files: Files, mission: string, attachments: Attachment[], answ
   return {items: [...targets.values()], unsupported: [...used].filter(v => !facts.has(v)).length};
 }
 
+// Inspect only requests in the instruction. A quoted sample can supply
+// the marker, but must not supply the instruction to reproduce it.
+function requestedForm({instruction, directive}: ReturnType<typeof missionParts>) {
+  const form =
+    /(?:テンプレート|ひな形|雛形)を(?:(?:作成|用意|出力|生成|提供|執筆)し(?:て|(?=、))|作って|示して|記して|書いて)(?=ください|下さい|ほしい|欲しい|[、。,.!?\s]|$)/;
+  const template = /(?:^|[.!?\n]\s*)(?:please )?(?:create|write|provide) (?:a |the )?template\b/i;
+  const markers = new Set<string>();
+  const literal =
+    /[「『"“](\{\{[^}\n]{1,100}\}\}|\[要記入\]|\uFFFD)[」』"”](を(?:含めて|記載して|明記して)|で(?:示して|表して|記載して)|と(?:して|記して))(?=ください|下さい|ほしい|欲しい|[、。,.!?\s]|$)/g;
+  for (const [, value, request] of directive.matchAll(literal))
+    if (instruction.startsWith(request) || instruction.includes(' ' + request)) markers.add(value);
+  return {template: form.test(instruction) || template.test(instruction), markers};
+}
+
 // A deliberately unfinished form, repeated heading or verbatim extract is
 // not a drafting defect. Do not widen checks on these or on file contracts.
 export function ordinaryProse(delivery: Delivery, mission: string) {
@@ -66,15 +80,13 @@ export function ordinaryProse(delivery: Delivery, mission: string) {
     ['code', 'translate', 'extract', 'convert'].includes(delivery.purpose ?? '')
   )
     return false;
-  const {instruction, directive} = missionParts(mission);
+  const parts = missionParts(mission);
+  const {instruction} = parts;
   if (/原文のまま|逐語|\bverbatim\b/i.test(instruction)) return false;
-  // Match instructions to produce these forms, not a ban on using one.
-  const form = /(?:テンプレート|ひな形|雛形)を(?:(?:作成|用意|出力)し(?:て|、)|作って|示して)/;
   const repeat = /(?:同じ|同一の)見出しを(?:使って|繰り返して)|見出しを(?:すべて)?(?:同一|同じ)にして/;
-  const request =
-    /(?:^|[.!?\n]\s*)(?:please )?(?:(?:create|write|provide) (?:a |the )?template|repeat the same heading)\b/i;
-  const literal = /[「"“](?:\{\{[^}]+\}\}|\[要記入\]|\uFFFD)[」"”]を(?:含めて|記載して|明記して)/;
-  return !form.test(instruction) && !repeat.test(instruction) && !request.test(instruction) && !literal.test(directive);
+  const request = /(?:^|[.!?\n]\s*)(?:please )?repeat the same heading\b/i;
+  const {template, markers} = requestedForm(parts);
+  return !template && !markers.size && !repeat.test(instruction) && !request.test(instruction);
 }
 
 export function textChecks(
@@ -138,11 +150,16 @@ export function textChecks(
       '見出しの重複がありません',
       new Set(answer.sections.map(s => s.heading.trim())).size === answer.sections.length
     );
-    check(
-      '本文に未展開のテンプレートがありません',
-      !/(?:\{\{[^}]*\}\}|\[要記入\])/.test(answer.sections.map(s => s.body).join(' '))
-    );
-    check('文字化けを示す置換文字がありません', !files['answer.md'].includes('\uFFFD'));
+    const {template, markers} = requestedForm(missionParts(mission));
+    if (!template) {
+      const bodies = answer.sections.map(s => s.body).join(' ');
+      const slots = bodies.match(/\{\{[^}]*\}\}|\[要記入\]/g) ?? [];
+      check(
+        '本文に未展開のテンプレートがありません',
+        slots.every(slot => markers.has(slot))
+      );
+    }
+    if (!markers.has('\uFFFD')) check('文字化けを示す置換文字がありません', !files['answer.md'].includes('\uFFFD'));
   }
   if (kind === 'analysis') {
     const table = summarizeTables(attachments, mission);

@@ -127,12 +127,44 @@ test('テンプレートの明示指定や追加査読の辞退を尊重しま�
   }
 });
 
+test('明示された入力欄を残し、予算境界の両側で書き直しを求めません', async t => {
+  for (const request of [
+    'メールのテンプレートを書いてください。未入力箇所は「[要記入]」で示してください。',
+    'ひな形を書いてください。',
+    '未入力箇所は「[要記入]」で示してください。'
+  ]) {
+    for (const budget of [1500000, 6000000]) {
+      const {r, chats} = await fixture(t, {body: '入力欄は[要記入]です。'});
+      const s = await r.wait(r.start({...options, mission: request, budget}));
+      assert.equal(s.briefing?.extended, budget === 6000000);
+      assert.equal(s.status, 'completed', request);
+      assert.equal(chats.filter(c => c.task === 'T4').length, 1);
+      assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
+      const files = r.textFiles(s.id, s.rev, s.iteration);
+      assert.equal(JSON.parse(files['answer.json']).sections[1].body, '入力欄は[要記入]です。');
+      assert.ok(files['answer.md'].includes('\\[要記入\\]'));
+      if (s.briefing?.extended) {
+        assert.ok(s.reports.some(c => c.name.includes('見出しの重複')));
+        assert.ok(s.reports.some(c => c.name.includes('文字化け')));
+      }
+      assert.ok(!s.reserved && s.cost <= budget);
+    }
+  }
+});
+
 test('禁止や引用では検査を緩めず、原文・形式が指定された場合には範囲を広げません', () => {
   const prose = {kind: 'general', format: 'text', name: '回答', goal: mission};
   for (const request of [
     '同じ見出しを使わないでください。',
     'テンプレートを作成せず、手順を書いてください。',
+    'テンプレートを書いてはいけません。',
+    'テンプレートを書かずに説明してください。',
     '「[要記入]」を含めないでください。',
+    '「[要記入]」で示さないでください。',
+    '「[要記入]」で示してはいけません。',
+    '「未入力箇所は『[要記入]』で示してください」との依頼を説明してください。',
+    '「未入力箇所は『[要記入]』で示してください」を例に、結果を表で示してください。',
+    '内容を説明してください。\n原文：未入力箇所は「[要記入]」で示してください。',
     'Do not create a template.',
     '「テンプレートを作成してください」という依頼を説明してください。'
   ])
@@ -141,9 +173,22 @@ test('禁止や引用では検査を緩めず、原文・形式が指定され�
     '原文のまま書いてください。',
     '同じ見出しを繰り返してください。',
     '「[要記入]」を含めてください。',
+    '仮の箇所を「[要記入]」としてください。',
+    '空欄は『{{名前}}』で表してください。',
+    '入力用のテンプレートを提供してください。',
     'Please create a template.'
   ])
     assert.ok(!ordinaryProse(prose, request), request);
   for (const extra of [{file: 'result.txt'}, {previewOnly: true}, {purpose: 'code'}, {kind: 'analysis'}])
     assert.ok(!ordinaryProse({...prose, ...extra}, mission));
+});
+
+test('明示した記号に該当しない仮置きは拡張検査で引き続き検出します', async t => {
+  const {r, chats} = await fixture(t, {body: '入力欄は[要記入]、別の箇所は{{未入力}}です。'});
+  const s = await r.wait(r.start({...options, mission: '入力欄は「[要記入]」で示してください。', budget: 6000000}));
+  assert.equal(s.briefing?.extended, true);
+  assert.equal(s.status, 'limit');
+  assert.ok(s.reports.some(c => c.name.includes('未展開') && !c.ok));
+  assert.ok(!chats.some(c => c.task === 'REPORTER'));
+  assert.equal(s.reserved, 0);
 });
