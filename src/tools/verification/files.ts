@@ -11,12 +11,13 @@ import type {
 } from '../../contracts/index.ts';
 import {controlRatings, measureTouch, touchRating, widths} from './experience.ts';
 import {captureViews, isolatedPage} from './browser.ts';
-import {action, steps, sourceCheck} from './criteria.ts';
+import {action, coversReload, requiresReload, steps, sourceCheck} from './criteria.ts';
 import {designChecks} from '../../workflows/artifact.ts';
 import {parse} from 'yaml';
 
 interface Verification {
   capture?: Capture;
+  mission?: string;
   user?: boolean;
   policy?: FuzzyPolicy;
   measureControls?: FuzzyPolicy;
@@ -87,7 +88,7 @@ export async function fileChecks(
   files: Files,
   delivery: Pick<Delivery, 'requiredLanguages' | 'interactive'>,
   signal?: AbortSignal,
-  {capture, user = false, policy, measureControls}: Verification = {}
+  {capture, mission, user = false, policy, measureControls}: Verification = {}
 ) {
   const reports: Check[] = [];
   const check = (name: string, ok: unknown, target = 'T2', extra?: Partial<Check>) =>
@@ -117,6 +118,8 @@ export async function fileChecks(
         rendered && criteria.some(c => c.steps.some(action) && !sourceCheck(c.steps.at(-1)!)),
         rendered ? 'T3' : 'T1'
       );
+      if (rendered && mission && requiresReload(mission) && !coversReload(criteria))
+        check('操作後に reload を行い、次の操作の前に保持された状態を画面で検査してください', false, 'T3');
     }
     if (!rendered && criteria.some(c => c.steps.some(s => !sourceCheck(s) && s.op !== 'continue'))) {
       check('本文の検査には includes または excludes を指定してください', false, 'T3');

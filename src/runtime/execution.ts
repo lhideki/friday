@@ -110,7 +110,12 @@ export async function execute(
         ? await runtime.runner(files, {...s.plan.features, extended, measureControls}, signal, capture)
         : s.plan.delivery.simulation
           ? simulationChecks(s, files)
-          : await fileChecks(files, s.plan.delivery, signal, {capture, policy, measureControls});
+          : await fileChecks(files, s.plan.delivery, signal, {
+              capture,
+              policy,
+              measureControls,
+              mission: s.plan.config.mission
+            });
       reports.push(...result);
     }
     // A fixed roster can still measure usability with the local verifier.

@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {Runtime} from '../../src/runtime/runtime.ts';
+import {coversReload, requiresReload} from '../../src/tools/verification/criteria.ts';
+import {counter} from '../fixtures/artifact-fixture.ts';
+import {fakeProvider} from '../fixtures/research-fixture.ts';
+
+const mission = '来場者数のカウンターアプリを作成してください。再読み込み時も件数を保持します。追加査読は不要です。';
+const options = {mission, budget: 1000000, languageRoles: true, allowJoins: false};
+const original = counter.T3.criteria[0];
+const superficial = {criteria: [{...original, steps: original.steps.filter(s => s.op !== 'reload')}]};
+const broken = {content: counter.T2.content.replace('localStorage.n||0', '0')};
+
+test('保存先の指定、否定、引用、資料と再読み込み後の保持要件を区別します', () => {
+  for (const text of [
+    mission,
+    '再読込後も入力が残るようにします。',
+    '再読み込み後に件数を復元してください。',
+    '再読込後、入力を保持してください。',
+    'リロードしても設定を維持してください。',
+    'Keep the values across page reloads.'
+  ])
+    assert.ok(requiresReload(text), text);
+  for (const text of [
+    '結果をファイルに保存してください。',
+    '再読み込み後も状態を保持する必要はありません。',
+    '再読込後も設定を保持しません。',
+    'リロード時に初期状態へ復元してください。',
+    '再読み込み後に復元ボタンを表示してください。',
+    "Don't keep settings after reload.",
+    '再読み込み時に保存ボタンを表示します。',
+    '「リロードしても設定を維持」を表示します。',
+    '一文を表示します。\n原文：再読み込み後も保持してください。',
+    'Do not retain settings after reload.'
+  ])
+    assert.ok(!requiresReload(text), text);
+});
+
+test('操作と再読み込みと結果確認が同じ状態で行われる試験を求めます', () => {
+  const [click, reload, check] = original.steps;
+  const source = {op: 'includes', id: '', value: 'storage'};
+  const chain = {op: 'continue', id: '', value: ''};
+  const criterion = (...steps: typeof original.steps) => ({requirement: original.requirement, steps});
+  assert.ok(coversReload([original]));
+  assert.ok(coversReload([criterion(click, check), criterion(chain, reload, check)]));
+  assert.ok(!coversReload([criterion(click, check), criterion(reload, check)]));
+  assert.ok(!coversReload([criterion(reload, click, check)]));
+  assert.ok(!coversReload([criterion(click, reload, click, check)]));
+  assert.ok(!coversReload([criterion(click, reload, source)]));
+});
+
+test('初回操作しか確認しない試験で、再読み込み後の保持を合格にしません', async t => {
+  const {provider, chats} = await fakeProvider(undefined, {T2: broken, T3: superficial});
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(r.start({...options, iterations: 1}));
+  assert.equal(s.status, 'limit');
+  assert.ok(s.reports.some(c => !c.ok && c.target === 'T3' && c.name.includes('reload')));
+  assert.ok(!chats.some(c => c.task === 'REPORTER'));
+  assert.equal(s.reserved, 0);
+});
+
+test('手順の修正で実際の保存不具合を検出し、成果物を修正した後で報告します', async t => {
+  const {provider, chats} = await fakeProvider();
+  const complete = provider.complete;
+  const replies = new Map([
+    ['T2', JSON.stringify(broken)],
+    ['T3', JSON.stringify(superficial)]
+  ]);
+  provider.complete = async req => {
+    const result = await complete(req);
+    if (!req.task) return result;
+    const text = replies.get(req.task);
+    replies.delete(req.task);
+    return text ? {...result, text} : result;
+  };
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(r.start({...options, iterations: 3}));
+  assert.equal(s.status, 'completed');
+  assert.equal(s.iteration, 3);
+  assert.deepEqual(
+    r
+      .read(s.id)
+      .events.filter(e => e.type === 'retry')
+      .map(e => e.targets),
+    [['T3'], ['T2']]
+  );
+  for (const task of ['T3', 'T2'])
+    assert.deepEqual(
+      chats.filter(c => c.task === task).map(c => c.effort),
+      ['none', 'low']
+    );
+  assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
+  assert.equal(r.textFiles(s.id, s.rev, s.iteration)['artifact.txt'], counter.T2.content);
+  assert.ok(s.cost <= options.budget && !s.reserved);
+});

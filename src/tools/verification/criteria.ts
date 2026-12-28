@@ -1,5 +1,6 @@
 import {z} from 'zod';
-import type {Step} from '../../contracts/index.ts';
+import type {Criterion, Step} from '../../contracts/index.ts';
+import {missionParts} from '../../planning/mission.ts';
 
 // Tests are data. Never evaluate generated assertions as scripts, URLs,
 // file paths, selectors or Playwright instructions.
@@ -24,6 +25,48 @@ export const action = (s: Step) => ['fill', 'click', 'press', 'select'].includes
 export const sourceCheck = (s: Step) => s.op === 'includes' || s.op === 'excludes';
 const expectation = (s: Step) =>
   sourceCheck(s) || ['contains', 'notContains', 'checked', 'unchecked', 'value', 'visible', 'absent'].includes(s.op);
+
+// A generic save or export request need not imply browser persistence.
+// Consider only explicit instructions, never quoted text or source data.
+export function requiresReload(mission: string) {
+  return missionParts(mission)
+    .instruction.split(/[。.!?！？\n]/)
+    .some(sentence => {
+      if (
+        /不要|しない|しなく|しません|されない|されません|禁止|省略|なくて|ないで|せず|必要(?:は|が)(?:ない|ありません)|例え|たとえ|\b(?:not|without|never|no|avoid|unless|\w+n['’]t)\b/i.test(
+          sentence
+        )
+      )
+        return false;
+      return (
+        (/(?:再読(?:み)?込(?:み|んで|む)?|リロード)(?:(?:時|後|した後|の後)(?:も|に|は|、)|(?:して)?も).{0,40}(?:(?:保持|維持|復元)(?!ボタン|データ|先)|保存(?:する|して|され)|引き継|残(?:る|す|して)|消えない)/.test(
+          sentence
+        ) &&
+          !/(?:初期(?:値|状態)|既定値|デフォルト)(?:に|へ)復元/.test(sentence)) ||
+        /\b(?:persist\w*|retain\w*|preserve\w*|keep|survive\w*)\b.{0,60}\b(?:across|after|through|on)\b.{0,24}\b(?:reload|refresh)\w*\b/i.test(
+          sentence
+        )
+      );
+    });
+}
+
+export function coversReload(criteria: Criterion[]) {
+  let changed = false;
+  let reloaded = false;
+  for (const criterion of criteria) {
+    // Match the runner's storage reset between independent tests.
+    if (criterion.steps[0]?.op !== 'continue') changed = reloaded = false;
+    for (const step of criterion.steps) {
+      if (action(step)) {
+        changed = true;
+        reloaded = false;
+      } else if (step.op === 'reload') reloaded = changed;
+      else if (reloaded && expectation(step) && !sourceCheck(step)) return true;
+    }
+  }
+  return false;
+}
+
 const step = z
   .strictObject({
     op: z.enum(operations),
