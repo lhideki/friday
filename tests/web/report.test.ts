@@ -97,6 +97,11 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
   await page.goto(base + '/?run=' + id);
   await page.locator('#reportSummary').waitFor();
   assert.equal(await page.locator('#metrics svg[role=img]').count(), 4);
+  const expectedRoles = s.report.metrics?.roles?.toSorted((a, b) => b.cost - a.cost) ?? [];
+  assert.ok(expectedRoles.length >= 6);
+  const roleCosts = page.locator('#metrics .chart-card').filter({hasText: '役割別の費用'});
+  assert.equal(await roleCosts.locator('.role-cost-slice').count(), 4);
+  assert.match((await roleCosts.locator('svg').getAttribute('aria-label')) ?? '', /役割別費用の構成比/);
   assert.match(await page.innerText('#metrics'), /役割別の費用/);
   assert.equal(await page.locator('#result .fuzzy-reading meter').count(), 1);
   assert.equal(await page.locator('#nodes .node-ratings meter').count(), 1);
@@ -146,7 +151,13 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
       .evaluateAll((imgs: HTMLImageElement[]) => imgs.map(img => img.naturalWidth)),
     [1024, 390]
   );
-  assert.equal(await page.locator('#reportContent .chart-grid svg[role=img]').count(), 4);
+  assert.equal(await page.locator('#reportContent .chart-grid svg[role=img]').count(), 3);
+  assert.equal(await page.locator('#reportContent .role-cost-row').count(), expectedRoles.length);
+  assert.equal(await page.locator('#reportContent .role-cost-share').count(), expectedRoles.length);
+  assert.deepEqual(
+    await page.locator('#reportContent .role-cost-amount').allTextContents(),
+    expectedRoles.map(row => '$' + (row.cost / 1e6).toFixed(6))
+  );
   assert.equal(await page.locator('#reportContent .test-links button').count(), 2);
   const pdfUrl = await page.getAttribute('#savePdf', 'href');
   assert.equal(pdfUrl, url + '&format=pdf');

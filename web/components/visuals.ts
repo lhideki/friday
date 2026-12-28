@@ -1,16 +1,18 @@
-import type {Plan, Report, RunEvent} from '../../src/contracts/index.ts';
+import type {Metrics, Plan, Report, RunEvent} from '../../src/contracts/index.ts';
 import {
   costChart,
   fundingLabel,
   intervalChart,
   progressChart,
   ratingChart,
-  roleChart,
+  roleCostDonut,
+  roleCostShare,
   testChart
 } from '../../src/shared/charts.ts';
 import type {Trace} from '../../src/shared/coordination.ts';
 import {concurrentGroups} from '../../src/shared/coordination.ts';
 import {initialEstimate, money, percent, ratingRows, replayMetrics} from '../../src/shared/metrics.ts';
+import {roleLabel, roleName} from '../../src/shared/roles.ts';
 import {$, make} from '../dom.ts';
 import type {Frame, Seek} from '../fleet/types.ts';
 
@@ -83,6 +85,46 @@ function card(name: string, chart: Chart | undefined, hint: string, action?: () 
   return panel;
 }
 
+// Unlike a scaled SVG, this list keeps its actual font size as roles join.
+// Every bar uses the same total and every dollar amount remains visible.
+function roleCostCard(rows: Metrics['roles'], hint: string) {
+  const panel = make('section', '', 'chart-card role-cost-card');
+  panel.append(make('strong', '役割別の費用'));
+  if (!rows?.length) panel.append(make('span', '記録を待っています', 'empty-chart'));
+  else {
+    const items = rows.toSorted((a, b) => b.cost - a.cost);
+    const total = items.reduce((sum, row) => sum + row.cost, 0);
+    const list = make('span', '', 'role-cost-list');
+    list.setAttribute('role', 'img');
+    list.setAttribute(
+      'aria-label',
+      '役割別費用。' +
+        items.map(r => roleLabel(r.role) + ' ' + roleCostShare(r.cost, total) + ' ' + money(r.cost)).join('、')
+    );
+    for (const [i, {role, cost}] of items.entries()) {
+      const row = make('span', '', 'role-cost-row');
+      const label = make('span', '', 'role-cost-label');
+      label.append(make('b', role));
+      const name = roleName(role);
+      if (name !== role) label.append(make('span', name, 'role-cost-name'));
+      const track = make('span', '', 'role-cost-track');
+      const bar = make('span', '', 'role-cost-bar' + (i ? '' : ' highest'));
+      bar.style.width = (total ? (100 * cost) / total : 0) + '%';
+      track.append(bar);
+      const value = make('span', '', 'role-cost-value');
+      value.append(
+        make('span', roleCostShare(cost, total), 'role-cost-share'),
+        make('span', money(cost), 'role-cost-amount')
+      );
+      row.append(label, track, value);
+      list.append(row);
+    }
+    panel.append(list);
+  }
+  panel.append(make('small', hint));
+  return panel;
+}
+
 export function renderMetrics(
   root: HTMLElement,
   frame: Frame,
@@ -126,7 +168,7 @@ export function renderMetrics(
       ]
     : [
         card('累積費用', costChart(metrics.costs), '予算の ' + used + ' を使用', () => showNode('observer')),
-        card('役割別の費用', roleChart(metrics.roles), '合計 ' + money(current.total), openReport)
+        card('役割別の費用', roleCostDonut(metrics.roles), '合計 ' + money(current.total), openReport)
       ];
   root.replaceChildren(
     card('作業の進捗', progress, '担当と作業の内訳', () => showNode(owner)),
@@ -295,11 +337,10 @@ export function renderCoordination(root: HTMLElement, trace: Trace, seek: Seek) 
 export function reportCharts(report: Report, seek: Seek) {
   const {observer: o, metrics} = report;
   const section = make('section', '', 'report-figures');
-  const costs = make('div', '', 'chart-grid');
+  const costs = make('div', '', 'chart-grid cost-grid');
   const trend = costChart(metrics?.costs);
-  const roles = roleChart(metrics?.roles);
   if (trend) costs.append(card('累積費用', trend, fundingLabel(o)));
-  if (roles) costs.append(card('役割別の費用', roles, '役割ごとに全個体の費用を合計しました。'));
+  if (metrics?.roles?.length) costs.append(roleCostCard(metrics.roles, '役割ごとに全個体の費用を合計しました。'));
   const quality = make('div', '', 'chart-grid quality-grid');
   const tests = testChart(metrics?.tests);
   if (tests) {

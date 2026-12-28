@@ -149,6 +149,70 @@ export function progressChart(done: number, total: number, active: number | null
   );
 }
 
+export function roleCostShare(cost: number, total: number) {
+  if (!total) return '—';
+  const share = (100 * cost) / total;
+  if (share > 0 && share < 0.1) return '<0.1%';
+  return share.toLocaleString('ja-JP', {maximumFractionDigits: 1}) + '%';
+}
+
+// Keep the overview in the original 318 × 108 chart box. A readable legend
+// has at most four categories; the detailed report retains every exact value.
+export function roleCostDonut(rows: Metrics['roles']) {
+  if (!rows?.length) return;
+  const c = palettes.dark;
+  const items = rows.toSorted((a, b) => b.cost - a.cost);
+  const total = items.reduce((sum, row) => sum + row.cost, 0);
+  const positive = items.filter(row => row.cost > 0);
+  const groups =
+    positive.length <= 4
+      ? positive.map(row => ({...row, other: false}))
+      : [
+          ...positive.slice(0, 3).map(row => ({...row, other: false})),
+          {
+            role: 'その他 (' + (positive.length - 3) + ')',
+            cost: positive.slice(3).reduce((sum, row) => sum + row.cost, 0),
+            other: true
+          }
+        ];
+  const colors = [c.fill, c.blue, c.gold, c.pink];
+  const label =
+    '役割別費用の構成比。合計 ' +
+    money(total) +
+    '。' +
+    items
+      .map(row => roleLabel(row.role) + ' ' + roleCostShare(row.cost, total) + ' (' + money(row.cost) + ')')
+      .join('、');
+  let offset = 0;
+  let body = '<circle cx="53" cy="54" r="37" fill="none" stroke="' + c.grid + '" stroke-width="15"/>';
+  for (const [i, group] of groups.entries()) {
+    const share = (100 * group.cost) / total;
+    const color = group.other ? '#718397' : colors[i];
+    body +=
+      '<circle class="role-cost-slice" cx="53" cy="54" r="37" fill="none" stroke="' +
+      color +
+      '" stroke-width="15" pathLength="100" stroke-dasharray="' +
+      share +
+      ' ' +
+      (100 - share) +
+      '" stroke-dashoffset="' +
+      -offset +
+      '" transform="rotate(-90 53 54)"/>';
+    offset += share;
+    const y = 54 - ((groups.length - 1) * 24) / 2 + i * 24;
+    const name = Array.from(group.role);
+    const short = name.length > 17 ? name.slice(0, 16).join('') + '…' : group.role;
+    body +=
+      rect(110, y - 7, 9, 9, color) +
+      text(126, y + 2, short, c.ink, 12, 'start', 600) +
+      text(315, y + 2, roleCostShare(group.cost, total), c.ink, 13, 'end', 650);
+  }
+  body +=
+    text(53, 52, total ? '構成比' : '費用なし', c.muted, 11, 'middle') +
+    text(53, 66, items.length + '役割', c.ink, 11, 'middle', 600);
+  return chart(318, 108, label, body);
+}
+
 export function costChart(costs: Metrics['costs'], mode: Mode = 'dark') {
   if (!costs?.length) return;
   const c = palettes[mode],
