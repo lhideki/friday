@@ -477,6 +477,9 @@ test('指定件数を満たさない回答を差し戻し、編集のみ再試�
   assert.deepEqual(retry.targets, ['T4']);
   assert.ok(s.reports.some(c => c.name.includes('3 件') && c.ok));
   assert.ok(s.cost <= s.plan.config.budget);
+  const editors = r.observations.history(provider.catalog).filter(h => h.cap === 'cap.merge' && h.api !== 'decisions');
+  const sum = (key: 'count' | 'passed' | 'retries') => editors.reduce((n, h) => n + (h[key] ?? 0), 0);
+  assert.deepEqual([sum('count'), sum('passed'), sum('retries')], [2, 1, 1]);
 });
 
 test('インライン CSV と添付 JSON を変換し、全行・全列を検証して Reporter から確認できます', async t => {
