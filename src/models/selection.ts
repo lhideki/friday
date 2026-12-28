@@ -16,12 +16,20 @@ import {selectEffort} from './effort.ts';
 
 // Prices are USD per million tokens. Cost values are integer microdollars.
 export function price(model: Prices, {input, output, cached = 0, write = 0}: Tokens) {
-  return Math.ceil(
-    (input - cached - write) * model.input +
-      cached * (model.cached ?? model.input) +
-      write * (model.write ?? model.input) +
-      output * model.output
-  );
+  const tokens = [input - cached - write, cached, write, output];
+  const rates = [model.input, model.cached ?? model.input, model.write ?? model.input, model.output];
+  // Sum whole-token charges at the catalog's decimal precision before
+  // rounding once. A binary sum such as 7.000000000000001 would cost 8.
+  const scale = 1_000_000;
+  if (tokens.every(Number.isSafeInteger)) {
+    const units = rates.map(rate => Math.round(rate * scale));
+    if (units.every((unit, i) => Number.isSafeInteger(unit) && unit / scale === rates[i])) {
+      const total = units.reduce((n, unit, i) => n + tokens[i] * unit, 0);
+      if (Number.isSafeInteger(total)) return Math.ceil(total / scale);
+    }
+  }
+  // Preserve fractional forecasts and finer rates without truncating them.
+  return Math.ceil(rates.reduce((n, rate, i) => n + tokens[i] * rate, 0));
 }
 
 export function metered(
