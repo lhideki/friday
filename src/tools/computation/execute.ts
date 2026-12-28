@@ -186,7 +186,8 @@ function compose(plan: Plan, files: Files, decision: unknown): Files {
     }
     sections.push({heading: '次の一手(AI の提案)', body: readReview('T4', decision).note, topic: 'recommendation'});
   }
-  const answer = {
+  const answer: Answer = {
+    markdownVersion: 2,
     title: reports.length === 1 || plan.delivery.metric ? main.title : plan.delivery.name + 'の結果',
     summary: main.summary,
     sections,
