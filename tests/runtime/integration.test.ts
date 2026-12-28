@@ -99,7 +99,7 @@ test('OpenAI の HTTP 通信をローカルで模擬し並列実行・使用量�
     both = Promise.withResolvers<void>();
   let serialized = false,
     guide;
-  const model = 'gpt-5.4-mini';
+  const model = 'gpt-6.2-sol';
   const replies = [counter.T1, counter.T2, counter.T3, counter.T4, {note: '査読結果です。'}, adjustment];
   const url = await listen(
     createServer(async (req, res) => {
@@ -148,12 +148,12 @@ test('OpenAI の HTTP 通信をローカルで模擬し並列実行・使用量�
   assert.match(guide, /記録計/);
   assert.match(guide, /"checks":\["来場者数を保存します"\]/);
   assert.match(guide, /査読結果です/);
-  assert.equal(s.cost, 1500);
+  assert.equal(s.cost, 10 * (50 * 2 + 25 * 10));
   assert.equal(calls.length, 10);
   assert.ok(s.qualityHistory);
   assert.deepEqual(
     s.qualityHistory.map(item => item.cost),
-    [600]
+    [4 * (50 * 2 + 25 * 10)]
   );
   assert.ok(s.qualityHistory.every(item => item.accepted));
   assert.ok(r.textFiles(s.id, 1, 1)['review.json']);
@@ -347,13 +347,13 @@ test('キーだけで候補を取得し、命題だけで管制画面から担�
     async (url, init) => {
       if (url.endsWith('/models')) {
         listed++;
-        return Response.json({data: [{id: 'gpt-6-luna'}, {id: 'gpt-5.4-mini'}, {id: 'gpt-image-1'}]});
+        return Response.json({data: [{id: 'gpt-6-luna'}, {id: 'gpt-6.2-sol'}, {id: 'gpt-image-1'}]});
       }
       if (url.endsWith('/decisions')) return Response.json(decisionResponse());
       const {model, task, schema, effort} = generationRequest(init);
       assert.equal(
         effort,
-        ['ESTIMATE', 'T1', 'T4', 'Q1', 'U1', 'VERIFIER', 'OBSERVER', 'REPORTER'].includes(task) ? 'high' : 'none'
+        ['ESTIMATE', 'T1', 'T4', 'Q1', 'U1', 'VERIFIER', 'OBSERVER', 'REPORTER'].includes(task) ? 'high' : 'low'
       );
       (task === 'ESTIMATE' ? estimates : calls).push([task, model]);
       const reply =
@@ -508,15 +508,15 @@ test('キーだけで候補を取得し、命題だけで管制画面から担�
   );
   for (const e of started) assert.equal(e.system, e.task === 'T5' ? undefined : 'system2');
   assert.deepEqual(Object.fromEntries(calls), {
-    T1: 'gpt-5.4-mini',
-    T2: 'gpt-5.4-mini',
-    T3: 'gpt-5.4-mini',
-    Q1: 'gpt-5.4-mini',
-    U1: 'gpt-5.4-mini',
-    T4: 'gpt-5.4-mini',
-    VERIFIER: 'gpt-5.4-mini',
-    OBSERVER: 'gpt-5.4-mini',
-    REPORTER: 'gpt-5.4-mini'
+    T1: 'gpt-6.2-sol',
+    T2: 'gpt-6.2-sol',
+    T3: 'gpt-6.2-sol',
+    Q1: 'gpt-6.2-sol',
+    U1: 'gpt-6.2-sol',
+    T4: 'gpt-6.2-sol',
+    VERIFIER: 'gpt-6.2-sol',
+    OBSERVER: 'gpt-6.2-sol',
+    REPORTER: 'gpt-6.2-sol'
   });
   await page.click('#catalogButton');
   await page.locator('#catalog[open]').waitFor();

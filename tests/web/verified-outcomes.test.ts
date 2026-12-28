@@ -64,11 +64,11 @@ test('シェルを使った回答が3回とも検査に失敗すると、実績�
   assert.equal(history().find(h => h.api === 'decisions')?.passed, 3);
   const original = provider.catalog.models.find(m => m.id === generation.model);
   assert.ok(original);
-  provider.catalog.models.push({...original, id: 'alternative'});
+  provider.catalog.models.push({...original, id: 'gpt-6.3-astra'});
   const candidate = runtime.preview(options).tasks.find(t => t.id === 'T4');
   const rejected = candidate?.ranking?.find(r => r.id === generation.model);
   assert.ok(rejected?.reasons.includes('直近の合格率が50%未満'));
-  assert.equal(candidate?.model, 'alternative');
+  assert.equal(candidate?.model, 'gpt-6.3-astra');
   const pinned = runtime.preview({...options, model: generation.model}).tasks.find(t => t.id === 'T4');
   assert.equal(pinned?.model, generation.model);
 });

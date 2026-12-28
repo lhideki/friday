@@ -1,4 +1,4 @@
-import type {Catalog, Classification, Features, Registry} from '../contracts/index.ts';
+import type {Catalog, Classification, Features, Plan, Registry} from '../contracts/index.ts';
 import {
   requestedOperations,
   missionParts,
@@ -31,6 +31,23 @@ export function modelPolicy(cap: string, context?: string) {
   if (!rule) return {};
   const focus = context ? rule.focus + '、' + context : rule.focus;
   return {skill: rule.skill, preferredEffort: rule.effort, focus};
+}
+
+// Discovery and persisted catalogs also contain prices for past assignments.
+// Apply this rule only when choosing a generator. Decisions keep their own pool.
+export function generationModels(catalog: Catalog) {
+  if (!catalog.live) return catalog.models;
+  return catalog.models.filter(m => !m.decisionOnly && taxonomy.system2Models.includes(m.id));
+}
+
+export const noGenerationModels = 'このキーで利用できる System 2 の生成モデルがありません。';
+
+// A saved assignment is still valid for the work already approved. It is
+// neither a new candidate nor permission to replace it during a replan.
+export function hasLegacyAssignment({catalog, tasks}: Pick<Plan, 'catalog' | 'tasks'>) {
+  if (!catalog.live) return false;
+  const current = generationModels(catalog);
+  return tasks.some(t => t.quality && t.model && !current.some(m => m.id === t.model));
 }
 
 // Only the intersection with this key's catalog can be selected. Offline

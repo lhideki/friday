@@ -12,7 +12,7 @@ import type {
   Quote
 } from '../contracts/index.ts';
 import {clean} from '../planning/attachments.ts';
-import {rolePolicy} from '../fleet/taxonomy.ts';
+import {generationModels, rolePolicy} from '../fleet/taxonomy.ts';
 import {roleLabel} from '../shared/roles.ts';
 import {bindAgentModels} from './agent-models.ts';
 import {AgentFleet} from './ai-agents.ts';
@@ -48,7 +48,8 @@ export function languageJob(
     available = Infinity,
     preferred,
     history = []
-  }: LanguageInput
+  }: LanguageInput,
+  approved?: OfficerQuote
 ): LanguageJob | undefined {
   if (!catalog.live || catalog.discovery?.error) return;
   const policy = rolePolicy(catalog, role);
@@ -74,10 +75,20 @@ export function languageJob(
     512 + bytes(header) + bytes(JSON.stringify(format)) + bytes(focus) + (contextBytes ?? bytes(content));
   const cost = (m: Model, tokens: number) =>
     Math.ceil(upperInput * Math.max(m.input, m.cached ?? 0, m.write ?? 0) + tokens * m.output);
-  const choices = catalog.models.filter(
+  // A paused officer may have an older, already approved generation. Never
+  // extend this permission to questions, estimates or a different binding.
+  const replay =
+    !!model &&
+    approved?.role === role &&
+    approved.task === task &&
+    approved.calls.some(
+      c => c.purpose === 'generation' && c.model === model && c.effort === requestedEffort && c.limit === baseLimit
+    );
+  const choices = (replay ? catalog.models : generationModels(catalog)).filter(
     m =>
       !m.decisionOnly &&
-      (!model || m.id === model) &&
+      (model ? m.id === model : !policy || policy.models.includes(m.id)) &&
+      (replay || !m.skills || m.skills.includes(skill)) &&
       (!m.inputs || m.inputs.includes('text')) &&
       (!m.outputs || m.outputs.includes('text')) &&
       m.structured !== false &&
@@ -85,11 +96,9 @@ export function languageJob(
       (m.outputLimit ?? Infinity) >= baseLimit &&
       cost(m, baseLimit) <= available
   );
-  const priority =
-    preferred ?? policy?.models.find(id => choices.some(m => m.id === id && (!m.skills || m.skills.includes(skill))));
+  const priority = preferred ?? policy?.models.find(id => choices.some(m => m.id === id));
   const score = (m: Model) =>
     Number(m.id === priority) * 10 +
-    Number(!m.skills || m.skills.includes(skill)) * 4 +
     Number(m.efforts?.includes(effort) ?? false) * 2 +
     (skill === 'reasoning' ? m.quality : 0);
   choices.sort((a, b) => score(b) - score(a) || cost(a, baseLimit) - cost(b, baseLimit) || a.id.localeCompare(b.id));

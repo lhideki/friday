@@ -148,7 +148,7 @@ test('提供元からの参加依頼を統合し、指定された引き渡し�
     inspectUser: async () => checklist()
   });
   t.after(() => r.close());
-  const s = await r.wait(r.start({mission, budget: 500000}));
+  const s = await r.wait(r.start({mission, budget: 1500000}));
   const {events} = r.read(s.id);
   assert.equal(s.status, 'completed');
   assert.equal(searches.length, 0);

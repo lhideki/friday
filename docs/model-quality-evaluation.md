@@ -23,11 +23,11 @@ FR_QUALITY_TRIALS=5 node --test --test-reporter=spec tests/models/quality-experi
 
 ### 比較 A　制作担当の開始 effort
 
-生成モデルを全て `gpt-5.5` に固定します。4 水準を指定できるためです。制作担当 T2 の `cap.author` だけを試験プロセス内で一時変更し、毎回元に戻します。検査で 2 回差し戻したときの実際の送信値を確認します。
+生成モデルを全て `gpt-6.2-sol` に固定します。Sol では `none` が使えないため、既定値が `low` に補正されることも確認します。この 2 条件は同じ送信値になり、品質差の比較には使えません。制作担当 T2 の `cap.author` だけを試験プロセス内で一時変更し、毎回元に戻します。検査で 2 回差し戻したときの実際の送信値を確認します。
 
 | 設定 | 初回 | 修正 1 | 修正 2 |
 | --- | --- | --- | --- |
-| none (既定) | none | low | medium |
+| none (既定) | low | medium | medium |
 | low | low | medium | medium |
 | medium | medium | medium | medium |
 | high | high | high | high |
@@ -40,10 +40,10 @@ FR_QUALITY_TRIALS=5 node --test --test-reporter=spec tests/models/quality-experi
 
 | 設定 | 生成の候補 |
 | --- | --- |
-| fleet | 登録済み全候補から自動選択 |
+| fleet | 登録済みモデルのうち下表の 4 ID から自動選択 |
 | astra | すべての生成を `gpt-6.3-astra` に固定 |
 | three | Luna、Terra、Astra の下表の 3 ID |
-| with-sol | three に Sol を加えた場合の感度分析 |
+| without-astra | Luna、Terra、Sol の 3 ID |
 
 2026-12-28 に照合した[通常料金](https://developers.openai.com/api/docs/pricing)です。単位は標準的な短いコンテキストでの 100 万トークンあたりの USD です。キャッシュ、別料金のツール、長文料金は別に集計します。適性と使用範囲は FRIDAY のカタログ上の設定です。
 
@@ -56,7 +56,7 @@ FR_QUALITY_TRIALS=5 node --test --test-reporter=spec tests/models/quality-experi
 
 Luna と Terra で API が受け付ける上位 effort も、現行カタログでは medium までです。Decisions に effort は指定しません。`sora` はこのテキスト用カタログに存在せず、動画用 [Sora 2 は廃止されています](https://developers.openai.com/api/docs/deprecations)。Sol との名前の置換は行いません。
 
-3 候補に絞ると比較を単純化できますが、高い品質や推論が必須の役割では Astra しか残らない場合があります。Sol を追加すると中間の候補ができます。候補制限で従来の明示指定や停止中の実行の再開を壊さないよう、実験専用の絞り込みと実行時のカタログを分けます。契約ごとの利用可否はこの実験では確認できません。
+3 候補に絞ると比較を単純化できますが、高い品質や推論が必須の役割では Astra しか残らない場合があります。Sol を追加すると中間の候補ができます。新規の指定と推定には 4 候補のうち利用できるものを使います。停止中の実行で確認済みの割り当て、過去の履歴と単価は維持します。契約ごとの利用可否はこの実験では確認できません。
 
 ## 結果の読み方
 

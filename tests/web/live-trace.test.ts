@@ -20,7 +20,7 @@ test('LIVE TRACE は確定イベントが増えない間も追記され、監査
     return real(call);
   };
   const {runtime, page, base} = await dashboard(t, {provider, pace: 0});
-  const id = runtime.start({iterations: 1, budget: 100000});
+  const id = runtime.start({iterations: 1, budget: 300000});
   try {
     await page.goto(base);
     await page.selectOption('#history', id);
@@ -71,7 +71,7 @@ test('並列の別エージェントから届く途中出力が同じログに�
     return real(call);
   };
   const {runtime, page, base} = await dashboard(t, {provider, pace: 0});
-  const id = runtime.start({iterations: 1, budget: 100000});
+  const id = runtime.start({iterations: 1, budget: 300000});
   try {
     await page.goto(base);
     await page.selectOption('#history', id);
@@ -108,7 +108,7 @@ test('LIVE TRACE はトークンを同じ行に連結し、改行で次の行を
     return real(call);
   };
   const {runtime, page, base} = await dashboard(t, {provider, pace: 0});
-  const id = runtime.start({iterations: 1, budget: 100000});
+  const id = runtime.start({iterations: 1, budget: 300000});
   try {
     await page.goto(base);
     await page.selectOption('#history', id);

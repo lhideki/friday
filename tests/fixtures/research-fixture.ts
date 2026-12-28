@@ -187,7 +187,7 @@ export async function fakeProvider(
   const provider = await loadProvider(
     () => 'fake',
     async (url, init) => {
-      if (url.endsWith('/models')) return Response.json({data: [{id: 'gpt-5.4-mini'}, {id: 'gpt-6-luna'}]});
+      if (url.endsWith('/models')) return Response.json({data: [{id: 'gpt-6.2-sol'}, {id: 'gpt-6-luna'}]});
       if (url.endsWith('/decisions')) {
         const body = requestBody<DecisionRequest>(init);
         decisions.push(body);

@@ -10,6 +10,7 @@ import type {
   Tokens,
   Usage
 } from '../contracts/index.ts';
+import {generationModels} from '../fleet/taxonomy.ts';
 import {envelope} from '../workflows/workflow-schema.ts';
 import {bindAgentModels} from './agent-models.ts';
 import {selectEffort} from './effort.ts';
@@ -140,15 +141,16 @@ function best<T extends Pick<Choice, 'id' | 'mismatch' | 'score' | 'reasons' | '
 }
 
 export function assignModels(tasks: Task[], catalog: Catalog, options: Selection) {
+  const models = generationModels(catalog);
   const candidates = tasks.filter(t => t.quality > 0);
   for (const t of candidates) {
-    t.ranking = catalog.models.map(m => evaluate(t, m, options));
+    t.ranking = models.map(m => evaluate(t, m, options));
   }
   const uniform = options.mode !== 'fleet';
   // In comparison modes one model must satisfy the entire workload.
   const common = uniform
     ? best(
-        catalog.models.map(({id}, i) => {
+        models.map(({id}, i) => {
           const rows = candidates.map(t => t.ranking![i]);
           return {
             id,

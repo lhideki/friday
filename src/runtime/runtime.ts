@@ -19,7 +19,7 @@ import type {
 } from '../contracts/index.ts';
 import {route} from '../fleet/dispatch.ts';
 import {targeted} from '../fleet/formation.ts';
-import {taxonomy} from '../fleet/taxonomy.ts';
+import {hasLegacyAssignment, taxonomy} from '../fleet/taxonomy.ts';
 import {AgentFleet} from '../models/ai-agents.ts';
 import {Observations} from '../persistence/observations.ts';
 import {RunStore, terminal} from '../persistence/run-store.ts';
@@ -275,26 +275,31 @@ export class Runtime {
     if (['resume', 'declineResearch'].includes(action) && s.status === 'paused' && !this.active.has(id)) {
       if (s.plan.delivery?.format === 'app' && s.plan.delivery.kind !== 'artifact')
         throw Error('旧方式のアプリは再開できません。履歴を残したまま、新しい実行を開始してください。');
-      if (
-        s.plan.catalog.live &&
-        (s.plan.catalog.source !== this.provider?.catalog.source ||
-          s.plan.catalog.version !== this.provider!.catalog.version ||
-          s.plan.tasks.some(
-            t =>
-              t.quality &&
-              [t.model, t.models?.decision?.model]
-                .filter(Boolean)
-                .some(
-                  id =>
-                    !this.provider!.catalog.models.some(
-                      m =>
-                        m.id === id &&
-                        JSON.stringify(m) === JSON.stringify(s.plan.catalog.models.find(x => x.id === id))
-                    )
-                )
-          ))
-      )
-        throw Error('接続先またはモデル設定が変わっています');
+      if (s.plan.catalog.live) {
+        const {catalog, tasks, officers = []} = s.plan;
+        const current = this.provider?.catalog;
+        // A saved generation or decision must still match the exact key
+        // availability and terms, including officers not yet consulted.
+        const bindings = new Set([
+          ...tasks
+            .filter(t => t.quality)
+            .flatMap(t => [t.model, t.models?.generation?.model, t.models?.decision?.model]),
+          ...officers.filter(o => !s.officerNotes?.[o.role]).flatMap(o => o.calls.map(c => c.model))
+        ]);
+        if (
+          !current ||
+          current.source !== catalog.source ||
+          current.version !== catalog.version ||
+          [...bindings].some(
+            id =>
+              id &&
+              !current.models.some(
+                m => m.id === id && JSON.stringify(m) === JSON.stringify(catalog.models.find(x => x.id === id))
+              )
+          )
+        )
+          throw Error('接続先またはモデル設定が変わっています');
+      }
       if (action === 'declineResearch') {
         const [proposal] = s.pending;
         if (
@@ -311,6 +316,10 @@ export class Runtime {
           proposal: proposal.event_id
         });
       }
+      if (s.pending.length && hasLegacyAssignment(s.plan))
+        throw Error(
+          '現在の生成候補にないモデルが含まれます。未反映の指示を取り消すと、確認済みの割り当てで再開できます。'
+        );
       const review = resumeReview(this, s);
       if (review) {
         if (review.reserve > review.remaining) throw Error('再検索の予約額が残予算を超えます');

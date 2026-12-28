@@ -2,7 +2,7 @@ import {computationInput, computationRequest, dynamicDelivery} from '../tools/co
 import {sourceTable} from '../tools/computation/result.ts';
 import {summarizeTables} from '../tools/computation/tabular.ts';
 import type {Catalog, Configuration, PlanOptions, Proposal} from '../contracts/index.ts';
-import {classifyMission, taxonomy} from '../fleet/taxonomy.ts';
+import {classifyMission, generationModels, noGenerationModels, taxonomy} from '../fleet/taxonomy.ts';
 import {decisionsEnabled} from '../models/agent-models.ts';
 import {maxBudget} from './budget.ts';
 import {deliveryFor} from './deliverables.ts';
@@ -36,6 +36,8 @@ function normalize(options: PlanOptions, catalog: Catalog) {
   const {budget: limit, budgetMode = limit === undefined ? 'auto' : 'manual'} = options;
   if (typeof mission === 'string' && mission.length > missionLimit)
     throw Error('命題は ' + missionLimit + ' 文字以内です。長い原文はテキストファイルで添付してください。');
+  if (catalog.live && model && !generationModels(catalog).some(m => m.id === model))
+    throw Error('指定されたモデルはこのキーの System 2 の生成候補にありません。');
   if (
     typeof mission !== 'string' ||
     !mission.trim() ||
@@ -145,6 +147,7 @@ export function resolveMission(options: PlanOptions, catalog: Catalog, proposal:
         : autoReason;
   const issues: string[] = [];
   if (!local && catalog.discovery?.error) issues.push(catalog.discovery.error);
+  else if (!local && catalog.live && !generationModels(catalog).length) issues.push(noGenerationModels);
   if (!local && catalog.live && fault) issues.push('実モデルでは障害注入をオフにしてください');
   const external = !proposal.prepare && (classification.external || (sync && classification.artifactRequested));
   if (external) issues.push('外部通信・認証・同期は許可範囲外です。メールの下書きや手順書の作成は指定できます。');

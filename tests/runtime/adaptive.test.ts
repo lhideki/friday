@@ -144,7 +144,7 @@ test('精算済みの形式不備も3回に固定せず、指定モデルと予�
     inspectUser: async () => Array(5).fill({name: '操作', ok: true})
   });
   t.after(() => r.close());
-  const s = await r.wait(r.start({budget, model: 'gpt-5.4-mini', strategy: 'single', decisions: false}));
+  const s = await r.wait(r.start({budget, model: 'gpt-6.2-sol', strategy: 'single', decisions: false}));
   const {events} = r.read(s.id);
   assert.equal(s.status, 'completed');
   assert.equal(s.iteration, 5);
@@ -155,7 +155,7 @@ test('精算済みの形式不備も3回に固定せず、指定モデルと予�
       .slice(1)
       .every(c => c.prompt.includes('content は空にせず'))
   );
-  assert.ok(chats.every(c => c.model === 'gpt-5.4-mini'));
+  assert.ok(chats.every(c => c.model === 'gpt-6.2-sol'));
   assert.equal(events.filter(e => e.type === 'model_change').length, 0);
   ledger(s, events);
 });
@@ -236,7 +236,7 @@ test('全編成で残予算に合わせて改善し、各段階で上限と検�
     const {provider} = await fakeProvider();
     const r = new Runtime({dir: ':memory:', runner, inspectUser, provider});
     try {
-      for (const cap of [65000, 81000, 97000, 118000, 180000, 400000, budget]) {
+      for (const cap of [150000, 185000, 225000, 280000, 400000, 650000, budget]) {
         const s = await r.wait(r.start({budget: cap, strategy, fault: false}));
         const {events} = r.read(s.id);
         const label = strategy + ' ' + cap;

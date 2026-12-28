@@ -277,7 +277,7 @@ test('通知は許可された相手の生成前だけに届き、独立案や�
 test('統合時に判明した情報不足も Manager が評価し、承認後は一度だけ調査を追加します', async t => {
   const {provider, searches, chats} = await fakeProvider(undefined, {T4: {guide: '項目を追加できます。', fleet: fit}});
   const r = setup(t, provider);
-  const s = await r.wait(r.start(options));
+  const s = await r.wait(r.start({...options, budget: 2000000}));
   assert.equal(s.status, 'paused');
   assert.ok(s.fleetAssessment);
   assert.equal(s.fleetAssessment.task, 'T4');
@@ -298,7 +298,7 @@ test('統合時に判明した情報不足も Manager が評価し、承認後�
 test('追加調査により再設計の予算が不足する場合は元の編成のまま検索せずに完了します', async t => {
   const {provider, searches} = await fakeProvider(undefined, {T1: {...design, fleet: fit}});
   const r = setup(t, provider);
-  const s = await r.wait(r.start({...options, budget: 100000}));
+  const s = await r.wait(r.start({...options, budget: 250000}));
   const {events} = r.read(s.id);
   const skipped = events.find(e => e.type === 'join_declined' && expectValue(e.review).request.role === 'Researcher');
   assert.ok(skipped?.review?.required != null && skipped?.review?.remaining != null);

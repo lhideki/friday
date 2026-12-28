@@ -5,7 +5,7 @@ import {dispatchPolicy, subscribe} from '../fleet/dispatch.ts';
 import {bindInstances, dependencyGraph, designGraph} from '../fleet/formation.ts';
 import {assignDuties} from '../fleet/strategy.ts';
 import {limitFor} from '../fleet/scaling.ts';
-import {conceptId, modelPolicy, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
+import {conceptId, generationModels, modelPolicy, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
 import {stagesFor} from './deliverables.ts';
 import {requiredLanguages, requestedOperations} from './mission.ts';
 import type {MissionScope} from './scope.ts';
@@ -172,7 +172,7 @@ export function assignTasks(scope: MissionScope, registry: typeof taxonomy.agent
   const tasks: Task[] = [...research, ...workTasks];
   const assessFleet = !!(catalog.live && (options.assessFleet ?? options.languageRoles) && allowJoins && !researchOnly);
   if (assessFleet) {
-    const available = classification.researchAllowed && !webSearch && catalog.models.some(m => m.webSearch);
+    const available = classification.researchAllowed && !webSearch && generationModels(catalog).some(m => m.webSearch);
     for (const t of workTasks.filter(t => t.role === 'Manager' && t.quality && !t.refinement)) {
       const candidates =
         t.id === 'T1' && !delivery.goals

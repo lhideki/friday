@@ -36,7 +36,7 @@ async function setup(t: TestContext, assess?: Assess) {
 }
 
 test('キーで選べる場合だけ /v1/decisions に判定を送り、モデル一覧の再取得で変更を反映します', async t => {
-  const model = 'gpt-5.4-mini',
+  const model = 'gpt-6.2-sol',
     luna = 'gpt-6-luna';
   const calls: [string, string][] = [];
   let allowed = false;
@@ -108,7 +108,7 @@ test('同じ個体内で判定と生成を順に行い、許可された範囲�
   assert.ok(lead.models?.decision && lead.models?.generation);
   assert.equal(lead.models.decision.model, 'gpt-6-luna');
   assert.equal(lead.models.decision.effort, null);
-  assert.equal(lead.models.generation.model, 'gpt-5.4-mini');
+  assert.equal(lead.models.generation.model, 'gpt-6.2-sol');
   assert.equal(lead.models.generation.effort, 'high');
   assert.equal(chats.length + decisions.length + searches.length, 0);
   const {state: s, events} = await run({attachments});
@@ -131,7 +131,7 @@ test('同じ個体内で判定と生成を順に行い、許可された範囲�
   assert.match(chats[0].prompt, /重点確認.*要件の矛盾/);
   assert.equal(chats[0].effort, 'high');
   assert.ok(chats.every(c => c.limit === ({T1: 6000, T2: 8200, T3: 3100, T4: 3200}[c.task] ?? 1300)));
-  assert.equal(expectValue(chats.find(c => c.task === 'T3')).effort, 'low');
+  assert.equal(expectValue(chats.find(c => c.task === 'T3')).effort, 'medium');
   for (const task of p.tasks.filter(t => t.quality)) {
     const start = events.find(e => e.task === task.id && e.type === 'start');
     const route = start?.calls?.find(c => c.purpose === 'generation')?.shellAllowance ? 'responses' : 'chat';
@@ -263,7 +263,7 @@ test('検索担当も判定を併用します。検索権限と検索料金は R
 
 test('生成の固定と共通モデルの指定を保ち、どの構成でも生成の前に Decisions API を使います', async t => {
   const {run, r, decisions, chats} = await setup(t);
-  const model = 'gpt-5.4-mini';
+  const model = 'gpt-6.2-sol';
   for (const strategy of Object.keys(taxonomy.structures))
     for (const mode of ['fleet', 'uniform']) {
       const p = r.preview({mission, strategy, model, mode});
@@ -293,7 +293,7 @@ test('生成の固定と共通モデルの指定を保ち、どの構成でも�
 
 test('従来の生成のみの承認を引き継ぐ場合や、利用できる判定モデルがないキーでは判定しません', async t => {
   const {run, decisions} = await setup(t);
-  for (const config of [{mode: 'uniform'}, {mode: 'single'}, {model: 'gpt-5.4-mini', mode: 'fleet'}]) {
+  for (const config of [{mode: 'uniform'}, {mode: 'single'}, {model: 'gpt-6.2-sol', mode: 'fleet'}]) {
     const {state: s} = await run(savedOptions(config));
     assert.equal(s.status, 'completed');
     assert.ok(s.plan.tasks.every(t => !t.models?.decision));
@@ -303,7 +303,7 @@ test('従来の生成のみの承認を引き継ぐ場合や、利用できる�
     () => 'fake',
     async url => {
       assert.ok(url.endsWith('/models'));
-      return Response.json({data: [{id: 'gpt-5.4-mini'}]});
+      return Response.json({data: [{id: 'gpt-6.2-sol'}]});
     }
   );
   const r = new Runtime({dir: ':memory:', runner, provider});

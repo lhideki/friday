@@ -245,7 +245,7 @@ test('推定と回答は確認なしで LLM を呼び、実行時だけ費用を
   await page.click('#showBudget');
   assert.match(await page.innerText('#breakdown'), /150%[\s\S]*Observer[\s\S]*Reporter/);
   await page.click('#closeBudget');
-  await page.fill('#budget', '0.100000');
+  await page.fill('#budget', '0.500000');
   await page.click('#plan');
   await page.locator('#start:enabled').waitFor();
   assert.equal(chats.length, 1);
@@ -255,14 +255,14 @@ test('推定と回答は確認なしで LLM を呼び、実行時だけ費用を
   assert.match(await page.innerText('#runTerms'), /推定済み/);
   assert.match(await page.innerText('#runOfficers'), /Router.*Verifier.*Observer.*Reporter/);
   assert.match(await page.innerText('#runDestination'), /隔離シェル/);
-  assert.equal(await page.innerText('#runBudget'), '$0.100000');
+  assert.equal(await page.innerText('#runBudget'), '$0.500000');
   await page.click('#confirmRun');
   await page.locator('#streamState').filter({hasText: '完了'}).waitFor();
   const {id} = runtime.list()[0];
   const state = await runtime.wait(id);
   assert.equal(state.status, 'completed');
   assert.equal(state.plan.resolved, 'matrix');
-  assert.equal(state.plan.config.budget, 100000);
+  assert.equal(state.plan.config.budget, 500000);
   assert.ok(state.spending.planning > 0);
   assert.deepEqual(
     chats.slice(-3).map(c => c.task),

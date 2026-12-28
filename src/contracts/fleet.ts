@@ -95,6 +95,7 @@ export interface FleetConfig {
 
 export interface PolicyConfig {
   catalog: Catalog;
+  system2Models: string[];
   modelSkills: Record<string, string>;
   roleDefaults: {roles: string[]; effort: string; models: string[]};
   routing: Record<string, {skill: string; effort: string; focus: string; targetModels?: string[]}>;

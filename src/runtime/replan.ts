@@ -9,7 +9,7 @@ import {targeted} from '../fleet/formation.ts';
 import {candidateSlot} from '../fleet/worker-team.ts';
 import {toolIntent} from '../shared/tool-intent.ts';
 import {canProposeTool} from '../tools/maker/contract.ts';
-import {classifyMission, taxonomy} from '../fleet/taxonomy.ts';
+import {classifyMission, hasLegacyAssignment, taxonomy} from '../fleet/taxonomy.ts';
 import {missionParts, revisedMission} from '../planning/mission.ts';
 import {plan} from '../planning/planner.ts';
 import {savedOptions} from '../planning/scope.ts';
@@ -175,7 +175,8 @@ export function offerResearch(runtime: Runtime, s: Run, attachments: Attachment[
     s.pending.length ||
     !s.done.includes(fit.task) ||
     !fitFor(s, 'Researcher').eligible ||
-    !s.plan.catalog.live
+    !s.plan.catalog.live ||
+    hasLegacyAssignment(s.plan)
   )
     return false;
   s.researchOffered = true;
@@ -220,6 +221,8 @@ export function offerResearch(runtime: Runtime, s: Run, attachments: Attachment[
 
 // Reject an incompatible instruction while the user can still edit it.
 export function checkSteeredRoles(runtime: Runtime, s: Run, change: Instruction) {
+  if (hasLegacyAssignment(s.plan))
+    throw Error('現在の生成候補にないモデルが含まれます。追加指示は新しい実行で指定してください。');
   if (change.target !== 'fleet' || canJoin(s.plan)) return;
   const {next} = revision(runtime, {...s, pending: [...s.pending, change]}, runtime.inputs(s.id));
   const conflict = roleChangeError(s.plan, next);
@@ -227,7 +230,7 @@ export function checkSteeredRoles(runtime: Runtime, s: Run, change: Instruction)
 }
 
 export function resumeReview(runtime: Runtime, s: Run) {
-  if (s.status !== 'paused' || !s.pending.length || !s.plan.catalog.live) return null;
+  if (s.status !== 'paused' || !s.pending.length || !s.plan.catalog.live || hasLegacyAssignment(s.plan)) return null;
   return revision(runtime, s, runtime.inputs(s.id)).review;
 }
 

@@ -47,7 +47,7 @@ test('単一構成でも兼務する計画と統合に優先順を適用し、�
     const lead = ['T1', 'T4'].includes(task.id);
     assert.equal(task.role, 'Generalist');
     assert.equal(task.instance, 'solo');
-    assert.equal(task.model, lead ? 'gpt-6.3-astra' : 'gpt-5.4-mini');
+    assert.equal(task.model, lead ? 'gpt-6.3-astra' : task.id === 'T2' ? 'gpt-6.1-terra' : 'gpt-6.2-sol');
     assert.equal(task.effort, lead ? 'high' : 'low');
   }
   const s = await r.wait(r.start(input));
@@ -60,13 +60,13 @@ test('単一構成でも兼務する計画と統合に優先順を適用し、�
     [
       ['gpt-6.3-astra', 'high'],
       ['gpt-6.3-astra', 'high'],
-      ['gpt-6.2-astra', 'high']
+      ['gpt-6.2-sol', 'high']
     ]
   );
   assert.ok(s.cost <= input.budget && !s.reserved);
   assert.ok(!s.plan.tasks.some(t => t.join));
-  const pinned = r.preview({...input, model: 'gpt-5.4-mini'});
-  assert.ok(pinned.tasks.filter(t => t.quality).every(t => t.model === 'gpt-5.4-mini'));
+  const pinned = r.preview({...input, model: 'gpt-6.2-sol'});
+  assert.ok(pinned.tasks.filter(t => t.quality).every(t => t.model === 'gpt-6.2-sol'));
 });
 
 test('実績で上位モデルが外れた作業だけ次の役割別候補を使い、指定されたモデルは維持します', async t => {
@@ -84,7 +84,7 @@ test('実績で上位モデルが外れた作業だけ次の役割別候補を�
   const p = r.preview(options);
   const merge = p.tasks.find(t => t.id === 'T4')!;
   assert.equal(p.tasks.find(t => t.id === 'T1')?.model, 'gpt-6.3-astra');
-  assert.equal(merge.model, 'gpt-6.2-astra');
+  assert.equal(merge.model, 'gpt-6.2-sol');
   assert.ok(merge.excluded?.some(note => note.includes('gpt-6.3-astra') && note.includes('合格率')));
   const pinned = r.preview({...options, model: 'gpt-6.3-astra'});
   assert.equal(pinned.tasks.find(t => t.id === 'T4')?.model, 'gpt-6.3-astra');
@@ -99,7 +99,7 @@ test('最終統合の差し戻しでは未試行の役割別候補を優先し�
     chats.filter(c => c.task === 'T4').map(c => [c.model, c.effort]),
     [
       ['gpt-6.3-astra', 'high'],
-      ['gpt-6.2-astra', 'high']
+      ['gpt-6.2-sol', 'high']
     ]
   );
   assert.deepEqual(
@@ -114,7 +114,7 @@ test('最終統合の差し戻しでは未試行の役割別候補を優先し�
   const {events} = r.read(s.id);
   assert.deepEqual(
     events.filter(e => e.type === 'model_change').map(e => e.model),
-    ['gpt-6.2-astra']
+    ['gpt-6.2-sol']
   );
   assert.equal(
     s.cost,
@@ -123,8 +123,29 @@ test('最終統合の差し戻しでは未試行の役割別候補を優先し�
   assert.ok(s.cost <= options.budget && !s.reserved);
 });
 
+test('統合の不合格後に上位候補が一つでも予算を満たせば同じ推論量で再検査します', async t => {
+  for (const model of ['gpt-6.2-sol', 'gpt-6.3-astra']) {
+    const {r, chats, provider} = await fixture(t);
+    provider.catalog.models = provider.catalog.models.filter(m =>
+      [model, 'gpt-6.1-terra', 'gpt-6-luna'].includes(m.id)
+    );
+    const s = await r.wait(r.start(options));
+    assert.equal(s.status, 'completed');
+    assert.deepEqual(
+      chats.filter(c => c.task === 'T4').map(c => [c.model, c.effort]),
+      [
+        [model, 'high'],
+        [model, 'high']
+      ]
+    );
+    assert.equal(chats.find(c => c.task === 'T2')?.model, 'gpt-6.1-terra');
+    assert.equal(s.reserved, 0);
+    assert.ok(s.cost <= s.plan.config.budget);
+  }
+});
+
 test('統合の再検査と報告まで入る候補を選び、明示指定と共通モデルを維持します', async t => {
-  for (const config of [{budget: 300000}, {model: 'gpt-5.4-mini'}, {mode: 'uniform'}]) {
+  for (const config of [{budget: 300000}, {model: 'gpt-6.2-sol'}, {mode: 'uniform'}]) {
     const {r, chats} = await fixture(t);
     const s = await r.wait(r.start({...options, ...config}));
     assert.equal(s.status, 'completed');
@@ -134,7 +155,7 @@ test('統合の再検査と報告まで入る候補を選び、明示指定と�
     if (config.budget) {
       assert.deepEqual(
         edits.map(c => c.model),
-        ['gpt-5.4-mini', 'gpt-6.2-sol']
+        ['gpt-6.2-sol', 'gpt-6.2-sol']
       );
     } else {
       assert.equal(new Set(chats.map(c => c.model)).size, 1);
@@ -162,7 +183,7 @@ test('検査担当の上位候補だけが予算に収まらない場合は報�
   const budget = Math.ceil((b.initial + b.retry - verifier.ceiling + economy.ceiling) / 100) * 100;
   const limited = r.preview({...options, budget});
   const assessment = limited.officers!.find(o => o.role === 'Verifier')!.calls.at(-1)!;
-  assert.equal(assessment.model, 'gpt-5.4-mini');
+  assert.equal(assessment.model, 'gpt-6.2-sol');
   assert.equal(assessment.effort, 'high');
   assert.equal(limited.budgetEstimate?.recommended, budget);
   assert.deepEqual(
@@ -178,7 +199,7 @@ test('検査担当の上位候補だけが予算に収まらない場合は報�
 });
 
 test('独立査読と利用者評価は統合の水準から始め、明示指定と予算を守ります', async t => {
-  for (const config of [{budget: 3000000}, {budget: 300000}, {model: 'gpt-5.4-mini'}, {mode: 'uniform'}]) {
+  for (const config of [{budget: 3000000}, {budget: 700000}, {model: 'gpt-6.2-sol'}, {mode: 'uniform'}]) {
     const {provider, chats} = await fakeProvider(undefined, {
       T1: {title: 'お知らせ', summary: '参加を募ります。', points: ['開催日'], support: 'Advisor'},
       T2: {sections, support: 'UserReviewer'},
@@ -193,7 +214,7 @@ test('独立査読と利用者評価は統合の水準から始め、明示指�
     );
     assert.equal(s.status, 'completed');
     const manager = chats.find(c => c.task === 'T4');
-    assert.equal(manager?.model, config.budget === 3000000 ? 'gpt-6.3-astra' : 'gpt-5.4-mini');
+    assert.equal(manager?.model, config.budget === 3000000 ? 'gpt-6.3-astra' : 'gpt-6.2-sol');
     for (const task of ['Q1', 'U1']) {
       const review = chats.find(c => c.task === task);
       assert.equal(review?.model, manager?.model);
@@ -207,8 +228,10 @@ test('独立査読と利用者評価は統合の水準から始め、明示指�
 
 test('複数人の利用者評価は見積もりと同じ候補で行い、計画・統合・執筆の水準を保ちます', async t => {
   for (const [budget, model] of [
-    [1314800, 'gpt-5.4-mini'],
     [1400000, 'gpt-6.2-sol'],
+    [1425699, 'gpt-6.2-sol'],
+    [1425700, 'gpt-6.2-sol'],
+    [1550000, 'gpt-6.2-sol'],
     [3000000, 'gpt-6.3-astra']
   ] as const) {
     const {provider, chats} = await fakeProvider();
@@ -229,7 +252,8 @@ test('複数人の利用者評価は見積もりと同じ候補で行い、計�
     const preview = r.preview(opts);
     assert.equal(preview.budgetEstimate?.userReview?.count, 2);
     assert.equal(preview.budgetEstimate?.userReview?.model, model);
-    assert.equal(preview.officers?.find(o => o.role === 'Reporter')?.document, true);
+    const document = budget >= 1425700;
+    assert.equal(!!preview.officers?.find(o => o.role === 'Reporter')?.document, document);
     const s = await r.wait(r.start(opts));
     assert.equal(s.status, 'completed');
     for (const task of ['U1', 'U2', 'T1', 'T4', 'REPORTER']) {
@@ -237,7 +261,10 @@ test('複数人の利用者評価は見積もりと同じ候補で行い、計�
       assert.equal(call?.model, task.startsWith('U') ? model : 'gpt-6.3-astra');
       assert.equal(call?.effort, 'high');
     }
-    assert.ok(chats.some(c => c.task === 'REPORTER' && c.schema.properties.document));
+    assert.equal(
+      chats.some(c => c.task === 'REPORTER' && c.schema.properties.document),
+      document
+    );
     assert.ok(s.cost <= budget && !s.reserved);
   }
 });

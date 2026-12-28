@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {syntheticModels} from '../fixtures/synthetic-models.ts';
 import type {TestContext} from 'node:test';
 import test from 'node:test';
 import {auditEstimate} from '../../src/agents/audit.ts';
@@ -14,6 +15,7 @@ import {fakeProvider} from '../fixtures/research-fixture.ts';
 const mission = 'タスク管理ツールを作成。追加の査読は不要です。';
 const runner = async () => [{name: '保存', target: 'T3', ok: true}];
 async function create(t: TestContext) {
+  syntheticModels(t, 'fast', 'deep', 'low-quality');
   const models = [
     {id: 'fast', quality: 3, input: 1, output: 2, efforts: ['none']},
     {id: 'deep', quality: 3, input: 4, output: 8, efforts: ['low']},
@@ -132,6 +134,7 @@ test('予算超過を予測すると必要品質を保って再配分し、指�
 test('修正時に査読も再見積もりし、統合と全試験を予約できたときだけ必要な担当を再配分します', async t => {
   // The reviewer's bounded evidence makes the input-heavy model expensive
   // to reserve, despite its lower estimate for typical short requests.
+  syntheticModels(t, 'worker', 'wide', 'lean');
   const models = [
     {id: 'worker', quality: 3, input: 1, output: 2, skills: ['writing', 'coding', 'extraction']},
     {id: 'wide', quality: 3, input: 5, output: 1, skills: ['reasoning']},
@@ -195,6 +198,7 @@ test('修正時に査読も再見積もりし、統合と全試験を予約で�
 });
 
 test('合格後の改善も再配分で予算に収め、費用が足りなければ元の割当と成果を維持します', async t => {
+  syntheticModels(t, 'wide', 'lean');
   const models = [
     {id: 'wide', quality: 3, input: 4, output: 8, efforts: ['none']},
     {id: 'lean', quality: 3, input: 1, output: 2, efforts: ['low']}
@@ -430,7 +434,7 @@ test('初回の未達で助言を求めます。閾値を上げた場合と、�
 test('先の査読を精算した余力で追加評価を再判定し、修正分と上限を守ります', async () => {
   // Find the boundary after Q1 settles using this model's current prompt
   // sizes. A one-unit shortfall should defer U1 until after verification.
-  const probe = await policyRun({recheckAfterSettlement: true}, {budget: 100000}, (await fakeProvider()).provider);
+  const probe = await policyRun({recheckAfterSettlement: true}, {budget: 300000}, (await fakeProvider()).provider);
   const threshold = expectValue(
     probe.events.find(e => e.review?.request.role === 'UserReviewer')?.review?.audit?.forecast
   );
@@ -474,9 +478,9 @@ test('先の査読を精算した余力で追加評価を再判定し、修正�
 
 test('修正後に予算が残る場合だけ初回に見送った利用者評価を追加し、再検査まで精算します', async () => {
   for (const [recheckAfterSettlement, budget, expected] of [
-    [true, 90000, true],
-    [false, 90000, false],
-    [true, 60000, true]
+    [true, 225000, true],
+    [false, 225000, false],
+    [true, 150000, true]
   ] as const) {
     const {provider, chats} = await fakeProvider();
     let count = 0;
@@ -535,7 +539,7 @@ test('十分な予算では設計の助言、独立査読、利用者の異な�
   const {provider} = await fakeProvider();
   const r = new Runtime({dir: ':memory:', provider});
   t.after(() => r.close());
-  const s = await r.wait(r.start({budget: 1000000}));
+  const s = await r.wait(r.start({budget: 3000000}));
   assert.equal(s.status, 'completed');
   assert.ok(s.report);
   assert.deepEqual(s.report.manager.joined, ['Advisor', 'Reviewer', 'UserReviewer']);

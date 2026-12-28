@@ -13,7 +13,7 @@ globalThis.fetch = async (url, init) => {
   assert.ok(init && typeof url === 'string');
   assert.equal(new Headers(init.headers).get('authorization'), 'Bearer cli-fixture');
   assert.equal(new URL(url).origin, 'https://api.openai.com');
-  if (url.endsWith('/models')) return Response.json({data: [{id: 'gpt-5.4-mini'}]});
+  if (url.endsWith('/models')) return Response.json({data: [{id: 'gpt-6.2-sol'}]});
   const {task} = generationRequest(init);
   appendFileSync('calls.txt', task + '\n');
   return generationReply(url, replies[task] ?? {note: '確認しました。'}, 100, 20);

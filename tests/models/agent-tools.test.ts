@@ -1,5 +1,6 @@
 import {Agent, Runner} from '@openai/agents-core';
 import assert from 'node:assert/strict';
+import {syntheticModels} from '../fixtures/synthetic-models.ts';
 import type {TestContext} from 'node:test';
 import test from 'node:test';
 import {agentJournal} from '../../src/agents/agent-journal.ts';
@@ -96,7 +97,7 @@ test('Web 調査の判定と生成は個体別の SDK Agent を通り、Single �
     const complete = t.mock.method(provider, 'complete');
     const r = new Runtime({dir: ':memory:', provider});
     t.after(() => r.close());
-    const s = await r.wait(r.start({mission, strategy, budget: 200000, iterations: 1}));
+    const s = await r.wait(r.start({mission, strategy, budget: 500000, iterations: 1}));
     assert.equal(s.status, 'completed');
     const actors = runner.mock.calls.map(c => c.arguments[0]);
     assert.equal(new Set(actors).size, ids.length);
@@ -184,7 +185,16 @@ test('指定予算と利用可能モデルを守り、再配分後も同じ Work
   };
   const r = new Runtime({dir: ':memory:', provider});
   t.after(() => r.close());
-  const config = {mission: forecast, budget: 1e6, seconds: 600, languageRoles: true, attachments: pairs()};
+  const config = {mission: forecast, budget: 1.5e6, seconds: 600, languageRoles: true, attachments: pairs()};
+  // Even when 1/72 of a dollar cannot fund a high-effort assessment,
+  // the complete quote must keep the qualified tier and reserve its cost.
+  const small = r.preview({...config, budget: 1e6});
+  for (const role of ['Verifier', 'Observer', 'Reporter']) {
+    const quote = expectValue(small.officers?.find(o => o.role === role));
+    assert.ok(quote.ceiling > small.config.budget / taxonomy.roles.Observer.budget.targetTrials);
+    assert.equal(quote.calls.at(-1)?.model, 'gpt-6.2-sol');
+    assert.equal(quote.calls.at(-1)?.effort, 'high');
+  }
   const s = await r.wait(r.start(config));
   assert.equal(s.status, 'completed');
   const {events} = r.read(s.id);
@@ -195,14 +205,14 @@ test('指定予算と利用可能モデルを守り、再配分後も同じ Work
   assert.equal(s.plan.tasks.find(t => t.id === 'T1')?.model, 'gpt-6.3-astra');
   for (const id of ['Q1', 'U1']) {
     const review = expectValue(s.plan.tasks.find(t => t.id === id));
-    assert.equal(review.model, 'gpt-5.4-mini');
+    assert.equal(review.model, 'gpt-6.2-sol');
     assert.equal(review.effort, 'high');
   }
   assert.ok(trainer.focus?.includes(taxonomy.routing[trainer.cap].focus));
   assert.match(expectValue(trainer.focus), /計算結果の限界/);
   assert.equal(calls[0].model, preferred[0]);
   assert.ok(calls.some(e => e.model === preferred[1]));
-  assert.ok(calls.some(e => !preferred.includes(expectValue(e.model))));
+  assert.ok(calls.every(e => preferred.includes(expectValue(e.model))));
   assert.equal(new Set(calls.map(e => e.instance)).size, 1);
   assert.ok(events.some(e => e.type === 'model_call' && e.task === 'W2'));
   assert.equal(
@@ -214,14 +224,14 @@ test('指定予算と利用可能モデルを守り、再配分後も同じ Work
   assert.equal(events.filter(e => e.type === 'experiment_stop').length, 1);
   const m = JSON.parse(r.textFiles(s.id, s.rev, s.iteration)['metrics.json']);
   assert.equal(m.search.stopCode, 'budget');
-  assert.ok(s.cost > 900000 && s.cost <= config.budget);
+  assert.ok(s.cost > 1200000 && s.cost <= config.budget);
   assert.ok(events.some(e => e.intervention?.action === 'compact'));
   assert.equal(proposedLimits[0], 5500);
   assert.ok(expectValue(proposedLimits.at(-1)) < 5500);
   assert.ok(proposedLimits.every(n => n >= 4400));
   for (const role of ['Observer', 'Reporter']) {
     const spec = expectValue(s.plan.officers?.find(o => o.role === role));
-    assert.ok(spec.ceiling <= config.budget / taxonomy.roles.Observer.budget.targetTrials);
+    assert.equal(spec.calls.at(-1)?.model, 'gpt-6.2-sol');
     assert.equal(spec.calls.at(-1)?.effort, 'high');
     assert.equal(spec.calls[0].api, 'decisions');
     assert.ok(s.officerNotes?.[role] && !s.officerNotes[role].skipped);
@@ -234,16 +244,18 @@ test('指定予算と利用可能モデルを守り、再配分後も同じ Work
     ...provider.catalog,
     models: openAIModels.filter(m => !preferred.includes(m.id))
   });
-  assert.ok(!preferred.includes(expectValue(unpinned.tasks.find(t => t.id === 'T2')?.model)));
+  assert.equal(unpinned.tasks.find(t => t.id === 'T2')?.model, null);
+  assert.ok(unpinned.issues.some(issue => issue.includes('T2 に適合するモデルがありません')));
   const pinned = plan(
-    {mission: '検証標本のF1>0.9を目指してください。', budget: 1e6, model: 'gpt-5.4-mini'},
+    {mission: '検証標本のF1>0.9を目指してください。', budget: 1e6, model: 'gpt-6.2-sol'},
     taxonomy.agents,
     provider.catalog
   );
-  assert.equal(expectValue(pinned.tasks.find(t => t.id === 'T2')).model, 'gpt-5.4-mini');
+  assert.equal(expectValue(pinned.tasks.find(t => t.id === 'T2')).model, 'gpt-6.2-sol');
 });
 
 test('生成担当だけで足りなければ未着手の査読と統合も再見積もりし、収まる場合だけ変更します', async t => {
+  syntheticModels(t, 'wide', 'lean');
   for (const [scale, expected] of [
     [1, false],
     [1.09, true]

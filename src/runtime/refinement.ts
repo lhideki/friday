@@ -11,6 +11,7 @@ import type {
   Task
 } from '../contracts/index.ts';
 import type {Runtime} from './runtime.ts';
+import {hasLegacyAssignment} from '../fleet/taxonomy.ts';
 import {money} from '../shared/metrics.ts';
 import {qualityRatings} from '../tools/verification/experience.ts';
 import type {OptionalFunding} from './funding.ts';
@@ -209,6 +210,10 @@ export function startRefinement(runtime: Runtime, s: Run, attachments: Attachmen
   }
   if ('stop' in candidate && candidate.stop !== undefined) {
     s.qualityStop = candidate.stop;
+    return false;
+  }
+  if (hasLegacyAssignment(s.plan)) {
+    s.qualityStop = '現在の生成候補にないモデルを使ったため、追加の改善を見送りました。';
     return false;
   }
   const {proposal, offer, previous} = selectOffer(runtime, s, attachments, candidate);

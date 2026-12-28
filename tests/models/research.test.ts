@@ -151,7 +151,7 @@ test('Web 検索の実行契約、並列の個体別成果物、検索料、出�
   assert.equal(searches.length, 3);
   assert.equal(chats.length, 0);
   for (const body of searches) {
-    assert.equal(body.model, 'gpt-5.4-mini');
+    assert.equal(body.model, 'gpt-6.2-sol');
     assert.equal(body.max_tool_calls, 1);
     assert.equal(body.parallel_tool_calls, false);
     assert.equal(body.tool_choice, 'required');
