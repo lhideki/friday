@@ -33,7 +33,7 @@ export function requiresReload(mission: string) {
   const japanese =
     /(?:再読(?:み)?込(?:み|んで|む)?|リロード)(?:(?:時|後|した後|の後)(?:も|に|は|、)|(?:して)?も)、?[^。!?！？、,;\n]{0,40}?(?:(?:保持|維持|復元)(?!ボタン|データ|先)|保存(?=する|して|され)|引き継|残(?:る|す|して)|消えない)/g;
   const english =
-    /\b(?:persist\w*|retain\w*|preserve\w*|keep|survive\w*)\b[^.!?;\n]{0,60}?\b(?:across|after|through|on)\b.{0,24}?\b(?:reload|refresh)\w*\b/gi;
+    /\b(?:persist\w*|retain\w*|preserv(?:e[sd]?|ing)|keep(?:s|ing)?|surviv(?:e[sd]?|ing))\b[^.!?;\n]{0,60}?\b(?:across|after|through|on)\b[^.!?;\n]{0,24}?\b(?:reload|refresh)\w*\b/gi;
   // Negation must apply to the requested operation. Independent limits on
   // searches, sharing or extra reviews often occur in the same sentence.
   for (const match of instruction.matchAll(japanese)) {
@@ -51,10 +51,16 @@ export function requiresReload(mission: string) {
   }
   for (const match of instruction.matchAll(english)) {
     const before = instruction.slice(Math.max(0, match.index - 48), match.index);
+    const after = instruction.slice(match.index + match[0].length).trimStart();
     if (
-      !/\b(?:not|without|never|no|avoid|unless|\w+n['’]t)\s+(?:(?:to|ever|need|automatically)\s+){0,2}$/i.test(before)
+      /\b(?:not|without|never|no|avoid|unless|\w+n['’]t)\s+(?:(?:to|ever|need|automatically)\s+){0,2}$/i.test(before) ||
+      /^(?:is|are|will be|should be|must be)\s+(?:optional|unnecessary|forbidden|prohibited)\b/i.test(after) ||
+      /^(?:(?:is|are)(?:\s+not|n['’]t)|(?:will|should|must) not be)\s+(?:required|needed|necessary|mandatory|allowed|permitted|a requirement)\b/i.test(
+        after
+      )
     )
-      return true;
+      continue;
+    return true;
   }
   return false;
 }

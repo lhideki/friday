@@ -22,6 +22,11 @@ test('保存先の指定、否定、引用、資料と再読み込み後の保�
     '外部送信はしないで再読み込み後も設定を維持してください。',
     'Keep the count after reload without sending data to a server.',
     'Do not send any data, but keep the count after reload.',
+    'Retaining the count after reload is required. Sharing it is not required.',
+    'Retaining values across reloads is not optional.',
+    'Keeping the count after reload is mandatory.',
+    'Preserving the count across page reloads is required.',
+    'Retaining the text after reload is optional, but retain the count after reload.',
     'Keep the values across page reloads.'
   ])
     assert.ok(requiresReload(text), text);
@@ -34,12 +39,33 @@ test('保存先の指定、否定、引用、資料と再読み込み後の保�
     'リロード時に初期状態へ復元してください。',
     '再読み込み後に復元ボタンを表示してください。',
     "Don't keep settings after reload.",
+    "Retaining the count across page reloads isn't necessary.",
+    'Persistence on refresh is optional.',
+    'Keeping the count after reload is unnecessary.',
+    'Preserving the value across page reloads is not needed.',
+    'Retaining the count after reload is not required; reset it to zero instead.',
     '再読み込み時に保存ボタンを表示します。',
     '「リロードしても設定を維持」を表示します。',
     '一文を表示します。\n原文：再読み込み後も保持してください。',
     'Do not retain settings after reload.'
   ])
     assert.ok(!requiresReload(text), text);
+});
+
+test('英語で保持を不要と明記したアプリのリセットを修正対象にしません', async t => {
+  const mission = 'Create a counter app. Retaining the count after reload is not required; reset it to zero instead.';
+  const [click, reload, check] = original.steps;
+  const requirement = 'Reset the count on reload';
+  const T1 = {...counter.T1, contract: requirement, requirements: [requirement]};
+  const T3 = {criteria: [{requirement, steps: [click, check, reload, {...check, value: '0'}]}]};
+  const {provider, chats} = await fakeProvider(undefined, {T1, T2: broken, T3});
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(r.start({...options, mission, iterations: 1}));
+  assert.equal(s.status, 'completed', JSON.stringify(s.reports.filter(c => !c.ok)));
+  assert.ok(s.reports.some(c => c.name === requirement && c.stepsPassed === 4));
+  assert.equal(chats.filter(c => c.task === 'REPORTER').length, 1);
+  assert.equal(s.reserved, 0);
 });
 
 test('操作と再読み込みと結果確認が同じ状態で行われる試験を求めます', () => {
