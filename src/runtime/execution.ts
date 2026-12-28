@@ -24,7 +24,7 @@ import {orderAssignments} from '../planning/assignments.ts';
 import {isWriting} from '../planning/deliverables.ts';
 import {canJoin} from '../shared/roles.ts';
 import {finishWorker} from '../fleet/worker-team.ts';
-import {textChecks} from '../tools/verification/text.ts';
+import {ordinaryProse, textChecks} from '../tools/verification/text.ts';
 import {prepareWriting} from '../workflows/writing.ts';
 import {infer, rejectedTool} from './inference.ts';
 import {queueSupport, reviewChecks, supportFor, supportReport, toolNote} from './participation.ts';
@@ -89,20 +89,27 @@ export async function execute(
           target: 'T2'
         });
     } else if (isWriting(t.workflow)) {
-      const measureCoverage =
-        s.plan.config.adaptive &&
+      const canReview =
         s.plan.catalog.live &&
         s.briefing.budgetPolicy.reviews.includes('Reviewer') &&
         !s.plan.features.skipReviews?.includes('Reviewer');
+      // These three checks only inspect the final text. A change in the
+      // quoted model cost must not turn them off or enable paid extensions.
+      const checkProse =
+        extended ||
+        (canReview &&
+          s.plan.config.mode === 'fleet' &&
+          s.briefing.budgetPolicy.extendedAtMultiple > 0 &&
+          ordinaryProse(s.plan.delivery, s.plan.config.mission));
       reports.push(
         ...textChecks(
           files,
           s.plan.config.mission,
           runtime.inputs(s.id),
           s.plan.delivery,
-          extended,
+          checkProse,
           policy,
-          measureCoverage
+          s.plan.config.adaptive && canReview
         )
       );
     } else if (t.workflow === 'artifact') {

@@ -55,12 +55,34 @@ function coverage(files: Files, mission: string, attachments: Attachment[], answ
   return {items: [...targets.values()], unsupported: [...used].filter(v => !facts.has(v)).length};
 }
 
+// A deliberately unfinished form, repeated heading or verbatim extract is
+// not a drafting defect. Do not widen checks on these or on file contracts.
+export function ordinaryProse(delivery: Delivery, mission: string) {
+  if (
+    delivery.file ||
+    delivery.previewOnly ||
+    delivery.convert ||
+    !['general', 'document'].includes(delivery.kind) ||
+    ['code', 'translate', 'extract', 'convert'].includes(delivery.purpose ?? '')
+  )
+    return false;
+  const {instruction, directive} = missionParts(mission);
+  if (/原文のまま|逐語|\bverbatim\b/i.test(instruction)) return false;
+  // Match instructions to produce these forms, not a ban on using one.
+  const form = /(?:テンプレート|ひな形|雛形)を(?:(?:作成|用意|出力)し(?:て|、)|作って|示して)/;
+  const repeat = /(?:同じ|同一の)見出しを(?:使って|繰り返して)|見出しを(?:すべて)?(?:同一|同じ)にして/;
+  const request =
+    /(?:^|[.!?\n]\s*)(?:please )?(?:(?:create|write|provide) (?:a |the )?template|repeat the same heading)\b/i;
+  const literal = /[「"“](?:\{\{[^}]+\}\}|\[要記入\]|\uFFFD)[」"”]を(?:含めて|記載して|明記して)/;
+  return !form.test(instruction) && !repeat.test(instruction) && !request.test(instruction) && !literal.test(directive);
+}
+
 export function textChecks(
   files: Files,
   mission: string,
   attachments: Attachment[],
   delivery: Delivery,
-  extended = false,
+  checkProse = false,
   policy?: FuzzyPolicy,
   measureCoverage = false
 ): Check[] {
@@ -111,7 +133,7 @@ export function textChecks(
     findings.points.some(p => p.trim()),
     'T3'
   );
-  if (extended) {
+  if (checkProse) {
     check(
       '見出しの重複がありません',
       new Set(answer.sections.map(s => s.heading.trim())).size === answer.sections.length
