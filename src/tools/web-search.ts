@@ -116,22 +116,29 @@ export async function searchWeb(
   });
   if (!response.ok) throw await httpFailure(response, 'responses', model);
   const {output: raw, usage, status} = await responseBody(response, onTrace);
-  const output: SearchOutput[] = raw ?? [];
+  // An explicit empty list confirms zero calls. Missing or untyped items
+  // cannot establish how many searches were billed.
+  if (!Array.isArray(raw) || raw.some(item => typeof item?.type !== 'string' || !item.type.trim()))
+    throw Error('検索の使用量不明');
+  const output: SearchOutput[] = raw;
   // A web_search_call can also describe opening a page or finding text.
   // Count searches separately, retaining an upper estimate for unknown
   // actions. An extra successful search never qualifies as a single one.
-  const calls = (output ?? []).filter(item => item.type === 'web_search_call');
+  const calls = output.filter(item => item.type === 'web_search_call');
   const actions = {search: 0, open_page: 0, find_in_page: 0, unknown: 0, incomplete: 0};
   for (const call of calls) {
     const type = call.action?.type;
     actions[type === 'search' || type === 'open_page' || type === 'find_in_page' ? type : 'unknown']++;
     if (call.status !== 'completed') actions.incomplete++;
   }
-  const contents = (output ?? [])
+  // Malformed citations invalidate the result, not an independent meter.
+  const contents = output
     .filter(item => item.type === 'message')
-    .flatMap(m => m.content ?? [])
-    .filter(c => c.type === 'output_text');
-  const content = contents.findLast(c => c.annotations?.some(a => a.type === 'url_citation')) ?? contents.at(-1);
+    .flatMap(m => (Array.isArray(m.content) ? m.content : []))
+    .filter(c => c?.type === 'output_text');
+  const content =
+    contents.findLast(c => Array.isArray(c.annotations) && c.annotations.some(a => a?.type === 'url_citation')) ??
+    contents.at(-1);
   const searchCalls = actions.search + actions.unknown;
   const searched =
     status === 'completed' &&
@@ -147,7 +154,8 @@ export async function searchWeb(
     input: usage?.input_tokens,
     output: usage?.output_tokens,
     reasoningTokens: usage?.output_tokens_details?.reasoning_tokens,
-    cached: usage?.input_tokens_details?.cached_tokens ?? 0
+    cached: usage?.input_tokens_details?.cached_tokens ?? 0,
+    write: usage?.input_tokens_details?.cache_write_tokens ?? usage?.input_tokens_details?.cache_creation_tokens ?? 0
   };
 }
 
