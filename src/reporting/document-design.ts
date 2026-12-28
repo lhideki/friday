@@ -2,6 +2,15 @@ import type {Answer, Artifacts, Research, Run} from '../contracts/index.ts';
 import type {AuthoredDocument, DocumentSection} from '../contracts/reports.ts';
 import {line} from '../models/language.ts';
 import {answerLayout} from '../shared/report-layout.ts';
+import {
+  attributed,
+  calculate,
+  chartUnit,
+  directClaims,
+  factsFor,
+  rateClaim,
+  type VerifiedCalculation
+} from './measurement-evidence.ts';
 
 export interface DocumentEvidence {
   id: string;
@@ -124,24 +133,72 @@ function supportedBy(sources: string[], evidence: DocumentEvidence[]) {
 export function parseDocument(value: unknown, evidence: DocumentEvidence[]): AuthoredDocument | undefined {
   if (typeof value !== 'string' || value.length > 10000 || !evidence.length) return;
   try {
-    const data = JSON.parse(value);
+    const draft = prepareDocument(value, evidence);
+    if (!draft) return;
+    const checked = validateSections(draft, evidence);
+    return checked && {title: draft.title, summary: draft.summary, sections: checked.sections};
+  } catch {
+    return;
+  }
+}
+
+// Verify each operation against only the supplied excerpts, independent of
+// section order. Computed results can be restated in the title or summary.
+function prepareDocument(value: string, evidence: DocumentEvidence[]) {
+  const data = JSON.parse(value);
+  if (
+    !safeText(data.title, 120) ||
+    !safeText(data.summary, 600) ||
+    !Array.isArray(data.sections) ||
+    !data.sections.length ||
+    data.sections.length > 8
+  )
+    return;
+  const parts = [];
+  const results: VerifiedCalculation[] = [];
+  for (const proposed of data.sections) {
     if (
-      !safeText(data.title, 120) ||
-      !safeText(data.summary, 600) ||
-      !Array.isArray(data.sections) ||
-      !data.sections.length ||
-      data.sections.length > 8
+      !safeText(proposed.heading, 100) ||
+      !strings(proposed.sources, 6, 32) ||
+      !proposed.sources.every((id: string) => evidence.some(e => e.id === id))
     )
       return;
+    const selected = evidence.filter(e => proposed.sources.includes(e.id));
+    const facts = factsFor(selected);
+    if (!attributed(proposed.heading, facts)) return;
+    let section = proposed;
+    if (proposed.kind === 'text') {
+      if (!safeText(proposed.body, 1000)) return;
+      if (rateClaim(proposed.body, facts)) section = {...proposed, kind: 'calculation'};
+      else if (!attributed(proposed.body, facts, [proposed.heading])) return;
+    }
+    let proof;
+    if (section.kind === 'calculation') {
+      if (!safeText(section.body, 500)) return;
+      proof = calculate(proposed, selected, facts);
+      if (!proof || !safeText(proof.text, 1000)) return;
+      results.push(proof);
+    }
+    parts.push({section, facts, proof});
+  }
+  return {title: data.title, summary: data.summary, parts, results};
+}
+
+function validateSections(draft: NonNullable<ReturnType<typeof prepareDocument>>, evidence: DocumentEvidence[]) {
+  const data = {title: directClaims(draft.title, draft.results), summary: directClaims(draft.summary, draft.results)};
+  const references = new Set(draft.parts.flatMap(p => p.section.sources));
+  const all = factsFor(evidence.filter(e => references.has(e.id)));
+  if (attributed(data.title, all) && attributed(data.summary, all)) {
     const sections: DocumentSection[] = [];
     const assets = new Set<string>();
-    for (const section of data.sections) {
-      if (
-        !safeText(section.heading, 100) ||
-        !strings(section.sources, 6, 32) ||
-        !section.sources.every((id: string) => evidence.some(e => e.id === id))
-      )
-        return;
+    for (const {section, facts, proof} of draft.parts) {
+      if (section.kind === 'list' || section.kind === 'flow') {
+        if (
+          !strings(section.items, 8, 250) ||
+          !section.items.every((item: string) => attributed(item, facts, [section.heading]))
+        )
+          return;
+      }
       const base = {heading: section.heading, sources: [...new Set<string>(section.sources)]};
       const supported = supportedBy(base.sources, evidence);
       if (!supported(base.heading)) return;
@@ -176,6 +233,15 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
             )
           )
             return;
+          if (!section.columns.every((column: string) => attributed(column, facts))) return;
+          for (const row of section.rows) {
+            if (
+              !row.every((cell: string, i: number) =>
+                attributed(cell, facts, [row[0], section.columns[i]], i ? row[0] : undefined)
+              )
+            )
+              return;
+          }
           sections.push({...base, kind: 'table', columns: section.columns, rows: section.rows});
           break;
         case 'chart': {
@@ -199,8 +265,9 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
               !/^\d{1,12}(?:\.\d{1,6})?$/.test(item.value) ||
               !safeText(item.quote, 200) ||
               !origin?.excerpt?.includes(item.quote) ||
+              !attributed(item.quote, factsFor([origin]), [item.name], item.name) ||
               !item.quote.includes(item.name) ||
-              !item.quote.includes(section.unit) ||
+              !chartUnit(item.quote, item.value, section.unit, origin.excerpt) ||
               JSON.stringify(
                 item.quote
                   .replace(item.name, '')
@@ -214,6 +281,11 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
           }
           if (!items.some(i => i.value > 0)) return;
           sections.push({...base, kind: 'chart', unit: section.unit, items});
+          break;
+        }
+        case 'calculation': {
+          if (!proof) return;
+          sections.push({...base, kind: 'text', body: proof.text});
           break;
         }
         case 'asset': {
@@ -233,7 +305,6 @@ export function parseDocument(value: unknown, evidence: DocumentEvidence[]): Aut
     );
     if (!cited(data.title) || !cited(data.summary)) return;
     return {title: data.title, summary: data.summary, sections};
-  } catch {
-    return;
   }
+  return;
 }

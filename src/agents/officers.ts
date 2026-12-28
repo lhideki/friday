@@ -19,6 +19,7 @@ import {improvements, qualityRatings} from '../tools/verification/experience.ts'
 import {routerQuote} from './router.ts';
 import {nextOpportunity, unmet} from './improvements.ts';
 import {documentEvidence, parseDocument, type DocumentEvidence} from '../reporting/document-design.ts';
+import {attributed, factsFor} from '../reporting/measurement-evidence.ts';
 
 interface OfficerContext {
   mission: string;
@@ -62,15 +63,14 @@ const profiles: Record<string, LanguageProfile> = {
     task: 'REPORTER',
     skill: 'writing',
     instruction:
-      '命題と成果の根拠から読み手が何を理解・判断・実行できるべきかを考え、報告書そのものを設計・執筆してください。' +
-      'note は監査と次の確認事項の短い総括です。document は JSON 文字列で、title、summary、sections を持ちます。' +
-      '各 section は heading、sources (提供された deliverables の id の配列)、kind を持ちます。' +
-      'kind は text (body)、list (items)、flow (順序に意味のある steps を items に)、table (columns と rows、定性的比較や対応関係)、asset (asset に提供された id) のいずれかです。' +
-      '表は text の body に Markdown を埋め込まず、table の columns と rows に分けます。本文は段落として記述します。' +
-      '同じ単位と条件で比較できる実測値が資料に明記されている場合だけ chart (unit と items、各 item は name、value: 資料と同じ十進数の文字列、source: id、quote: 名称・単一の値・単位を含む原文の連続部分) も選べます。換算や推定、定性的な評価の数値化はしないでください。' +
-      '読み手と目的に合わせて要点、順序、情報量、表や流れ図、既存の画像・数値グラフの使用を選択してください。' +
-      '根拠が不足する場合は明記し、裏付けのない数値・因果・出典・URL・画像を作らないでください。無意味な図表や監査数値の重複を避け、最大8節とします。' +
-      '資料がない、または報告書の根拠が弱い場合は document を空文字にしてください。文書の検査合格は事実の独立検証を意味しません。',
+      '命題と根拠から読み手が理解・判断・実行できるよう、報告書を設計・執筆してください。' +
+      'note は監査と次の確認事項の短い総括です。document は title、summary、sections を持つ JSON 文字列です。' +
+      '各節は heading、sources (提供された deliverables の id 配列)、kind を持ち、最大8節とします。' +
+      'kind は text (body は段落)、list (items)、flow (items は順序のある手順)、table (columns と rows、Markdown表は不可)、asset (asset に提供された id) から選べます。' +
+      '引用は資料の対象・値・単位を保ちます。計算には calculation (op は同単位の +、- または単位あたりの /、inputs は対象・値・単位を含む原文2箇所の配列、body は結果と単位のみ、丸める場合は約を付ける) を使い、推定なら assumption に前提を明記します。前提に新しい数値を持ち込まないでください。' +
+      '同単位・同条件の実測値に限り chart (unit と items、各 item は name、value: 資料と同じ十進数の文字列、source: id、quote: 名称・単一の値・単位を含む原文の連続部分) を使えます。グラフでは換算・推定・定性的評価の数値化は禁止です。' +
+      '目的に応じて順序・情報量・図表を選び、無意味な図表や監査数値の重複を避けます。根拠の不足を明記し、裏付けのない数値・因果・出典・URL・画像を作らないでください。' +
+      '資料がない、または根拠が弱い場合は document を空文字にします。検査合格は事実の独立検証を意味しません。',
     properties: {note: {type: 'string'}, document: {type: 'string'}}
   }
 };
@@ -285,6 +285,10 @@ export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
     if (role === 'Observer' && data.priority !== 'default' && !priority) throw Error('候補外の改善です。');
     const model = job.calls.at(-1)?.model;
     const document = role === 'Reporter' ? parseDocument(data.document, context.deliverables ?? []) : undefined;
+    // The opinion is also exported and recorded as an event even if the
+    // document fails. A compact report has no excerpts to support a claim.
+    if (role === 'Reporter' && !attributed(note, factsFor(context.deliverables ?? [])))
+      note = '数量は元の記録を確認してください。';
     if (role === 'Reporter' && spec.document && !document)
       note = line(note + ' 報告書の構成を確認できないため、検証済みの記録から報告書を作成します。', 400);
     notes[role] = {role, model, rev: s.rev, iteration: s.iteration, note, priority, ...(document ? {document} : {})};
