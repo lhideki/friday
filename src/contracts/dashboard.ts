@@ -34,4 +34,7 @@ export interface LiveTrace {
   kind: TraceKind;
   text: string;
 }
-export type RunUpdate = ((Snapshot & {unchanged?: false}) | {unchanged: true}) & {trace?: LiveTrace[]};
+export type RunUpdate = ((Snapshot & {unchanged?: false}) | {unchanged: true}) & {
+  trace?: LiveTrace[];
+  settling?: boolean;
+};

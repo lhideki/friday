@@ -42,6 +42,8 @@ export class Runtime {
   readonly store: RunStore;
   readonly active = new Map<string, Run>();
   readonly aborters = new Map<string, AbortController>();
+  // A question can span several batches or be sent while the run is paused.
+  readonly questionAborters = new Map<string, AbortController>();
   readonly agents = new AgentFleet();
   readonly traces = new LiveTraceBuffer();
   liveTrace = false;
@@ -259,8 +261,11 @@ export class Runtime {
         this.agents.release(s.id);
       });
   }
+  settling(id: string) {
+    return this.active.get(id)?.status === 'cancelled' || !!this.questionAborters.get(id)?.signal.aborted;
+  }
   async wait(id: string) {
-    while (this.active.has(id)) await sleep(20);
+    while (this.active.has(id) || this.settling(id)) await sleep(20);
     return this.state(id);
   }
   control(id: string, action: string, message = '', target = 'fleet', approval?: Partial<ResumeReview>) {
@@ -364,7 +369,10 @@ export class Runtime {
           : '実行を中止し、未完了の作業を保持します。',
       {actor: 'user', target, remaining: s.plan.tasks.filter(t => !s.done.includes(t.id)).map(t => t.id)}
     );
-    if (action === 'cancel') this.aborters.get(id)?.abort();
+    if (action === 'cancel') {
+      this.aborters.get(id)?.abort();
+      this.questionAborters.get(id)?.abort();
+    }
   }
   close() {
     this.traces.clear();
@@ -473,7 +481,8 @@ export class Runtime {
       const row = (byApi[meta.api] ??= {count: 0, input: 0, output: 0, cost: 0});
       row.count++;
       for (const k of ['input', 'output', 'cost'] as const) row[k] += usage[k];
-      this.record(s, 'usage', usage.assessment?.text ?? '生成の使用量を計上しました。', {...meta, ...usage});
+      const label = meta.purpose === 'decision' ? '判定' : '生成';
+      this.record(s, 'usage', usage.assessment?.text ?? label + 'の使用量を計上しました。', {...meta, ...usage});
     }
   }
 }

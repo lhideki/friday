@@ -54,7 +54,7 @@ export async function loadProvider(readKey = openAIKey.read, request: Send = fet
         })
       });
       if (!result.ok) throw await httpFailure(result, 'chat', model);
-      const {choices, usage} = await chatBody(result, call.onTrace);
+      const {choices, usage} = await chatBody(result, call.onTrace, signal);
       return {
         text: choices?.[0]?.message?.content,
         input: usage?.prompt_tokens,

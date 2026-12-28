@@ -282,17 +282,17 @@ function reset(id: string) {
   $('target').value = 'fleet';
   stream.clear();
 }
-function pollEvents(ms = state?.status === 'paused' ? 1000 : 220) {
+function pollEvents(settling = false, ms = state?.status === 'paused' ? 1000 : 220) {
   clearTimeout(poll);
-  if (!active()) return;
+  if (!active() && !settling) return;
   const token = generation;
   poll = setTimeout(
     () =>
       refresh(true).catch(e => {
         if (token !== generation) return;
-        if (e.status === 404 || !active()) return error(e);
+        if (e.status === 404 || (!active() && !settling)) return error(e);
         stream.disconnected();
-        pollEvents(1000);
+        pollEvents(settling, 1000);
       }),
     ms
   );
@@ -307,7 +307,7 @@ async function refresh(changesOnly = false) {
   if (result.unchanged) {
     if (stream.offline && frame) stream.render(frame, events.slice(0, cursor), selection, follow, events.length);
     else stream.renderTraces(follow, cursor);
-    pollEvents();
+    pollEvents(result.settling);
     return;
   }
   if (result.state.seq < events.length) return;
@@ -315,7 +315,7 @@ async function refresh(changesOnly = false) {
     currentAccount = questionLedgerVersion(questionUsage);
   // A delayed poll must not undo a question response already shown here.
   if (requestedAccount !== currentAccount && receivedAccount === requestedAccount) {
-    pollEvents(0);
+    pollEvents(result.settling, 0);
     return;
   }
   const accountChanged = currentAccount !== receivedAccount;
@@ -346,7 +346,7 @@ async function refresh(changesOnly = false) {
     renderControls();
   }
   stream.renderTraces(follow, cursor);
-  pollEvents();
+  pollEvents(result.settling);
   if (!wasPaused && follow && resumeReview?.manager && !document.querySelector('dialog[open]')) {
     await intervene('fleet');
     $('declineResearch').focus();

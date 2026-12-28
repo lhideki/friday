@@ -195,7 +195,6 @@ export async function runLanguage(
       model: call.model,
       cap: call.ceiling
     };
-    before(meta);
     const start = performance.now();
     let response;
     try {
@@ -209,7 +208,11 @@ export async function runLanguage(
             signal,
             prompt: job.header + (apply ? focus : '') + content
           };
-      response = await agents.invoke(provider, scope, job.role, job.instance, request);
+      response = await agents.invoke(provider, scope, job.role, job.instance, {
+        ...request,
+        beforeSend: () => before(meta),
+        onCancelled: reply => settle(meta, metered(m, call, {}, reply, Math.round(performance.now() - start)))
+      });
     } catch (error) {
       if (
         decision &&
@@ -225,8 +228,9 @@ export async function runLanguage(
       throw error;
     }
     const usage = metered(m, call, {}, response, Math.round(performance.now() - start));
-    if (decision) usage.assessment = interpretDecision(response, call.model);
+    if (decision && !signal.aborted) usage.assessment = interpretDecision(response, call.model);
     settle(meta, usage);
+    signal.throwIfAborted();
     if (usage.cost > call.ceiling) throw Error('使用量が予約額を超えました。');
     if (decision) {
       if (usage.assessment?.status === 'refused') throw Error('判定が拒否されました。');
