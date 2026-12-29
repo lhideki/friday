@@ -1,0 +1,309 @@
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import type {
+  Activity,
+  Choice,
+  Confirmation,
+  LocalProgram,
+  Observation,
+  Operation,
+  OperationEvent,
+  OperationPlan,
+  OperationReceipt,
+  Outcome,
+  ToolKind,
+  Writer
+} from './contract.ts';
+
+const name = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,100}$/);
+const nonnegative = z.number().int().nonnegative();
+const limits = z.strictObject({
+  calls: nonnegative.min(1).max(16),
+  changes: nonnegative.max(6),
+  turns: nonnegative.min(1).max(8)
+});
+const tools = z
+  .array(z.strictObject({name, kind: z.enum(['read', 'change', 'describe'])}))
+  .min(1)
+  .max(128);
+const plan = z.strictObject({reads: nonnegative, changes: nonnegative, required: z.array(name).max(16)});
+const operation = z.strictObject({name, argumentsJson: z.string().max(7000)});
+const choice = z.union([
+  z.strictObject({kind: z.enum(['blocked', 'ready'])}),
+  z.strictObject({kind: z.literal('next'), plan: plan.optional(), actions: z.array(operation).min(1).max(3)})
+]);
+const reply = z.union([
+  z.strictObject({ok: z.literal(false)}),
+  z.strictObject({ok: z.literal(true), data: z.string().max(16000), truncated: z.boolean()})
+]);
+
+// Compare the operation actually dispatched. Object order and whitespace are
+// irrelevant, but array order, types and text are significant.
+function normalize(input: Operation): Operation | undefined {
+  if (Buffer.byteLength(input.argumentsJson) > 7000) return;
+  const visit = (v: unknown, level = 0): unknown => {
+    if (level > 8) throw Error();
+    if (Array.isArray(v)) return v.map(x => visit(x, level + 1));
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(
+        Object.entries(v)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([k, x]) => {
+            if (['__proto__', 'constructor', 'prototype'].includes(k)) throw Error();
+            return [k, visit(x, level + 1)];
+          })
+      );
+    }
+    if (typeof v === 'number' && (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER)) throw Error();
+    return v;
+  };
+  try {
+    const value: unknown = JSON.parse(input.argumentsJson);
+    if (!value || Array.isArray(value) || typeof value !== 'object') return;
+    const argumentsJson = JSON.stringify(visit(value));
+    if (Buffer.byteLength(argumentsJson) > 7000) return;
+    return {name: input.name, argumentsJson};
+  } catch {
+    return;
+  }
+}
+
+function proven(writer: Writer, ticket: string, target: string, call: Operation, from: number, to: number) {
+  try {
+    const proof = writer.lookup(ticket);
+    if (
+      !proof ||
+      proof.committed !== true ||
+      proof.ticket !== ticket ||
+      proof.actor !== writer.principal ||
+      proof.target !== target
+    )
+      return false;
+    if (!Number.isFinite(proof.at) || proof.at < from || proof.at > to) return false;
+    const entry = operation.safeParse(proof.action);
+    const action = entry.success && normalize(entry.data);
+    return !!action && key(action) === key(call);
+  } catch {
+    return false;
+  }
+}
+
+function key(action: Operation) {
+  return JSON.stringify([action.name, action.argumentsJson]);
+}
+export interface OperationResult {
+  receipt: OperationReceipt;
+  // Local only. A caller must not put this in the event journal.
+  events: OperationEvent[];
+}
+export function fulfilled({outcome}: OperationReceipt) {
+  return outcome === 'observed' || outcome === 'confirmed' || outcome === 'already';
+}
+
+// A session is scoped to one approved, disposable local environment. No model
+// API, shell, filesystem or network is accessible through a tool name.
+export async function runOperations(host: LocalProgram, signal: AbortSignal): Promise<OperationResult> {
+  const activity: Activity = {
+    turns: 0,
+    calls: 0,
+    reads: 0,
+    changes: 0,
+    accepted: 0,
+    attributed: 0,
+    confirmed: 0,
+    already: 0,
+    repeated: 0,
+    limited: 0,
+    failures: 0
+  };
+  const events: OperationEvent[] = [];
+  let goal: OperationPlan | undefined;
+  const finish = (outcome: Outcome): OperationResult => ({
+    receipt: {...activity, outcome, requiredChanges: goal?.changes ?? 0, requiredReads: goal?.reads ?? 0},
+    events
+  });
+  const scope = limits.safeParse(host.limits),
+    catalog = tools.safeParse(host.tools);
+  if (!scope.success || !catalog.success) return finish('invalid');
+  const max = scope.data;
+  const allowed = new Map(catalog.data.map(t => [t.name, t.kind]));
+  if (allowed.size !== catalog.data.length) return finish('invalid');
+  const {choose, invoke} = host;
+  const writer = host.writer && {...host.writer};
+  const reads = new Set<string>(),
+    changes = new Set<string>(),
+    used = new Set<string>();
+  const checks: Confirmation[] = [];
+  const pending = () => (goal?.changes ?? 0) - activity.confirmed - activity.already;
+  // Reserve three calls per outstanding change and a final read for each
+  // earlier target that a later change might invalidate.
+  // Once all changes are done, another observation invalidates the
+  // freshness of the last check as well. Hold its read *before* acting.
+  let checkedAt = 0;
+  const rechecks = () => Math.max(0, (goal?.changes ?? 0) - (pending() ? 1 : 0));
+  const available = () => max.calls - activity.calls - 3 * pending() - rechecks();
+  const room = () => available() - Math.max(0, (goal?.reads ?? 0) - activity.reads);
+  function feasible(p: OperationPlan) {
+    if (!p.changes && !p.reads) return false;
+    if (p.changes > max.changes || room() < 0 || Math.ceil(p.reads / 3) + p.changes + 1 > max.turns) return false;
+    const kinds = new Set(allowed.values());
+    if (!kinds.has('read')) return false;
+    if (
+      p.changes &&
+      (!writer?.principal?.trim() ||
+        typeof writer.approve !== 'function' ||
+        typeof writer.lookup !== 'function' ||
+        !kinds.has('change'))
+    )
+      return false;
+    const required = new Set(p.required);
+    if (required.size !== p.required.length || p.required.some(id => !allowed.has(id))) return false;
+    const mutations = p.required.filter(id => allowed.get(id) === 'change').length;
+    const info = p.required.filter(id => allowed.get(id) === 'read').length;
+    const metadata = required.size - info - mutations;
+    return (
+      mutations <= p.changes &&
+      info <= p.reads &&
+      metadata <= room() &&
+      Math.ceil((p.reads + metadata) / 3) + p.changes + 1 <= max.turns
+    );
+  }
+  if (host.plan !== undefined) {
+    const fixed = plan.safeParse(host.plan);
+    if (!fixed.success) return finish('invalid');
+    goal = fixed.data;
+    if (!feasible(goal)) return finish('infeasible');
+  }
+  async function perform(call: Operation, kind: ToolKind, ticket?: string): Promise<Observation> {
+    signal.throwIfAborted();
+    if (activity.calls >= max.calls || allowed.get(call.name) !== kind) throw Error('許可された操作条件を超えました。');
+    activity.calls++;
+    if (kind === 'change') activity.changes++;
+    let result: Observation = {ok: false};
+    try {
+      const response = reply.safeParse(await invoke({...call}, signal, ticket));
+      if (response.success) result = response.data;
+    } catch {
+      // An operation may have taken effect despite a lost reply. Never repeat it.
+    }
+    signal.throwIfAborted();
+    if (!result.ok) activity.failures++;
+    else if (kind === 'change') activity.accepted++;
+    events.push({kind, call, result});
+    return result;
+  }
+  async function test(rule: Confirmation) {
+    const result = await perform(rule.read, 'read');
+    if (!result.ok || result.truncated) return;
+    try {
+      return rule.matches(result.data);
+    } catch {
+      return;
+    }
+  }
+  async function change(call: Operation, grant: Writer): Promise<Outcome | undefined> {
+    const raw = grant.approve({...call});
+    if (!raw || !raw.target?.trim() || !['perform', 'ensure'].includes(raw.mode) || typeof raw.matches !== 'function')
+      return 'denied';
+    const params = operation.safeParse(raw.read);
+    const probe = params.success ? normalize(params.data) : undefined;
+    if (!probe || allowed.get(probe.name) !== 'read') return 'denied';
+    const rule = {...raw, read: probe};
+    changes.add(key(call));
+    checks.push(rule);
+    const before = await test(rule);
+    if (before === true && rule.mode === 'ensure') {
+      activity.already++;
+      return;
+    }
+    if (typeof before !== 'boolean') return 'unknown';
+    const ticket = randomUUID();
+    const from = performance.now();
+    const result = await perform(call, 'change', ticket);
+    const to = performance.now();
+    const found = proven(grant, ticket, rule.target, call, from, to);
+    if (found) activity.attributed++;
+    reads.clear();
+    const after = await test(rule);
+    if (!result.ok) return 'unknown';
+    if (!found) return 'unattributed';
+    if (after !== true) return after === false ? 'different' : 'unknown';
+    activity.confirmed++;
+    return;
+  }
+  let stagnant = 0;
+  while (activity.turns < max.turns) {
+    signal.throwIfAborted();
+    const previous = activity.calls;
+    activity.turns++;
+    const value: Choice = await choose(
+      {
+        ...activity,
+        remaining: max.calls - activity.calls,
+        availableReads: Math.max(0, available()),
+        pendingChanges: pending(),
+        events: structuredClone(events)
+      },
+      signal
+    );
+    signal.throwIfAborted();
+    const parsed = choice.safeParse(value);
+    if (!parsed.success) return finish('invalid');
+    const step = parsed.data;
+    if (step.kind === 'blocked') return finish('blocked');
+    if (step.kind === 'ready') {
+      if (!goal || pending() || activity.reads < goal.reads || goal.required.some(id => !used.has(id)))
+        return finish('incomplete');
+      const stale = checkedAt === activity.calls ? checks.slice(0, -1) : checks;
+      for (const rule of stale) {
+        const valid = await test(rule);
+        if (valid !== true) return finish(valid === false ? 'different' : 'unknown');
+      }
+      return finish(!goal.changes ? 'observed' : activity.confirmed ? 'confirmed' : 'already');
+    }
+    if (step.kind !== 'next' || (goal && step.plan)) return finish('invalid');
+    if (!goal) {
+      if (!step.plan) return finish('invalid');
+      goal = step.plan;
+      if (!feasible(goal)) return finish('infeasible');
+    }
+    if (activity.turns === max.turns) return finish('limit');
+    const batch = step.actions.map(normalize);
+    if (batch.some(x => !x || !allowed.has(x.name))) return finish('denied');
+    if (batch.length > 1 && batch.some(x => x && allowed.get(x.name) === 'change')) return finish('denied');
+    for (const request of batch) {
+      if (!request) return finish('invalid');
+      const kind = allowed.get(request.name)!;
+      const id = key(request);
+      if (kind === 'change') {
+        if (!pending() || !writer || changes.has(id)) return finish('denied');
+        if (activity.reads < goal.reads || goal.required.some(id => allowed.get(id) !== 'change' && !used.has(id)))
+          return finish('incomplete');
+        if (room() < 0 || activity.changes >= max.changes || pending() > max.turns - activity.turns)
+          return finish('limit');
+        const stopped = await change(request, writer);
+        if (stopped) return finish(stopped);
+        checkedAt = activity.calls;
+        used.add(request.name);
+      } else {
+        if (reads.has(id)) {
+          activity.repeated++;
+          continue;
+        }
+        if (available() <= 0 || (kind === 'describe' && room() <= 0) || pending() >= max.turns - activity.turns) {
+          activity.limited++;
+          continue;
+        }
+        reads.add(id);
+        const result = await perform(request, kind);
+        if (result.ok && result.data.trim()) {
+          used.add(request.name);
+          if (kind === 'read') activity.reads++;
+        }
+      }
+    }
+    stagnant = activity.calls === previous ? stagnant + 1 : 0;
+    if (stagnant >= 2) return finish('stalled');
+  }
+  return finish('limit');
+}

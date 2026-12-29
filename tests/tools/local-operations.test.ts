@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type {
+  Choice,
+  LocalProgram,
+  Operation,
+  OperationProof,
+  OperationPlan
+} from '../../src/tools/operations/contract.ts';
+import {fulfilled, runOperations} from '../../src/tools/operations/session.ts';
+
+const op = (name: string, args: object = {}) => ({name, argumentsJson: JSON.stringify(args)});
+const read = op('inspect', {id: 'a'});
+const write = op('set', {id: 'a', value: true});
+const next = (...actions: Operation[]): Choice => ({kind: 'next', actions});
+const plan: OperationPlan = {changes: 1, reads: 0, required: ['set']};
+const ready: Choice = {kind: 'ready'};
+const run = (host: LocalProgram) => runOperations(host, new AbortController().signal);
+
+function fixture(choices: Choice[] = [next(write), ready]) {
+  const state = new Map([
+    ['a', false],
+    ['b', false]
+  ]);
+  const history = new Map<string, OperationProof>();
+  const calls: string[] = [];
+  const host: LocalProgram = {
+    tools: [
+      {name: 'inspect', kind: 'read'},
+      {name: 'detail', kind: 'describe'},
+      {name: 'set', kind: 'change'}
+    ],
+    limits: {turns: 8, calls: 16, changes: 6},
+    plan,
+    choose: async () => choices.shift() ?? ready,
+    writer: {
+      principal: 'local',
+      approve: action => {
+        const {id, value} = JSON.parse(action.argumentsJson);
+        return state.has(id) && value === true
+          ? {
+              target: id,
+              mode: 'ensure',
+              read: op('inspect', {id}),
+              matches: data => {
+                const result = JSON.parse(data);
+                return result.id === id && typeof result.value === 'boolean' ? result.value : undefined;
+              }
+            }
+          : undefined;
+      },
+      lookup: ticket => history.get(ticket)
+    },
+    invoke: async (action, _, ticket) => {
+      calls.push(action.name);
+      const {id, value} = JSON.parse(action.argumentsJson);
+      if (action.name === 'set' && ticket) {
+        state.set(id, value);
+        history.set(ticket, {ticket, actor: 'local', target: id, action, at: performance.now(), committed: true});
+      }
+      return {ok: true, truncated: false, data: JSON.stringify({id, value: state.get(id)})};
+    }
+  };
+  return {host, calls, state, history};
+}
+
+test('操作の受付、本人の実行記録、対象の独立した再読取を別々に検証します', async () => {
+  const {host, calls, state, history} = fixture();
+  const {receipt, events} = await run(host);
+  assert.deepEqual(calls, ['inspect', 'set', 'inspect']);
+  assert.equal(state.get('a'), true);
+  assert.equal(history.size, 1);
+  assert.equal(events.length, 3);
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.accepted, 1);
+  assert.equal(receipt.attributed, 1);
+  assert.equal(receipt.confirmed, 1);
+  assert.equal(receipt.reads, 0);
+  assert.doesNotMatch(JSON.stringify(receipt), /local|inspect|ticket|argumentsJson|value/);
+});
+test('既に目的を満たす状態では冪等な変更を省略します', async () => {
+  const {host, calls, state, history} = fixture();
+  state.set('a', true);
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'already');
+  assert.equal(receipt.already, 1);
+  assert.equal(receipt.changes, 0);
+  assert.equal(receipt.confirmed, 0);
+  assert.deepEqual(calls, ['inspect']);
+  assert.equal(history.size, 0);
+});
+test('操作そのものを依頼された場合は既に状態が一致していても実行記録が必要です', async () => {
+  const {host, calls, state} = fixture();
+  state.set('a', true);
+  const approve = host.writer!.approve;
+  host.writer!.approve = action => ({...approve(action)!, mode: 'perform'});
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.deepEqual(calls, ['inspect', 'set', 'inspect']);
+});
+test('外部の予定イベントが目的の状態に変えても本人の実績にしません', async () => {
+  const {host, state, history} = fixture();
+  const invoke = host.invoke;
+  const scheduled = () => state.set('a', true);
+  host.invoke = async (action, signal, ticket) => {
+    if (!ticket) return invoke(action, signal);
+    scheduled();
+    history.set(ticket, {ticket, actor: 'scheduler', target: 'a', action, at: performance.now(), committed: true});
+    return {ok: true, truncated: false, data: 'accepted'};
+  };
+  const {receipt, events} = await run(host);
+  assert.equal(state.get('a'), true);
+  assert.equal(receipt.outcome, 'unattributed');
+  assert.equal(receipt.accepted, 1);
+  assert.equal(receipt.attributed, 0);
+  assert.equal(receipt.confirmed, 0);
+  assert.equal(events.length, 3);
+  assert.equal(fulfilled(receipt), false);
+});
+test('照合できない記録で実行を証明しません', async () => {
+  for (const patch of [
+    undefined,
+    {actor: 'other'},
+    {ticket: 'other'},
+    {target: 'b'},
+    {at: -1},
+    {at: Infinity},
+    {at: performance.now() + 60000},
+    {action: op('set', {id: 'b', value: true})},
+    {action: read},
+    {committed: false}
+  ]) {
+    const {host, calls} = fixture();
+    const lookup = host.writer!.lookup;
+    host.writer!.lookup = ticket => patch && {...lookup(ticket)!, ...patch};
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'unattributed');
+    assert.equal(receipt.confirmed, 0);
+    assert.equal(calls.length, 3);
+  }
+});
+test('対象のずれ、省略、誤った状態や返信の欠落を成功扱いせず変更を再送しません', async () => {
+  for (const failure of ['before', 'wrong', 'truncated', 'missing', 'ack']) {
+    const {host, calls, state} = fixture([next(write), next(write)]);
+    const invoke = host.invoke;
+    host.invoke = async (...params) => {
+      const res = await invoke(...params);
+      if (calls.length === 1 && failure === 'before')
+        return {ok: true, truncated: false, data: '{"id":"b","value":true}'};
+      if (calls.length === 2 && failure === 'wrong') state.set('a', false);
+      if (calls.length === 2 && failure === 'ack') throw Error('lost');
+      if (calls.length === 3 && failure === 'truncated')
+        return {ok: true, truncated: true, data: '{"id":"a","value":true}'};
+      if (calls.length === 3 && failure === 'missing') return {ok: false};
+      return res;
+    };
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, failure === 'wrong' ? 'different' : 'unknown');
+    assert.equal(receipt.confirmed, 0);
+    assert.equal(receipt.changes, failure === 'before' ? 0 : 1);
+  }
+});
+test('後の操作で先の対象が元に戻った場合は最終照合で検出します', async () => {
+  const {host, calls, state} = fixture([next(write), next(op('set', {id: 'b', value: true}))]);
+  host.plan = {...plan, changes: 2};
+  host.limits.calls = 7;
+  const invoke = host.invoke;
+  host.invoke = async (...params) => {
+    const res = await invoke(...params);
+    if (state.get('b')) state.set('a', false);
+    return res;
+  };
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'different');
+  assert.equal(receipt.confirmed, 2);
+  assert.equal(fulfilled(receipt), false);
+  assert.equal(calls.length, 7);
+});
+test('権限、必要操作、確認枠、判断回数の不足を開始前に検出します', async () => {
+  for (const change of [
+    (h: LocalProgram) => {
+      h.writer = undefined;
+    },
+    (h: LocalProgram) => {
+      h.limits.changes = 0;
+    },
+    (h: LocalProgram) => {
+      h.limits.calls = 2;
+    },
+    (h: LocalProgram) => {
+      h.limits.turns = 1;
+    },
+    (h: LocalProgram) => {
+      h.plan = {...plan, required: ['other']};
+    },
+    (h: LocalProgram) => {
+      h.plan = {...plan, changes: 2};
+      h.limits.calls = 6;
+    },
+    (h: LocalProgram) => {
+      h.tools = h.tools.filter(t => t.kind !== 'read');
+    },
+    (h: LocalProgram) => {
+      h.tools = h.tools.filter(t => t.kind !== 'change');
+    }
+  ]) {
+    const {host, calls} = fixture();
+    change(host);
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'infeasible');
+    assert.equal(receipt.turns, 0);
+    assert.deepEqual(calls, []);
+  }
+});
+test('説明の取得では必要な読取を満たさず、前提が揃うまで変更しません', async () => {
+  const {host, calls} = fixture([next(op('detail')), next(write)]);
+  host.plan = {...plan, reads: 1};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.deepEqual(calls, ['detail']);
+});
+test('最初の計画を固定し、余分な読取を切り上げて実行と照合の枠を残します', async () => {
+  const {host, calls} = fixture([
+    {kind: 'next', actions: [read, op('inspect', {id: 'b'})], plan: {...plan, reads: 1}},
+    next(write)
+  ]);
+  host.plan = undefined;
+  host.limits = {calls: 4, changes: 1, turns: 3};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.limited, 1);
+  assert.deepEqual(calls, ['inspect', 'inspect', 'set', 'inspect']);
+});
+test('状態が変わらない間はキー順や空白だけが異なる読取を繰り返しません', async () => {
+  const other = {name: 'inspect', argumentsJson: '{ "type": 3, "id": "a" }'};
+  const {host, calls} = fixture([next(op('inspect', {id: 'a', type: 3})), next(other), next(other)]);
+  host.plan = {reads: 1, changes: 0, required: ['inspect']};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'stalled');
+  assert.equal(receipt.repeated, 2);
+  assert.deepEqual(calls, ['inspect']);
+});
+test('状態変更後は同じ読取を許し、必要操作を別の読取で代用しません', async () => {
+  const {host, calls} = fixture([next(read), next(write), next(read)]);
+  host.plan = {...plan, reads: 1};
+  assert.equal((await run(host)).receipt.reads, 2);
+  assert.equal(calls.length, 6);
+  const alternative = fixture([next(read)]);
+  alternative.host.tools = [...alternative.host.tools, {name: 'other', kind: 'read'}];
+  alternative.host.plan = {reads: 1, changes: 0, required: ['other']};
+  assert.equal((await run(alternative.host)).receipt.outcome, 'incomplete');
+});
+test('権限のない操作、変更を含む一括要求、不正引数は一部も実行しません', async () => {
+  for (const step of [
+    next(read, write),
+    next(read, op('other')),
+    next(op('set', {id: 'c', value: true})),
+    ...[
+      '[]',
+      'null',
+      '{"x":1e999}',
+      '{"__proto__":{}}',
+      '{"x":{"constructor":1}}',
+      '{"a":"' + 'あ'.repeat(3000) + '"}'
+    ].map(argumentsJson => next(read, {...read, argumentsJson}))
+  ]) {
+    const {host, calls} = fixture([step]);
+    assert.equal((await run(host)).receipt.outcome, 'denied');
+    assert.deepEqual(calls, []);
+  }
+});
+test('権限がない読取用の計画で変更を要求しても開始しません', async () => {
+  const {host, calls} = fixture();
+  host.plan = {reads: 1, changes: 0, required: []};
+  assert.equal((await run(host)).receipt.outcome, 'denied');
+  assert.deepEqual(calls, []);
+});
+test('最初に確定した計画の差替え、過大な上限、早すぎる終了を拒否します', async () => {
+  const {host} = fixture([{kind: 'next', plan, actions: [write]}]);
+  assert.equal((await run(host)).receipt.outcome, 'invalid');
+  host.limits.calls = 17;
+  assert.equal((await run(host)).receipt.outcome, 'invalid');
+  assert.equal((await run(fixture([ready]).host)).receipt.outcome, 'incomplete');
+});
+test('読取だけの依頼では観測を報告し、意味上の成功を判定しません', async () => {
+  const {host} = fixture([next(read)]);
+  host.plan = {reads: 1, changes: 0, required: []};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'observed');
+  assert.equal(receipt.confirmed, 0);
+});
+test('変更前の中止を尊重し、照合中にも停止します', async () => {
+  for (const at of [1, 2]) {
+    const {host, calls} = fixture();
+    const cancel = new AbortController();
+    const invoke = host.invoke;
+    host.invoke = async (...args) => {
+      const res = await invoke(...args);
+      if (calls.length === at) cancel.abort();
+      return res;
+    };
+    await assert.rejects(runOperations(host, cancel.signal), {name: 'AbortError'});
+    assert.equal(calls.length, at);
+  }
+});
+
+test('最後の照合後に別の観測があれば、予定イベントで戻った状態を完了としません', async () => {
+  for (const initial of [true, false]) {
+    const {host, state, calls} = fixture([next(write), next(read)]);
+    state.set('a', initial);
+    const choose = host.choose;
+    host.choose = async (ctx, signal) => {
+      if (ctx.turns === 2) state.set('a', false);
+      return choose(ctx, signal);
+    };
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'different');
+    assert.equal(receipt.changes, initial ? 0 : 1);
+    assert.equal(calls.length, initial ? 3 : 5);
+    assert.equal(fulfilled(receipt), false);
+  }
+});
+test('追加観測が最後の再照合枠を消費しないようにします', async () => {
+  for (const calls of [3, 4, 5, 6]) {
+    const {host} = fixture([next(write), next(read, op('inspect', {id: 'b'}))]);
+    host.limits.calls = calls;
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'confirmed');
+    assert.equal(receipt.calls, calls < 5 ? 3 : calls);
+    assert.equal(receipt.limited, calls < 5 ? 2 : 6 - calls);
+  }
+});
