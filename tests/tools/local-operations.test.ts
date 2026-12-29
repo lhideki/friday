@@ -244,7 +244,7 @@ test('状態変更後は同じ読取を許し、必要操作を別の読取で�
   const {host, calls} = fixture([next(read), next(write), next(read)]);
   host.plan = {...plan, reads: 1};
   assert.equal((await run(host)).receipt.reads, 2);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
   const alternative = fixture([next(read)]);
   alternative.host.tools = [...alternative.host.tools, {name: 'other', kind: 'read'}];
   alternative.host.plan = {reads: 1, changes: 0, required: ['other']};
@@ -301,5 +301,32 @@ test('変更前の中止を尊重し、照合中にも停止します', async ()
     };
     await assert.rejects(runOperations(host, cancel.signal), {name: 'AbortError'});
     assert.equal(calls.length, at);
+  }
+});
+
+test('最後の照合後に別の観測があれば、予定イベントで戻った状態を完了としません', async () => {
+  for (const initial of [true, false]) {
+    const {host, state, calls} = fixture([next(write), next(read)]);
+    state.set('a', initial);
+    const choose = host.choose;
+    host.choose = async (ctx, signal) => {
+      if (ctx.turns === 2) state.set('a', false);
+      return choose(ctx, signal);
+    };
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'different');
+    assert.equal(receipt.changes, initial ? 0 : 1);
+    assert.equal(calls.length, initial ? 3 : 5);
+    assert.equal(fulfilled(receipt), false);
+  }
+});
+test('追加観測が最後の再照合枠を消費しないようにします', async () => {
+  for (const calls of [3, 4, 5, 6]) {
+    const {host} = fixture([next(write), next(read, op('inspect', {id: 'b'}))]);
+    host.limits.calls = calls;
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'confirmed');
+    assert.equal(receipt.calls, calls < 5 ? 3 : calls);
+    assert.equal(receipt.limited, calls < 5 ? 2 : 6 - calls);
   }
 });

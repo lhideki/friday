@@ -137,7 +137,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const pending = () => (goal?.changes ?? 0) - activity.confirmed - activity.already;
   // Reserve three calls per outstanding change and a final read for each
   // earlier target that a later change might invalidate.
-  const rechecks = () => Math.max(0, (goal?.changes ?? 0) - 1);
+  // Once all changes are done, another observation invalidates the
+  // freshness of the last check as well. Hold its read *before* acting.
+  let checkedAt = 0;
+  const rechecks = () => Math.max(0, (goal?.changes ?? 0) - (pending() ? 1 : 0));
   const available = () => max.calls - activity.calls - 3 * pending() - rechecks();
   const room = () => available() - Math.max(0, (goal?.reads ?? 0) - activity.reads);
   function feasible(p: OperationPlan) {
@@ -237,7 +240,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       {
         ...activity,
         remaining: max.calls - activity.calls,
-        availableReads: available(),
+        availableReads: Math.max(0, available()),
         pendingChanges: pending(),
         events: structuredClone(events)
       },
@@ -251,7 +254,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (step.kind === 'ready') {
       if (!goal || pending() || activity.reads < goal.reads || goal.required.some(id => !used.has(id)))
         return finish('incomplete');
-      for (const rule of checks.slice(0, -1)) {
+      const stale = checkedAt === activity.calls ? checks.slice(0, -1) : checks;
+      for (const rule of stale) {
         const valid = await test(rule);
         if (valid !== true) return finish(valid === false ? 'different' : 'unknown');
       }
@@ -279,6 +283,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           return finish('limit');
         const stopped = await change(request, writer);
         if (stopped) return finish(stopped);
+        checkedAt = activity.calls;
         used.add(request.name);
       } else {
         if (reads.has(id)) {
