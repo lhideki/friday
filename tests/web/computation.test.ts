@@ -41,6 +41,8 @@ test('添付表の指定列から作った棒グラフと保存する CSV が全
   await page.locator('#result .answer-table').waitFor({timeout: 20000});
   await page.click('#reportSummary');
   const content = page.locator('#reportContent');
+  assert.match(await content.innerText(), /再実行で確認できるのは再現性/);
+  assert.match(await content.innerText(), /独立した検算/);
   const chart = content.locator('.comparison');
   assert.equal(await chart.locator('figcaption').innerText(), '分類別の時間(分)');
   assert.deepEqual(
