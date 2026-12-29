@@ -144,7 +144,13 @@ function responseGoal(delivery: Delivery, id: string) {
   ];
   if (supportsAnswerLead(delivery)) {
     if (id === 'T1')
-      rules.push('質問が求める答えの種類と表記、判断に必要な条件を明確にし、依頼された内容と補足説明を区別します。');
+      rules.push(
+        '求める答えの種類と表記、結論の成立条件を明確にします。points に資料から得た根拠と未確認の前提を分け、判断に関わる名称、数値、単位、時点や否定を保ちます。analysis には結論を指定せず検証を委ねます。'
+      );
+    if (id === 'T3')
+      rules.push(
+        '仕様の仮定を疑い、根拠から独立に結論を導きます。短答なら最初の points 要素に答えだけを、確定できなければ不足条件を書きます。続けて根拠と反例の有無を示し、必要な計算は利用可能な手段で検算します。'
+      );
     if (id === 'T2' || id === 'T4')
       rules.push(
         '短く答えられる質問では、最初の節の body に求められた答えだけを書きます。指定の表記を保ち、前置き、ラベルや補足を混ぜません。必要な根拠や説明は依頼に沿って後の節に分けます。' +
@@ -152,7 +158,8 @@ function responseGoal(delivery: Delivery, id: string) {
       );
     if (id === 'T4')
       rules.push(
-        '最初の節だけで質問への答えが成立する場合に lead を answer とし、説明全体が必要な場合や結論が未確定の場合は discussion とします。'
+        '原稿と所見が一致しても、結論を依頼の各条件と手元の根拠に照合します。相違は多数決で決めず、検証できた範囲で解消します。' +
+          '最初の節だけで質問への答えが成立する場合に lead を answer とし、説明全体が必要な場合や結論が未確定の場合は discussion とします。'
       );
   }
   if (delivery.notice) rules.push(delivery.notice);
@@ -195,7 +202,9 @@ export function workflowPrompt(task: Task, format: ResponseFormat, delivery: Del
     ? (id === 'A1'
         ? '要件と検査結果に基づき修正を助言します。'
         : id === 'Q1'
-          ? '仕様と成果物の整合性を独立に検査します。'
+          ? supportsAnswerLead(delivery)
+            ? '依頼と仕様から独立に結論を導き、根拠と照合して結論を覆す条件や不足を示します。原稿と所見の本文は届きません。sameOpeningText は冒頭の表記の一致だけで正誤は示しません。priorPlanned は互いの先行成果を参照する計画の有無です。'
+            : '仕様と成果物の整合性を独立に検査します。'
           : '初めて利用する人の視点で操作や内容を評価します。') + ' 所見は160文字以内です。'
     : '';
   const goal =

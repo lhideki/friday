@@ -8,6 +8,7 @@ import type {
   Attachment,
   Check,
   Files,
+  Findings,
   FleetFit,
   Inspection,
   Instruction,
@@ -17,6 +18,7 @@ import type {
   Plan,
   Review,
   Run,
+  Section,
   Task
 } from '../contracts/index.ts';
 import {bindInstances, dependencyGraph} from '../fleet/formation.ts';
@@ -32,6 +34,7 @@ import {qualityRatings} from '../tools/verification/experience.ts';
 import {contractKey, readToolRequest, requestEnabled, requestIntent} from '../tools/maker/contract.ts';
 import {managerReview} from '../tools/maker/manager.ts';
 import {remainingWorkBudget} from '../shared/question-ledger.ts';
+import {supportsAnswerLead} from '../workflows/workflow-schema.ts';
 
 interface Admission {
   review: Review;
@@ -552,7 +555,7 @@ export function handoffFor(task: Task, state: Run, files: Files) {
   return {...(artifact ? {artifact} : {}), ...(criteria ? {criteria} : {})};
 }
 
-export function inspection(spec: InspectionSpec, files: Files, workflow?: string): Inspection {
+export function inspection(spec: InspectionSpec, files: Files, workflow: Task['workflow'], plan: Plan): Inspection {
   if (workflow === 'artifact' && spec.simulation) return {simulation: true, assignments: spec.assignments.length};
   if (workflow === 'artifact')
     return {
@@ -562,12 +565,22 @@ export function inspection(spec: InspectionSpec, files: Files, workflow?: string
       bytes: Buffer.byteLength(files['artifact.txt'] ?? '')
     };
   // Only send bounded facts extracted locally from the generated files.
-  if (isWriting(workflow))
+  if (isWriting(workflow)) {
+    const {sections}: {sections: Section[]} = JSON.parse(files['draft.json']);
+    const {points}: Findings = JSON.parse(files['findings.json']);
+    const counts = {sections: sections.length, points: points.length, table: !!files['summary.csv']};
+    if (!plan.catalog.live || !supportsAnswerLead(plan.delivery)) return counts;
+    const first = sections[0]?.body.trim();
+    const finding = points[0]?.trim();
+    if (!first || !finding) return counts;
+    // The reviewer may compare the openings without receiving either text.
+    // Keep case, punctuation, signs and units. This is not a correctness test.
     return {
-      sections: JSON.parse(files['draft.json']).sections.length,
-      points: JSON.parse(files['findings.json']).points.length,
-      table: !!files['summary.csv']
+      ...counts,
+      sameOpeningText: first === finding,
+      priorPlanned: plan.tasks.some(t => (t.id === 'T2' && t.prior === 'T3') || (t.id === 'T3' && t.prior === 'T2'))
     };
+  }
   throw Error('検査対象が不明です。');
 }
 

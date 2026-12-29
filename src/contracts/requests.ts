@@ -63,7 +63,7 @@ export interface Requests {
 export type Inspection =
   | {simulation: true; assignments: number}
   | {languageCount: number; extension: string; criteria: number; bytes: number}
-  | {sections: number; points: number; table: boolean}
+  | {sections: number; points: number; table: boolean; sameOpeningText?: boolean; priorPlanned?: boolean}
   | import('./quality.ts').Check[];
 
 export type RequestContext = [
