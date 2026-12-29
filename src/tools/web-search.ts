@@ -20,7 +20,7 @@ import {missionParts} from '../planning/mission.ts';
 import {createTask} from '../planning/task.ts';
 import {documentProse} from '../shared/document-prose.ts';
 import {primaryRole, roleLabel} from '../shared/roles.ts';
-import {citationReview, type Link} from './verification/citation-review.ts';
+import {citationReview, type Link, sourceTitle} from './verification/citation-review.ts';
 
 interface SearchOutput {
   type: string;
@@ -363,7 +363,7 @@ function briefing(task: string, report: Research) {
   for (const c of citations) {
     const source = {
       url: c.url,
-      title: Array.from(c.title).slice(0, 80).join(''),
+      title: sourceTitle(c.title),
       ...locationOf(report, c, text.length)
     };
     const size = bytes(source) + 1;

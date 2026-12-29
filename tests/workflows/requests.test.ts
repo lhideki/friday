@@ -434,6 +434,41 @@ test('同じ URL でも調査要約の同じ条件で必要と不要が逆なら
   assert.equal(s.reports.find(c => c.citationReview)?.citationReview?.unlinked, 0);
 });
 
+test('長い出典名は執筆担当に渡した文字数で照合し、別の題名や題名だけの行を認めません', async t => {
+  const title = '資料📚' + '比較のための確認事項'.repeat(10);
+  const supplied = Array.from(title).slice(0, 80).join('');
+  const search = () => {
+    const result = searchResponse();
+    result.output[1].content![0].annotations[0].title = title;
+    return result;
+  };
+  const claim = '申請時に確認書が必要です。';
+  for (const [body, ok] of [
+    [supplied + 'によると、' + claim, true],
+    [title + 'によると、' + claim, true],
+    [claim + ' (' + supplied + ')', true],
+    [supplied.slice(0, -1) + 'によると、' + claim, false],
+    ['出典：' + supplied, false]
+  ] as const) {
+    const {provider, chats} = await fakeProvider(search, documentReply(body));
+    const r = runtime(t, provider);
+    const s = await r.wait(
+      r.start({
+        strategy: 'hierarchical',
+        budget: 1000000,
+        iterations: 1,
+        mission: 'Web検索して比較し、各主張に出典を添えてください。'
+      })
+    );
+    const prompt = expectValue(chats.find(c => c.task === 'T1')).prompt;
+    assert.ok(prompt.includes(supplied));
+    assert.ok(expectValue(chats.find(c => c.task === 'T4')).prompt.includes(supplied));
+    assert.ok(!prompt.includes(title));
+    assert.equal(s.status === 'completed', ok, body);
+    assert.equal(s.reports.find(c => c.citationReview)?.citationReview?.compared, 0);
+  }
+});
+
 test('調べる対象の否定と出典の併記を求めない指示を区別します', async t => {
   for (const [mission, required] of [
     ['Web検索して許可が必要か不要か調べ、比較報告書を作成し、各主張に出典を添えてください。', true],

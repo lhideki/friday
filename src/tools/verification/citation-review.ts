@@ -6,6 +6,12 @@ export interface Link {
   end?: number;
 }
 
+// The writer receives a bounded title. Count Unicode code points in the
+// same way during the transfer and in the subsequent attribution check.
+export function sourceTitle(title: string) {
+  return Array.from(title).slice(0, 80).join('');
+}
+
 // Compare only a short, complete assertion on the same line. Retain the
 // subject and every qualifier. Do not infer what a paraphrase means.
 function preceding(text: string, start: number) {
@@ -64,7 +70,10 @@ export function citationReview(reports: Research[], text: string, links: Link[],
   const titles = new Set<string>();
   for (const report of reports) {
     for (const citation of report.citations) {
-      if (citation.title?.length >= 4) titles.add(citation.title);
+      if (citation.title?.length >= 4) {
+        titles.add(citation.title);
+        titles.add(sourceTitle(citation.title));
+      }
       const claim = polarity(annotated(report, citation));
       if (!claim) continue;
       assertions.add(claim.key);
