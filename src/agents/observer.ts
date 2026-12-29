@@ -21,7 +21,7 @@ const reasons: Record<string, string> = {
 
 // Describe the boundary of the checks, without copying free-form model
 // text, source data, or a previous attempt's verdict into the report.
-function verificationLimits({plan}: Run) {
+export function verificationLimits({plan}: Run) {
   const {delivery} = plan;
   const limits: string[] = [];
   if (plan.catalog.live && plan.tasks.some(t => t.webSearch))
