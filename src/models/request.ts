@@ -72,7 +72,7 @@ export function requestFor(task: Task, plan: RequestPlan, ...context: RequestCon
   const instructionsForTask = task.instructions?.length ? task.instructions : undefined;
   const {instruction, material: original} = missionParts(plan.config.mission);
   const material = computation
-    ? {mission: instruction}
+    ? {mission: ['T1', 'T2'].includes(task.id) ? instruction + (plan.delivery.resultTable?.extra ?? '') : instruction}
     : isWriting(task.workflow)
       ? ['T1', 'T2'].includes(task.id)
         ? original

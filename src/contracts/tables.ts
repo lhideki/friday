@@ -7,6 +7,11 @@ export interface Table {
   columns: string[];
   rows: string[][];
 }
+export interface TableRequirements {
+  columns: string[];
+  extra: string;
+  chart?: {label: string; measure: string};
+}
 export interface TablePreview extends Table {
   count: number;
 }

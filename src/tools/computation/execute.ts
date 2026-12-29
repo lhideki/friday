@@ -29,6 +29,7 @@ import {json} from './prediction/experiment.ts';
 import {predictionChecks, predictionReport} from './prediction/report.ts';
 import {comparePrograms, predictProgram} from './prediction/tool-experiment.ts';
 import {readReview} from './review.ts';
+import {checkTable} from './result-table.ts';
 import {csvFor, readTable} from './tabular.ts';
 import {failure, isToolError, runShell, toolProgram} from '../shell/sandbox.ts';
 
@@ -133,8 +134,10 @@ function compose(plan: Plan, files: Files, decision: unknown, modernMarkdown = t
     if (plan.delivery.dynamic && name === 'result.csv') {
       const {columns, rows} = readTable({name, text: files[name]});
       const {name: title, hypothesis, toolId} = JSON.parse(files['tool.json']);
+      const result = plan.delivery.resultTable && checkTable(plan.delivery.resultTable, {columns, rows});
       return {
         title,
+        comparison: result?.comparison,
         summary:
           (toolId ? '検査済みの共有ツール「' : '生成した処理「') +
           title +
@@ -237,7 +240,12 @@ async function tableOutput(data: Calculation, program: Program, signal: AbortSig
     !rows.every(r => Array.isArray(r) && r.length === columns.length && r.every(cell))
   )
     throw failure('table');
-  return csvFor({columns, rows: rows.map(row => row.map(String))}, true);
+  const csv = csvFor({columns, rows: rows.map(row => row.map(String))}, true);
+  if (data.spec.resultTable) {
+    const {problem} = checkTable(data.spec.resultTable, readTable({name: 'result.csv', text: csv}));
+    if (problem) throw failure(problem);
+  }
+  return csv;
 }
 
 type ToolLookup = (id: string) => {program: Program; record: () => void};
@@ -347,6 +355,14 @@ export function verifyTools(plan: Plan, files: Files, attachments: Attachment[])
       );
     }
     if ('labeled' in data) predictionChecks(data, rounds, files, check);
+    if (spec.resultTable) {
+      const table = readTable({name: 'result.csv', text: files['result.csv']});
+      check(
+        '計算結果の列と作図条件が指定に一致します',
+        !checkTable(spec.resultTable, table).problem,
+        'cap.composeTool'
+      );
+    }
     const savedAnswer: Answer = JSON.parse(files['answer.json']);
     const sections = savedAnswer.sections;
     const proposal = plan.delivery.assisted ? {note: sections.at(-1)?.body} : undefined;

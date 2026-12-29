@@ -1,7 +1,7 @@
 import type {EventDetail, Trial} from './events.ts';
 import type {MetricGoal} from './planning.ts';
 import type {Objective} from './quality.ts';
-import type {Table, TableSource} from './tables.ts';
+import type {Table, TableRequirements, TableSource} from './tables.ts';
 
 export type Metric = 'accuracy' | 'precision' | 'recall' | 'f1';
 
@@ -19,6 +19,7 @@ export interface CalculationSpec {
   source?: string;
   inputs?: number;
   shape?: {columns: number; rows: number}[];
+  resultTable?: TableRequirements;
   goals?: string[];
   metricGoal?: MetricGoal;
   toolAttempts?: number;

@@ -1,6 +1,7 @@
 import type {Metric} from './computation.ts';
 import type {Binding, Catalog} from './models.ts';
 import type {Formation, Instruction, Task} from './tasks.ts';
+import type {TableRequirements} from './tables.ts';
 
 export interface Upload {
   name: string;
@@ -56,6 +57,7 @@ export interface Delivery {
   downloads?: {file: string; label: string}[];
   metric?: Metric;
   metricGoal?: MetricGoal;
+  resultTable?: TableRequirements;
   dynamic?: boolean;
   assisted?: boolean;
   reviewers?: string[];
