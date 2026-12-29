@@ -58,8 +58,10 @@ export function requiredPhrases(mission: string) {
 // Apply an exclusion to the quoted term or an explicit reference to its
 // name. A restriction on a different action does not govern every term.
 const omitTerm =
-  /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠|削除|マスク|省[きいく]|別名|仮名|変え|置き換|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
+  /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠(?!さ(?:な|ず))|(?:削除|マスク)(?!し(?:な|ず|ません))|省[きいく]|別名|仮名|(?:変え|置き換え)(?!な|ず|ません)|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
 const nameLabel = /名称|名前|呼称|固有名詞|題名|タイトル|氏名|名(?=[はがをもの])/g;
+const nondisclosure =
+  /\b(?:(?:do not|don't|never)\s+(?:include|mention|use|write|print|show|reveal|disclose|publish|display|list)|without(?:\s+(?:including|mentioning|using|writing|printing|showing|revealing|disclosing|publishing|displaying|listing))?)\s+/i;
 
 export function coverageTerms(directive: string, instruction: string) {
   const requested = /含め|明記|記載|言及|include|mention/i.test(instruction);
@@ -68,7 +70,15 @@ export function coverageTerms(directive: string, instruction: string) {
     if (/(?:他|ほか|別)の\s*$/.test(left)) continue;
     if (omitTerm.test(instruction.slice(ref.index + ref[0].length).trimStart())) return [];
   }
-  if (/\b(?:do not|never|without)\s+(?:\w+\s+){0,4}(?:name|title)\b/i.test(instruction)) return [];
+  // A request to preserve a name ("do not change the name") is not
+  // a request to withhold it. Check the action as well as the object.
+  if (
+    instruction
+      .split(nondisclosure)
+      .slice(1)
+      .some(rest => /^(?:\w+\s+){0,4}(?:name|title)\b/i.test(rest))
+  )
+    return [];
   const terms = new Map<string, boolean>();
   const omitted = new Set<string>();
   const outside = replaceQuotes(directive, text => ' '.repeat(text.length));
@@ -81,8 +91,7 @@ export function coverageTerms(directive: string, instruction: string) {
       .at(-1)!;
     const before = prefix.split(/[、，,]/).at(-1)!;
     const after = outside.slice(end, end + 100).trimStart();
-    if (omitTerm.test(after) || /\b(?:do not|never|without)\s+(?:include|mention|use|write)\s*$/i.test(before))
-      omitted.add(name);
+    if (omitTerm.test(after) || before.split(nondisclosure).slice(1).at(-1) === '') omitted.add(name);
     else if (!/例え|たとえ|例示|一例|\bexample\b/i.test(prefix) && !/場合|ならば/.test(before)) {
       const subject =
         /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&

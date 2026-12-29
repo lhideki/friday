@@ -5,6 +5,7 @@ import {fleetCheck} from '../../src/cli/fleet-check.ts';
 import type {MissionInput, Run, RunEvent, Runner} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
 import {plan} from '../../src/planning/planner.ts';
+import {coverageTerms, missionParts} from '../../src/planning/mission.ts';
 import {savedOptions} from '../../src/planning/scope.ts';
 import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
@@ -363,6 +364,37 @@ test('依頼と設計と原稿のすべてにある名称が統合で落ちた�
     events.filter(e => e.iteration > 1 && e.type === 'start').every(e => ['T4', 'T5'].includes(expectValue(e.task)))
   );
   assert.equal(s.reports.find(c => c.coverage)?.coverage?.items[0].present, true);
+});
+
+test('名称を変えない指示と名称を出さない指示を区別します', async t => {
+  const request = 'Include "Blue Sky" in the notice. ';
+  for (const [instruction, expected] of [
+    ['Do not change the name.', true],
+    ['Never shorten the title.', true],
+    ['Do not mention the name.', false],
+    ['Never include the title.', false],
+    ['Write without disclosing the full name.', false],
+    ['Do not publish "Blue Sky".', false]
+  ] as const) {
+    const parts = missionParts(request + instruction);
+    assert.deepEqual(
+      coverageTerms(parts.directive, parts.instruction),
+      expected ? [['Blue Sky', true]] : [],
+      instruction
+    );
+  }
+  for (const rule of [
+    '名称は変えずに使ってください。',
+    '名前を変えないでください。',
+    '名称を置き換えないでください。'
+  ]) {
+    const {edits} = await namedDetail(
+      t,
+      '企画「青空の輪」の名称を含めてお知らせを書いてください。' + rule,
+      '青空の輪の日時に変更はありません。'
+    );
+    assert.equal(edits, 2, rule);
+  }
 });
 
 test('検索禁止と名称の不記載を分け、検索しない依頼でも記載対象の改善を妨げません', async t => {
