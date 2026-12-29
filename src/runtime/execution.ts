@@ -74,7 +74,7 @@ export async function execute(
           if (t.optionalFiles.includes(name)) images[name] = image;
         }
       : undefined;
-    const reports: Check[] = checkResearch(s.plan.tasks, files, s.plan.catalog.live);
+    const reports: Check[] = checkResearch(s.plan.tasks, files, s.plan.catalog.live, s.plan.config.mission);
     s.userChecks = reviewChecks(s.plan.tasks, files);
     const extended = s.briefing.extended;
     const policy = s.plan.features.skipReviews?.includes('UserReviewer') ? undefined : s.briefing.fuzzy;

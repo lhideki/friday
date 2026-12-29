@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import type {TestContext} from 'node:test';
 import test from 'node:test';
-import {parseResearch, searchFee} from '../../src/tools/web-search.ts';
+import {
+  checkResearch,
+  evidenceBytes,
+  evidenceNote,
+  findings,
+  parseResearch,
+  searchFee
+} from '../../src/tools/web-search.ts';
 import type {Provider, RuntimeOptions} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
 import {plan} from '../../src/planning/planner.ts';
@@ -302,6 +309,116 @@ test('出典・検索の証拠が不足すると使用量を精算して停止�
   assert.ok(s.cost > searchFee);
   assert.deepEqual(r.textFiles(s.id, 1, 1), {});
   assert.throws(() => parseResearch({...valid, searched: false}));
+});
+
+test('調査要約の長さを UTF-8 で制限し、範囲、完全な URL、省略件数を保持します', () => {
+  const {tasks} = plan({mission});
+  const text =
+    '📘対象の条件' +
+    '\u0001'.repeat(40) +
+    'あ'.repeat(502) +
+    'https://example.com/very-long-path/' +
+    'い'.repeat(260) +
+    '別の条件';
+  const urls = Array.from({length: 9}, (_, i) => 'https://example.com/' + i + '/' + 'x'.repeat(i < 2 ? 1 : 1200));
+  const citations = urls.map((url, i) => ({
+    url,
+    title: '資料',
+    start: i ? text.length - 4 : 2,
+    end: i ? text.length : 7
+  }));
+  const files = Object.fromEntries(
+    tasks.filter(t => t.webSearch).map(t => [t.files[0], JSON.stringify({text, citations, perspective: t.perspective})])
+  );
+  const records = findings(tasks, files);
+  assert.equal(records.length, 3);
+  assert.ok(Buffer.byteLength(evidenceNote + JSON.stringify(records)) <= evidenceBytes * records.length);
+  for (const data of records) {
+    const [first, last] = data.sources;
+    assert.equal(data.text.slice(first.start, first.end), '対象の条件');
+    assert.equal(last.context, '別の条件');
+    assert.doesNotMatch(data.text, /https?:/);
+    assert.ok(data.sources.every(s => urls.includes(s.url)));
+    assert.ok(data.omitted > 0);
+    assert.equal(data.omitted + data.sources.length, urls.length);
+  }
+});
+
+async function sourceCheck() {
+  const {provider} = await fakeProvider();
+  const mission = 'Web検索して比較報告書を作成し、出典のURLを明記してください。';
+  const {tasks} = plan({mission, strategy: 'hierarchical', budget: 2e6}, taxonomy.agents, provider.catalog);
+  return (body: string, url: string) => {
+    const files = Object.fromEntries(
+      tasks
+        .filter(t => t.webSearch)
+        .map(t => [t.files[0], JSON.stringify({text: '資料', citations: [{url, start: 0, end: 2}]})])
+    );
+    files['answer.json'] = JSON.stringify({
+      markdownVersion: 2,
+      title: '比較',
+      summary: '概要',
+      sections: [{heading: '資料', body}]
+    });
+    const checks = checkResearch(tasks, files, true, mission);
+    return checks.find(c => c.target === 'T4')?.ok;
+  };
+}
+
+test('Markdown 出典の対になった装飾だけを除き、リンク先の記号や未確認の URL は残します', async () => {
+  const check = await sourceCheck();
+  const base = 'https://example.com/source';
+  for (const [body, url, ok] of [
+    ['`' + base + '`', base, true],
+    ['**' + base + '**.', base, true],
+    ['__' + base + '___。', base + '_', true],
+    ['``' + base + '.*``', base + '.*', true],
+    [base + '**', base + '**', true],
+    ['**' + base + '**', base + '**', false],
+    ['`' + base + '.`', base, false],
+    ['**' + base + '*', base, false],
+    [base + '**', base, false],
+    ['**' + base + '** と `https://example.org/other`', base, false]
+  ] as const)
+    assert.equal(check(body, url), ok, body);
+});
+
+test('Markdown 出典の表は本文と同じ規則でセルに分け、セル内の縦線と別の出典も検査します', async () => {
+  const check = await sourceCheck();
+  const base = 'https://example.com/source';
+  const header = '|項目|出典|\n|---|---|\n';
+  for (const [body, url, ok] of [
+    [header + '|資料|' + base + '|', base, true],
+    [header + '|' + base + '|資料|', base, true],
+    ['項目|出典\n---|---\n資料|' + base, base, true],
+    [header + '|資料|**' + base + '**|', base, true],
+    [header + '|資料|' + base + '\\|v|', base + '|v', true],
+    [header + '|資料|' + base + '\\|v|', base, false],
+    [base + '|v', base + '|v', true],
+    [base + '|v', base, false],
+    [header + '|' + base + '|https://example.net/unknown|', base, false]
+  ] as const)
+    assert.equal(check(body, url), ok, body);
+});
+
+test('別の統合担当へ調査資料を広げず、模擬調査は検索実績にしません', async () => {
+  const {provider} = await fakeProvider();
+  const input = {
+    mission: 'Web検索で公式資料を確認し、短い比較報告書を作成してください。',
+    strategy: 'federated',
+    budget: 2e6
+  };
+  const {tasks} = plan(input, taxonomy.agents, provider.catalog);
+  const design = expectValue(tasks.find(t => t.id === 'T1'));
+  const editor = expectValue(tasks.find(t => t.id === 'T4'));
+  assert.notEqual(editor.duty, design.duty);
+  assert.ok(design.evidenceLimit);
+  assert.equal(editor.evidenceLimit, undefined);
+  const research = expectValue(tasks.find(t => t.webSearch));
+  const mock = JSON.stringify({perspective: '練習', text: 'シミュレーション', citations: [], mock: true});
+  const [item] = findings([research], {[research.files[0]]: mock});
+  assert.equal(item.searches, 0);
+  assert.deepEqual(item.sources, []);
 });
 
 test('調査併用時は実装前に全調査結果が揃い、設計だけに調査資料を渡す', async t => {
