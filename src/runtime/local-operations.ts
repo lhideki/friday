@@ -48,7 +48,7 @@ export function bindLocal(s: Run, grant: LocalGrant) {
     delivery.format !== 'text' ||
     delivery.convert ||
     !author ||
-    author.workflow !== 'general' ||
+    !['general', 'document'].includes(author.workflow ?? '') ||
     !['Generalist', 'Worker'].includes(primaryRole(author)) ||
     (catalog.live && (!config.agentTools || !author.agentTools))
   )

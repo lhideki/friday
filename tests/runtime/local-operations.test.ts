@@ -259,3 +259,19 @@ test('ホストが中断したときは理由に含まれる機密を履歴に�
   assert.equal((await r.wait(id)).status, 'failed');
   assert.doesNotMatch(JSON.stringify(r.read(id)), /LOCAL_PRIVATE_ERROR/);
 });
+
+test('文書作成でも依頼された操作が未確認なら完了にしません', async t => {
+  const mission = '指定した記録を有効にし、確認結果を報告書にまとめてください。';
+  const {provider} = await fakeProvider(undefined, replies);
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  for (const strategy of ['single', 'hierarchical']) {
+    const {grant, local} = example('different');
+    const options = {mission, strategy, languageRoles: true, agentTools: true, budget: 1500000};
+    assert.equal(r.preview(options).delivery.kind, 'document');
+    const state = await r.wait(r.startLocal(options, {...grant, mission}));
+    assert.equal(state.localOperations?.receipt?.outcome, 'different');
+    assert.equal(local.changes, 1);
+    assert.equal(state.status, 'failed');
+  }
+});
