@@ -9,7 +9,7 @@ import type {
   Rating,
   Section
 } from '../../contracts/index.ts';
-import {missionParts, requiredPhrases, subjectNames} from '../../planning/mission.ts';
+import {coverageTerms, missionParts, requiredPhrases} from '../../planning/mission.ts';
 import {answerMarkdown} from '../../workflows/writing.ts';
 import {comparisonFor, csvFor, summarizeTables} from '../computation/tabular.ts';
 import {outputChecks} from '../computation/result.ts';
@@ -35,32 +35,10 @@ function coverage(files: Files, mission: string, attachments: Attachment[], answ
   const facts = new Set(
     [directive, source, ...attachments.filter(f => f.kind === 'text').map(f => f.text ?? '')].flatMap(numbers)
   );
-  // A restriction on a quoted name must also apply to the existing
-  // inclusion detector ("記載しない" contains "記載"). Do not conflate
-  // an independent restriction on external access with a redaction.
-  // Remove only the restricted action, never the rest of its sentence:
-  // the same clause can also say to leave a name out of the answer.
-  const restrictions = instruction
-    .replace(
-      /(?:検索|調査|外部通信|外部アクセス)\s*[はがをも]?\s*(?:不要|禁止|しない|しません|せず|使わず|使いません|使わない|行わず|行わない)/g,
-      ''
-    )
-    .replace(/\b(?:do not|without)\s+(?:search(?:ing)?|brows(?:e|ing)|research(?:ing)?|web search)\b/gi, '');
-  const allowNames =
-    !/例え|たとえ|例示|一例|場合|ならば|禁止|不要|せず|隠|削除|マスク|省[きいく]|別名|仮名|変え|置き換|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません|\b(?:do not|without|example)\b/i.test(
-      restrictions
-    );
-  const requested =
-    allowNames && /含め|明記|記載|言及|include|mention/i.test(instruction)
-      ? Array.from(directive.matchAll(/「([^「」\n]{1,48})」|“([^“”\n]{1,48})”|"([^"\n]{1,48})"/g), m =>
-          normalize(m[1] ?? m[2] ?? m[3])
-        )
-      : [];
   const original = normalize(draft.flatMap(s => [s.heading, s.body]).join('\n'));
-  for (const name of allowNames ? subjectNames(directive) : []) {
-    const value = normalize(name);
-    if (original.includes(value)) requested.push(value);
-  }
+  const requested = coverageTerms(directive, instruction)
+    .filter(([name, explicit]) => explicit || original.includes(normalize(name)))
+    .map(([name]) => normalize(name));
   const {points}: Findings = JSON.parse(files['spec.json']);
   const text = normalize(
     [answer.title, answer.summary, ...answer.sections.flatMap(s => [s.heading, s.body])].join('\n')

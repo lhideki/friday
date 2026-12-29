@@ -55,24 +55,46 @@ export function requiredPhrases(mission: string) {
   return [...phrases];
 }
 
-// Short names that qualify a subject can be offered for review if the
-// outline and draft both retained them. They are never literal mandates.
-export function subjectNames(directive: string) {
-  const values = new Set<string>();
+// Apply an exclusion to the quoted term or an explicit reference to its
+// name. A restriction on a different action does not govern every term.
+const omitTerm =
+  /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠|削除|マスク|省[きいく]|別名|仮名|変え|置き換|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
+const nameLabel = /名称|名前|呼称|固有名詞|題名|タイトル|氏名|名(?=[はがをもの])/g;
+
+export function coverageTerms(directive: string, instruction: string) {
+  const requested = /含め|明記|記載|言及|include|mention/i.test(instruction);
+  for (const ref of instruction.matchAll(nameLabel)) {
+    const left = instruction.slice(Math.max(0, ref.index - 8), ref.index);
+    if (/(?:他|ほか|別)の\s*$/.test(left)) continue;
+    if (omitTerm.test(instruction.slice(ref.index + ref[0].length).trimStart())) return [];
+  }
+  if (/\b(?:do not|never|without)\s+(?:\w+\s+){0,4}(?:name|title)\b/i.test(instruction)) return [];
+  const terms = new Map<string, boolean>();
+  const omitted = new Set<string>();
+  const outside = replaceQuotes(directive, text => ' '.repeat(text.length));
   replaceQuotes(directive, (quote, start, end) => {
     const name = quote.slice(1, -1);
-    if (
-      !quote.startsWith('\x60') &&
-      /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&
-      /[\p{L}]/u.test(name) &&
-      !/^[\d０-９]/.test(name) &&
-      /[\p{L}]\s*$/u.test(directive.slice(Math.max(0, start - 6), start)) &&
-      /^\s*の/.test(directive.slice(end))
-    )
-      values.add(name);
+    if (quote.startsWith('\x60') || !name.trim() || name.length > 48 || /[\r\n]/.test(name)) return '';
+    const prefix = outside
+      .slice(Math.max(0, start - 100), start)
+      .split(/[。!?！？\n]/)
+      .at(-1)!;
+    const before = prefix.split(/[、，,]/).at(-1)!;
+    const after = outside.slice(end, end + 100).trimStart();
+    if (omitTerm.test(after) || /\b(?:do not|never|without)\s+(?:include|mention|use|write)\s*$/i.test(before))
+      omitted.add(name);
+    else if (!/例え|たとえ|例示|一例|\bexample\b/i.test(prefix) && !/場合|ならば/.test(before)) {
+      const subject =
+        /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&
+        /[\p{L}]/u.test(name) &&
+        !/^[\d０-９]/.test(name) &&
+        /[\p{L}]\s*$/u.test(before) &&
+        after.startsWith('の');
+      if (requested || subject) terms.set(name, requested);
+    }
     return '';
   });
-  return [...values];
+  return [...terms].filter(([name]) => !omitted.has(name));
 }
 
 export const calculation =
