@@ -87,3 +87,26 @@ test('説明にコード例を添える依頼と、すでにある例への質�
   ])
     assert.equal(delivery(mission).purpose, 'explain', mission);
 });
+
+test('疑問形の修正依頼は更新したコードを返せる経路に残します', () => {
+  for (const mission of [
+    'Can you fix this snippet?',
+    'Could you correct the syntax errors in this script?',
+    'Could you refactor the snippet and explain what changed?',
+    'Can you add a check for empty strings to the snippet?',
+    'このスクリプトを修正してもらえますか？',
+    'このソースコードを修正して理由を説明してください。'
+  ]) {
+    const d = delivery(mission + '\nSource: print(1');
+    assert.equal(d.purpose, 'code', mission);
+    assert.equal(d.file, 'result.txt', mission);
+  }
+  for (const mission of [
+    'Can you explain what this script fixes?',
+    'Is this snippet valid?',
+    'Does the script support line breaks?',
+    'Can you describe the behavior of this snippet?',
+    'このスクリプトの修正箇所はどこですか？'
+  ])
+    assert.equal(delivery(mission + '\nSource: print(1').purpose, 'explain', mission);
+});
