@@ -1,5 +1,6 @@
 import type {Registry} from './fleet.ts';
 import type {Catalog, Observation, TraceKind} from './models.ts';
+import type {ReportActivity} from './reports.ts';
 import type {ResumeReview, Snapshot} from './run.ts';
 
 export interface AttachmentLimits {
@@ -35,6 +36,7 @@ export interface LiveTrace {
   text: string;
 }
 export type RunUpdate = ((Snapshot & {unchanged?: false}) | {unchanged: true}) & {
+  activities?: Record<number, ReportActivity>;
   trace?: LiveTrace[];
   settling?: boolean;
 };

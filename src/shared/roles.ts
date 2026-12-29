@@ -1,4 +1,4 @@
-import type {Configuration, Member, Registry, Task} from '../contracts/index.ts';
+import type {Configuration, Member, Plan, Registry, RunEvent, Task} from '../contracts/index.ts';
 
 // The server and the dashboard each load the same role dictionary. Look
 // up a role again on replay so old executor nicknames cannot become titles.
@@ -14,6 +14,14 @@ export function roleName(role: string) {
 export function roleLabel(role: string) {
   const name = roleName(role);
   return name && name !== role ? role + ' / ' + name : (role ?? '未割当');
+}
+
+export const byInstance = (t: Task) => t.instance ?? t.agent;
+
+// Resolve the assignment at this event, before a replan or another worker
+// can take over. Tool proposals are reviewed by the owner of the design.
+export function eventTask(plan: Plan, event: RunEvent) {
+  return plan.tasks.find(t => t.id === (event.task === 'TOOLREVIEW' ? 'T1' : event.task));
 }
 
 // Single can only cover additional duties already assigned to its one executor.

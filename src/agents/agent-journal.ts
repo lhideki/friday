@@ -12,14 +12,13 @@ import type {
   Report,
   Research,
   RunEvent,
-  SummaryTable,
-  Task
+  SummaryTable
 } from '../contracts/index.ts';
 import {isAgentTask, targeted} from '../fleet/formation.ts';
 import {readJson} from '../persistence/sqlite.ts';
 import {clean} from '../planning/attachments.ts';
 import {apiNames, money as amount} from '../shared/metrics.ts';
-import {assignmentName, primaryRole, roleLabel} from '../shared/roles.ts';
+import {assignmentName, byInstance, eventTask, primaryRole, roleLabel} from '../shared/roles.ts';
 
 interface RecordedOutput
   extends Partial<Pick<Answer, 'preview' | 'file' | 'sections'>>,
@@ -38,7 +37,6 @@ interface RecordedOutput
 // Rebuild each instance's work from the append-only audit. No second copy of
 // attachments, prompts, raw model output, or private reasoning is necessary.
 // Always resolve role and task ownership using the definition at the event.
-const byInstance = (t: Task) => t.instance ?? t.agent;
 const apiName = (api: string) => apiNames[api] ?? 'モデル';
 
 // Read only the structured output committed with this exact finish event.
@@ -97,11 +95,15 @@ function outputNote(read: StatementSync, run: string, e: RunEvent) {
   return undefined;
 }
 
-export function agentJournal(db: DatabaseSync, report: Report): Journal {
-  const events = db
+export function journalEvents(db: DatabaseSync, report: Report) {
+  return db
     .prepare("SELECT json_remove(data,'$.report') AS entry FROM events WHERE run=? AND seq<=? ORDER BY seq")
     .all(report.id, report.seq)
     .map(row => readJson<RunEvent>(row.entry));
+}
+
+export function agentJournal(db: DatabaseSync, report: Report): Journal {
+  const events = journalEvents(db, report);
   const members = new Map<string, AgentRecord>();
   const read = db.prepare('SELECT body FROM artifacts WHERE run=? AND rev=? AND iteration=? AND name=?');
   const officers: Record<string, JournalEntry[]> = {Reporter: [], Manager: [], Observer: [], Router: [], Verifier: []};
@@ -224,8 +226,8 @@ export function agentJournal(db: DatabaseSync, report: Report): Journal {
       const sender = members.get(message.from);
       if (sender) log(sender, 'handoff', message.target + '(' + message.to + ')に成果を通知しました。', message.task);
     }
-    const task = plan.tasks.find(t => t.id === (e.task === 'TOOLREVIEW' ? 'T1' : e.task) && isAgentTask(t));
-    if (!task) continue;
+    const task = eventTask(plan, e);
+    if (!task || !isAgentTask(task)) continue;
     const member = members.get(e.instance ?? byInstance(task));
     if (!member) continue;
     switch (e.type) {

@@ -1,4 +1,8 @@
 import type {ServerResponse} from 'node:http';
+import type {ReportActivity} from '../contracts/index.ts';
+import {journalEvents} from '../agents/agent-journal.ts';
+import {taxonomy} from '../fleet/taxonomy.ts';
+import {agentActivity, hasActivity} from '../reporting/report-activity.ts';
 import {markdown} from '../reporting/report-export.ts';
 import {exportSnapshot} from '../reporting/report-files.ts';
 import {reportPdf} from '../reporting/report-pdf.ts';
@@ -22,20 +26,20 @@ export function historyRoutes(runtime: Runtime) {
       if (!['md', 'pdf'].includes(format)) return reply(400, {error: '出力形式を確認してください。'});
       const snapshot = exportSnapshot(runtime.db, id, at);
       if (!snapshot) return reply(404, {error: 'この時点の報告はありません。'});
-      const {report, files} = snapshot;
+      const {report, files, activity} = snapshot;
       let body;
       if (format === 'pdf') {
         if (printing) return reply(409, {error: '別の PDF を作成中です。しばらくしてから再度お試しください。'});
         printing = true;
         try {
-          body = await reportPdf(report, files);
+          body = await reportPdf(report, files, activity);
         } catch {
           return reply(500, {error: 'PDF を作成できませんでした。Chromium のセットアップをご確認ください。'});
         } finally {
           printing = false;
         }
         if (!runtime.report(id, at)) return reply(404, {error: 'この報告は削除されました。'});
-      } else body = markdown(report, files);
+      } else body = markdown(report, files, {activity});
       res.setHeader(
         'Content-Disposition',
         'attachment; filename="friday-' + id + '-E' + report.seq + '.' + format + '"'
@@ -83,6 +87,18 @@ export function historyRoutes(runtime: Runtime) {
       if (event) event.report = result.state.report = runtime.report(id, saved.seq);
     }
     if (!audit) result.resumeReview = resumeReview(runtime, result.state);
-    return reply(200, {...result, ...updates});
+    // A presentation-only projection for the visible checkpoints. Never attach
+    // artifact excerpts to an event, audit export, stored report or model input.
+    const activities: Record<number, ReportActivity> = {};
+    if (!audit) {
+      const checkpoints = result.events.flatMap(e => (e.report && hasActivity(e.report) ? [e.report] : []));
+      const last = checkpoints.at(-1);
+      const entries = after && last ? journalEvents(runtime.db, last) : result.events;
+      for (const report of checkpoints) {
+        const activity = agentActivity(report, entries, taxonomy, runtime.db);
+        if (activity) activities[report.seq] = activity;
+      }
+    }
+    return reply(200, {...result, ...updates, ...(Object.keys(activities).length ? {activities} : {})});
   };
 }

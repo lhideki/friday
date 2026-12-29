@@ -10,6 +10,7 @@ import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {markdown} from '../../src/reporting/report-export.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {authoredDocument} from '../../src/shared/report-layout.ts';
+import {expectValue} from '../fixtures/assertions.ts';
 import {documentCases, documentReplies, mission, passages} from '../fixtures/document-quality.ts';
 import {fakeProvider, generationReply, generationRequest} from '../fixtures/research-fixture.ts';
 
@@ -74,7 +75,15 @@ async function study(
     const snapshot = exportSnapshot(runtime.db, s.id)!;
     const report = authoredDocument(snapshot.report);
     const files = runtime.textFiles(s.id, s.rev, s.iteration);
-    return {s, events, calls, report, files, exported: markdown(snapshot.report, snapshot.files)};
+    return {
+      s,
+      events,
+      calls,
+      report,
+      files,
+      activity: snapshot.activity,
+      exported: markdown(snapshot.report, snapshot.files)
+    };
   } finally {
     runtime.close();
   }
@@ -85,7 +94,17 @@ test('最終査読は元の依頼と各確定候補を照合し、検査に合�
   for (const {texts, pass} of documentCases()) {
     const entries = [];
     for (const finalReview of ['independent', 'self'] as const) {
-      const {s, events, files, report, calls, exported} = await study(texts, {finalReview});
+      const {s, events, files, report, calls, exported, activity} = await study(texts, {finalReview});
+      assert.ok(activity);
+      const reading = activity.rows.find(row => row.summary.includes('査読'));
+      assert.ok(reading);
+      assert.equal(reading.name.startsWith('Reviewer'), finalReview === 'independent');
+      assert.equal(reading.summary.includes('自己査読'), finalReview === 'self');
+      assert.equal(
+        activity.rows.some(row => row.summary.includes('最終版に採用')),
+        pass
+      );
+      assert.ok(!exported.includes(activity.title));
       assert.equal(s.plan.resolved, 'single');
       assert.equal(s.plan.config.allowJoins, false);
       assert.equal(
@@ -140,7 +159,7 @@ test('最終査読は元の依頼と各確定候補を照合し、検査に合�
 
 test('回答だけの誤りは編集者に条件と節を返し、修正、固定検査、再査読を経てから報告します', async () => {
   const texts = [passages.valid, passages.valid, passages.reversed, passages.valid];
-  const {s, events, files, calls} = await study(texts, {iterations: 2}, (r, n) => {
+  const {s, events, files, calls, activity} = await study(texts, {iterations: 2}, (r, n) => {
     if (r.task.startsWith('READ')) return detect(r);
     return r.task === 'T4' && n === 2 ? documentReplies(correct).T4 : undefined;
   });
@@ -158,10 +177,20 @@ test('回答だけの誤りは編集者に条件と節を返し、修正、固�
   assert.ok(files['answer.md'].includes(passages.valid));
   assert.equal(s.finalReview?.answer?.source, s.results.T4);
   assert.notEqual(s.finalReview?.answer?.source, s.finalReview?.correction?.source);
+  const writer = activity?.rows.find(row => row.name.startsWith('Generalist'));
+  assert.ok(writer);
+  assert.match(writer.summary, /前の試行.*最終版に採用/);
+  const critic = expectValue(activity?.rows.find(row => row.name.startsWith('Reviewer')));
+  assert.match(critic.summary, /回答の査読.*第1節.*意味の相違.*修正を求め.*再査読/);
+  assert.deepEqual(
+    critic.sources,
+    events.filter(e => e.type === 'final_review' && e.reading?.target === 'answer').map(e => e.seq)
+  );
+  assert.equal(writer.summary.match(/最終版に採用/g)?.length, 1);
 });
 
 test('報告書だけを修正し、再査読した版だけを出力します', async () => {
-  const {s, events, calls, exported} = await study(
+  const {s, events, calls, exported, activity} = await study(
     [...correct.slice(0, 3), passages.obsolete],
     {iterations: 2},
     (r, n) => {
@@ -181,6 +210,14 @@ test('報告書だけを修正し、再査読した版だけを出力します',
   assert.equal(reports.length, 2);
   assert.match(reports[1].prompt, /条件1 第1節 意味や条件が一致しません/);
   assert.equal(events.filter(e => e.type === 'report_retry').length, 1);
+  const summary = activity?.rows.find(row => row.name.startsWith('Reporter'))?.summary;
+  assert.ok(summary);
+  assert.match(summary, /差し戻され.*最終版に採用/);
+  assert.match(
+    expectValue(activity?.rows.find(row => row.name.startsWith('Reviewer'))).summary,
+    /報告書の査読.*修正を求め.*再査読/
+  );
+  assert.equal(summary.match(/採用/g)?.length, 1);
   assert.ok(exported.includes(passages.valid));
   assert.ok(!exported.includes(passages.obsolete));
   assert.ok(events.every(e => !JSON.stringify(e).includes(passages.obsolete)));

@@ -23,6 +23,11 @@ th,td{padding:6px 10px;text-align:left;border-bottom:1px solid #d1dfe5}
 th{color:white;background:#203a51;font-weight:500}
 tbody tr:nth-child(even){background:#f0f5f8}
 tr,figure,section:not(.research):not(.funding):not(.repairs):not(.answer-body):not(.data):not(.answer-detail):not(.cost):not(.opinions):not(.observations){break-inside:avoid}
+.activity th:first-child{width:36%}
+.activity th:last-child{width:17%}
+.activity td:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.activity table{font-size:11px}
+.activity thead{display:table-header-group}
 .data table{font-size:11px}
 .data caption{margin:10px 0 4px;text-align:left;color:#475f72;font-weight:600;break-after:avoid}
 .data th,.data td{padding:4px 6px;text-align:right}

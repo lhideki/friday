@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, {type TestContext} from 'node:test';
 import type {ModelReply, Provider} from '../../src/contracts/index.ts';
+import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {answerWithLanguage} from '../../src/reporting/report-questions.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {expectValue} from '../fixtures/assertions.ts';
@@ -217,6 +218,11 @@ test('並列調査の中止では確定した検索だけを計上し、使用�
   assert.equal(state.report?.research?.calls, 1);
   assert.equal(state.report?.research?.pending, 1);
   assert.ok(state.report?.doubts.some(d => d.includes('未精算')));
+  const rows = expectValue(exportSnapshot(r.db, id)?.activity).rows;
+  assert.equal(rows.length, 2);
+  assert.match(expectValue(rows.find(w => w.name.endsWith('1/2'))).summary, /中断.*精算済み/);
+  assert.match(expectValue(rows.find(w => w.name.endsWith('2/2'))).summary, /未精算/);
+  assert.doesNotMatch(JSON.stringify(rows), /最終版|出典を/);
   assert.deepEqual(state.done, []);
 });
 
@@ -244,6 +250,11 @@ test('Reporter の応答が中止と重なっても、使用量だけを記録�
   );
   assert.equal(state.officerNotes?.Reporter, undefined);
   assert.doesNotMatch(JSON.stringify(events), /private reply/);
+  const at = (seq?: number) =>
+    expectValue(exportSnapshot(r.db, id, seq)?.activity?.rows.find(w => w.name.startsWith('Reporter')));
+  assert.match(at(cancel.seq).summary, /未精算/);
+  assert.match(at().summary, /中断.*精算済み/);
+  assert.doesNotMatch(at().summary, /private reply|執筆|採用/);
 });
 
 test('一時停止中の質問も中止し、判定後の回答生成を送らず質問台帳だけで精算します', async t => {

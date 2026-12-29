@@ -3,6 +3,7 @@ import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {auditBatch} from '../../src/agents/audit.ts';
 import type {Run, RunEvent} from '../../src/contracts/index.ts';
 import {readyBatch} from '../../src/fleet/scaling.ts';
@@ -196,6 +197,8 @@ test('途中参加後の停止と復帰で個体への指示を分離し、他�
   });
   const id = first.start({mission, budget: 500000});
   assert.equal((await first.wait(id)).status, 'paused');
+  const paused = expectValue(exportSnapshot(first.db, id));
+  assert.ok(paused.activity);
   first.close();
   const r = new Runtime({...opts, runner: async () => reports(true)});
   t.after(() => r.close());
@@ -221,6 +224,16 @@ test('途中参加後の停止と復帰で個体への指示を分離し、他�
   assert.equal(frame.nodes.usability1.support.checks.length, 2);
   assert.equal(frame.nodes.usability3.support.simulatedUser, true);
   assert.equal(frame.nodes.usability2.reusedFrom, undefined);
+  assert.deepEqual(exportSnapshot(r.db, id, paused.report.seq)?.activity, paused.activity);
+  const users = expectValue(exportSnapshot(r.db, id)?.activity).rows.filter(row => row.name.startsWith('UserReviewer'));
+  assert.equal(users.length, 3);
+  for (const row of users) {
+    assert.match(row.name, /[123]\/3$/);
+    if (row.name.endsWith('2/3')) {
+      assert.doesNotMatch(row.summary, /再利用/);
+      assert.match(row.summary, /旧版.*利用者の視点.*利用者の視点/);
+    } else assert.match(row.summary, /旧版.*再利用/);
+  }
   assert.equal(s.spending['user-reviewer-2'], s.spending['user-reviewer-1'] * 2);
 });
 

@@ -1,4 +1,4 @@
-import type {Brief, ManagerReport, ObserverReport, Report} from '../../src/contracts/index.ts';
+import type {Brief, ManagerReport, ObserverReport, Report, ReportActivity} from '../../src/contracts/index.ts';
 import {roleLabel} from '../../src/shared/roles.ts';
 import {authoredDocument, reportLayout, type AnswerPart, type ReportPart} from '../../src/shared/report-layout.ts';
 import {$, link, make} from '../dom.ts';
@@ -177,7 +177,7 @@ export async function downloadPdf(event: Event) {
   }
 }
 
-export function renderReport(report: Report | undefined | null, seek: Seek) {
+export function renderReport(report: Report | undefined | null, seek: Seek, activity?: ReportActivity) {
   const main = $('reportContent');
   $('reportSummary').hidden = !report;
   if (!report) {
@@ -414,6 +414,18 @@ export function renderReport(report: Report | undefined | null, seek: Seek) {
       row.append(evidence(item.source, seek), make('p', item.text));
       main.append(row);
     }
+  }
+  if (activity) {
+    const section = make('section', '', 'report-activity');
+    section.append(make('h3', activity.title));
+    for (const {name, summary, sources} of activity.rows) {
+      const row = make('div', '', 'activity-row');
+      const refs = make('div', '', 'report-evidence');
+      refs.append(...sources.map(seq => evidence(seq, seek)));
+      row.append(make('strong', name), make('span', summary), refs);
+      section.append(row);
+    }
+    main.append(section);
   }
   $('saveReport').href = '/api/runs/' + report.id + '/report?at=' + report.seq;
   $('savePdf').href = $('saveReport').getAttribute('href') + '&format=pdf';
