@@ -22,7 +22,7 @@ import type {
 } from '../../contracts/index.ts';
 import {isRecord} from '../../shared/guards.ts';
 import {answerMarkdown} from '../../workflows/writing.ts';
-import {checkAggregate} from './aggregate-check.ts';
+import {aggregateContext, checkAggregate} from './aggregate-check.ts';
 import {computeInsights, insightSections} from './insights.ts';
 import {tables} from './measurements.ts';
 import {computationInput, operations} from './planning.ts';
@@ -366,6 +366,8 @@ export function verifyTools(plan: Plan, files: Files, attachments: Attachment[])
         const {groups, columns, problem} = audit;
         check('入力表から組別に独立検算します', !problem, 'cap.composeTool');
         checks.at(-1)!.recalculation = {groups, columns};
+      } else if (aggregateContext(plan.config.mission, spec.resultTable)?.quotesOmitted) {
+        checks.at(-1)!.calculationQuotesOmitted = true;
       }
     }
     const savedAnswer: Answer = JSON.parse(files['answer.json']);

@@ -127,6 +127,10 @@ export function userBrief(
               ' です。'
           : '入力表からの独立検算は行っていません。集計条件と計算結果を照合してください。'
       );
+      if (s.reports.some(c => c.calculationQuotesOmitted))
+        notes.push(
+          '列の指定以外の引用を計算担当への指示から省きました。引用部分に計算条件がある場合は、結果に反映されているか確認してください。'
+        );
     }
     const coverage = s.reports.find(r => r.coverage)?.coverage;
     if (coverage) {

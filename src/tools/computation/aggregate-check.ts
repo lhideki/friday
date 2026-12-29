@@ -159,6 +159,18 @@ function understood(text: string, schema: TableRequirements, key: string, value:
     .replace(/次に|してください|します|して|する|[しでをのはもとやに。、]/g, '');
 }
 
+// Reproduce the mask using only the known column declaration, not
+// any other quoted data. A discrepancy may hide an operation or filter.
+export function aggregateContext(mission: string, required: TableRequirements) {
+  const {directive, instruction, material} = missionParts(mission);
+  const declaration = required.extra.split('。').find(part => part.includes('「'));
+  if (!declaration) return;
+  const projection = directive.replace(declaration, () => declaration.replace(/「[^」]+」/g, ' '));
+  const source = material.source;
+  const tail = source?.startsWith(required.extra) ? source.slice(required.extra.length) : source;
+  return {quotesOmitted: projection.normalize('NFKC').trim() !== instruction, tail};
+}
+
 export function checkAggregate(data: Calculation, table: Table, mission: string) {
   const {input, spec} = data;
   if (!spec.resultTable || !input || input.tables.length !== 1 || input.texts.length) return;
@@ -190,20 +202,9 @@ export function checkAggregate(data: Calculation, table: Table, mission: string)
   if (id && skipBlanks && !instruction.includes('最初の行だけ残し、次に' + blank)) return;
   // An omitted tail can prevent a check but never supply the grouping
   // operation, policy or expected value.
-  const {
-    directive,
-    instruction: masked,
-    material: {source: material}
-  } = missionParts(mission);
-  // A quoted filter or transformation disappears from the instruction.
-  // Reproduce the mask using only the known column declaration. Any
-  // other omission disqualifies the check, without interpreting its data.
-  const declaration = required.extra.split('。').find(part => part.includes('「'));
-  if (!declaration) return;
-  const projection = directive.replace(declaration, () => declaration.replace(/「[^」]+」/g, ' '));
-  if (projection.normalize('NFKC').trim() !== masked) return;
-  const tail = material?.startsWith(required.extra) ? material.slice(required.extra.length) : material;
-  if (!understood(instruction + (tail ?? '').replace(/\s/g, ''), required, key, value, id)) return;
+  const context = aggregateContext(mission, required);
+  if (!context || context.quotesOmitted) return;
+  if (!understood(instruction + (context.tail ?? '').replace(/\s/g, ''), required, key, value, id)) return;
   const checks = fields(required.columns, key, value, instruction, id);
   if (!checks.length) return;
   const expected = groups(source, names.indexOf(key), names.indexOf(value), names.indexOf(id), skipBlanks);

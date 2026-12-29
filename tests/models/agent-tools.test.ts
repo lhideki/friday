@@ -397,6 +397,29 @@ test('絶対値にした正しい集計結果を採用し、独立に検算で�
   assert.match(files['result.csv'], /"青","5","2"/);
   assert.ok(state.reports.every(c => !c.recalculation));
   assert.match(markdown(expectValue(state.report), files), /独立検算は行っていません/);
+  assert.doesNotMatch(markdown(expectValue(state.report), files), /列の指定以外の引用/);
+});
+
+test('計算の指示で引用が省略されたら、内容は転送せず検査記録と報告書に明示します', async t => {
+  const attachments = [{name: 'values.csv', data: Buffer.from('班,差分\n青,-3\n青,2\n').toString('base64')}];
+  const mission =
+    '添付表から班別の差分を集計し、「絶対値」で計算してください。列は順に「班」「合計」「件数」とします。';
+  const tool = command(
+    'rows=payload["tables"][0]["rows"]\n' +
+      'result=[[k,sum(int(v) for a,v in rows if a==k),sum(1 for a,v in rows if a==k)] for k in sorted(set(a for a,v in rows))]\n' +
+      'print(json.dumps({"columns":["班","合計","件数"],"rows":result}))'
+  );
+  const {state, files, chats} = await mock(t, tool, mission, {attachments, iterations: 1});
+  assert.equal(state.status, 'completed');
+  assert.match(files['result.csv'], /"青","-1","2"/);
+  assert.ok(state.reports.every(c => !c.recalculation));
+  assert.doesNotMatch(JSON.stringify(chats.filter(c => c.task === 'T2')), /絶対値/);
+  assert.doesNotMatch(files['tests.json'], /絶対値/);
+  assert.ok(state.reports.some(c => c.calculationQuotesOmitted));
+  assert.match(files['tests.json'], /calculationQuotesOmitted/);
+  const report = markdown(expectValue(state.report), files);
+  assert.match(report, /独立検算は行っていません/);
+  assert.match(report, /列の指定以外の引用.*計算/);
 });
 
 test('明示した列と異なる診断表を採用せず、指定された指標だけを全行から作図します', async t => {
