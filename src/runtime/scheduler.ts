@@ -1,6 +1,7 @@
 import {auditBatch} from '../agents/audit.ts';
 import {reserveShell} from '../tools/shell/sdk.ts';
 import {findings} from '../tools/web-search.ts';
+import {PreviewUnavailable} from '../tools/verification/browser.ts';
 import {fileChecks} from '../tools/verification/files.ts';
 import {simulationChecks} from '../tools/verification/simulation.ts';
 import {reviewContext} from '../tools/computation/review.ts';
@@ -95,6 +96,11 @@ export async function advance(runtime: Runtime, s: Run, attachments: Attachment[
   if (terminal.includes(s.status)) return;
   if (controller.signal.aborted) return runtime.limit(s, '時間上限');
   if (failures.length) {
+    // Walkthroughs run before UserReviewer sends its first request. Leave
+    // any concurrent call with unknown usage in flight and fully reserved.
+    const unavailable = failures.filter(f => f.error instanceof PreviewUnavailable);
+    for (const {task} of unavailable)
+      if (task.role === 'UserReviewer') s.inflight = s.inflight.filter(id => id !== task.id);
     releaseUnsent(s);
     if (!s.reserved && failures.length === 1 && failures[0].error.designIssues)
       return evaluate(runtime, s, attachments, undefined, failures[0].error.designIssues);
@@ -116,6 +122,14 @@ export async function advance(runtime: Runtime, s: Run, attachments: Attachment[
     s.status = 'failed';
     const {task: owner, error: failure} = failures[0];
     const task = s.plan.tasks.find(t => t.parallelFor === owner.id && t.id === failure.workerTask) ?? owner;
+    if (unavailable.length === failures.length) {
+      runtime.record(s, 'error', failure.message + (s.reserved ? ' 未精算額を確認してください。' : ''), {
+        task: task.id,
+        agent: task.agent,
+        instance: task.instance
+      });
+      return;
+    }
     if (failure instanceof ModelHttpError) {
       const role = primaryRole(task);
       runtime.record(

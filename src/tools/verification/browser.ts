@@ -2,6 +2,13 @@ import type {Page} from 'playwright';
 import type {Capture, Files} from '../../contracts/index.ts';
 import {launchBrowser} from '../../platform/chromium.ts';
 
+// No generated content has run while the isolated browser is being prepared.
+export class PreviewUnavailable extends Error {
+  constructor() {
+    super('検査用の Chromium を準備できず、操作試験を開始できませんでした。実行環境をご確認ください。');
+  }
+}
+
 // A file preview gets one isolated, disposable origin. No application
 // runtime is injected. Never expose the dashboard, host files or a profile.
 const offline =
@@ -16,7 +23,12 @@ export async function isolatedPage(
   const type = extension === 'html' ? 'text/html' : extension === 'svg' ? 'image/svg+xml' : undefined;
   if (!type || !files['artifact.txt']) throw Error('プレビューできるファイルがありません。');
   const url = 'https://preview.invalid/result.' + extension;
-  const browser = await launchBrowser();
+  signal?.throwIfAborted();
+  const browser = await launchBrowser().catch(() => {
+    signal?.throwIfAborted();
+    throw new PreviewUnavailable();
+  });
+  let supplied = false;
   const stop = () => browser.close().catch(() => {});
   signal?.addEventListener('abort', stop, {once: true});
   const watchdog = setTimeout(stop, 18000);
@@ -24,15 +36,18 @@ export async function isolatedPage(
     signal?.throwIfAborted();
     const context = await browser.newContext({timezoneId: 'Asia/Tokyo', serviceWorkers: 'block', offline: true});
     await context.routeWebSocket('**/*', socket => socket.close());
-    await context.route('**/*', route => {
+    await context.route('**/*', async route => {
       const req = route.request();
       if (req.url() !== url || !req.isNavigationRequest() || req.method() !== 'GET' || req.frame().parentFrame())
         return route.abort();
-      return route.fulfill({
+      // A navigation can fail *because* of the app (e.g. an unresponsive
+      // script). Keep those failures attributable to the artifact.
+      await route.fulfill({
         contentType: type + '; charset=utf-8',
         headers: {'Content-Security-Policy': offline},
         body: files['artifact.txt']
       });
+      supplied = true;
     });
     const page = await context.newPage();
     context.on('page', other => {
@@ -51,6 +66,7 @@ export async function isolatedPage(
     return await action(page, errors);
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (!supplied) throw new PreviewUnavailable();
     return onError(error instanceof Error ? error : new Error(String(error)));
   } finally {
     clearTimeout(watchdog);
