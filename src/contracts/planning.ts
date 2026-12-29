@@ -265,6 +265,7 @@ export interface Classification {
   perspectives: string[];
   researchReason: string;
   researchAllowed: boolean;
+  researchProhibited: boolean;
   artifactRequested: boolean;
   documentRequested: boolean;
   external: boolean;

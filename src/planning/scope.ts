@@ -100,7 +100,7 @@ export function resolveMission(options: PlanOptions, catalog: Catalog, proposal:
   const {features, sync, explicitStrategy} = classification;
   // A Manager recommendation is quoted separately. It never changes the
   // user's mission text or turns a document into a research-only job.
-  const conflict = !!options.searchTopic && (!classification.researchAllowed || excludesPublicSources(mission));
+  const conflict = !!options.searchTopic && (classification.researchProhibited || excludesPublicSources(mission));
   const explicit = !!options.searchTopic && !conflict && !classification.webSearch;
   const requested =
     !explicit &&

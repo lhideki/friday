@@ -152,3 +152,26 @@ test('原文と引用、学術用語中の offline を調査禁止と誤認し�
     assert.equal(p.searches, 0, other);
   }
 });
+
+test('検索自体が説明や制作の対象でも、明示した公開語だけで1回の調査を許可できます', () => {
+  for (const other of [
+    'Explain web search.',
+    'Web検索とは何か説明してください。',
+    'Web検索の機能を持つアプリの仕様案を作ってください。'
+  ]) {
+    const implicit = plan({mission: other}, taxonomy.agents, catalog);
+    assert.equal(implicit.searches, 0, other);
+    const proposed = plan(
+      {mission: other, managerResearch: 'example', strategy: 'hierarchical'},
+      taxonomy.agents,
+      catalog
+    );
+    assert.equal(proposed.searches, 0, other);
+    const p = plan({...opts, mission: other}, taxonomy.agents, catalog);
+    assert.deepEqual(p.issues, [], other);
+    assert.equal(p.searches, 1, other);
+    const forbidden = plan({...opts, mission: other + ' Do not browse.'}, taxonomy.agents, catalog);
+    assert.ok(forbidden.issues.length > 0, other);
+    assert.equal(forbidden.searches, 0, other);
+  }
+});

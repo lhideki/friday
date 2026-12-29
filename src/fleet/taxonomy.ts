@@ -371,7 +371,10 @@ export function classifyMission(mission: string, proposal: Features = {}, refere
     researchers,
     perspectives,
     researchReason,
+    // Describing a search feature is not consent to research. A distinct
+    // user authorization may still request it unless the task forbids it.
     researchAllowed: !restricted && !searchFeature && !aboutSearch,
+    researchProhibited: restricted,
     artifactRequested,
     documentRequested,
     external,
