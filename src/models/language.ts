@@ -18,7 +18,7 @@ import {bindAgentModels} from './agent-models.ts';
 import {AgentFleet} from './ai-agents.ts';
 import {decisionRequest, interpretDecision} from './decisions.ts';
 import {levels} from './effort.ts';
-import {metered, price} from './selection.ts';
+import {metered, price} from './usage.ts';
 
 export const line = (value: unknown, length = 320) =>
   clean(String(value ?? ''))

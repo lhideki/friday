@@ -20,7 +20,7 @@ import {applyFocus, focusInstruction} from '../models/agent-models.ts';
 import {interpretDecision, mockDecision} from '../models/decisions.ts';
 import {parseDecision} from '../models/response.ts';
 import {ResponseProblem} from '../models/schema.ts';
-import {metered} from '../models/selection.ts';
+import {metered} from '../models/usage.ts';
 import {primaryRole} from '../shared/roles.ts';
 import type {Runtime} from './runtime.ts';
 
