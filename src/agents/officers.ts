@@ -17,6 +17,7 @@ import type {Runtime} from '../runtime/runtime.ts';
 import {canJoin, roleLabel} from '../shared/roles.ts';
 import {improvements, qualityRatings} from '../tools/verification/experience.ts';
 import {routerQuote} from './router.ts';
+import {verificationLimits} from './observer.ts';
 import {nextOpportunity, unmet} from './improvements.ts';
 import {documentEvidence, parseDocument, type DocumentEvidence} from '../reporting/document-design.ts';
 import {attributed, factsFor} from '../reporting/measurement-evidence.ts';
@@ -34,6 +35,10 @@ interface OfficerContext {
   remainingUSD: number;
   issues?: string[];
   verification?: string;
+  verificationScope?: {
+    limits: string[];
+    polarity?: {links: number; compared: number; reversed: number};
+  };
   tests?: {name: string; passed: boolean}[];
   candidates?: {key: string; proposal: string; score?: number; missing?: number}[];
   manager?: string;
@@ -290,6 +295,22 @@ export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
   if (s.cost + s.reserved + job.ceiling > workBudget(s) || limit <= 0)
     return skip('残予算または残り時間が不足するため、記録に基づく結果を表示します。');
   const context: OfficerContext = evidence(s, role);
+  if (role === 'Verifier' || role === 'Observer') {
+    // Use the same boundaries as the deterministic report. A source URL
+    // match alone says nothing about the truth of a claim. Do not forward
+    // the linked passages or count repeated checks of the same set twice.
+    const limits = verificationLimits(s);
+    const review = s.reports.find(c => c.citationReview)?.citationReview;
+    const verificationScope: NonNullable<OfficerContext['verificationScope']> = {limits};
+    if (review) {
+      const {links, compared, reversed} = review;
+      verificationScope.polarity = {links, compared, reversed};
+    }
+    // Retain the original check record, including failures, if the extra
+    // context would exceed the existing reservation.
+    if (limits.length && Buffer.byteLength(JSON.stringify({...context, verificationScope})) <= (job.contextBytes ?? 0))
+      context.verificationScope = verificationScope;
+  }
   if (role === 'Reporter' && s.finalReview?.correction?.target === 'report')
     context.issues = [
       '前回の報告書への指摘です。' + s.finalReview.correction.reason + '。根拠と照合し、修正してください。'
