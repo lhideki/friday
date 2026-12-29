@@ -225,6 +225,9 @@ test('管制画面から実行、介入、再生、再接続、監査、生成�
   await page.click('#steer');
   await page.locator('.event').filter({hasText: '期限を追加'}).waitFor();
   await page.click('#resume');
+  // The deliberately incomplete T2 reply must trigger a visible retry before
+  // the corrected app is verified. Check each milestone with the usual timeout.
+  await page.locator('#log .event').filter({hasText: /RETRY/}).first().waitFor();
   await page.locator('#result a').first().waitFor();
   const id = r.list()[0].id;
   const {state, events} = r.read(id);

@@ -112,6 +112,8 @@ test('性能目標と検索回数を事前確認し、生成した処理の試�
   assert.equal(await workers.count(), 2);
   await page.click('#node-worker2 .node-select');
   await page.click('#details .ask-member');
+  // The selector keeps its default until the roster for this report has loaded.
+  await page.locator('#questionTarget:enabled').waitFor();
   assert.equal(await page.inputValue('#questionTarget'), 'agent:trainer-2');
   await page.click('#closeReport');
   const {events} = runtime.read(runtime.list()[0].id);
