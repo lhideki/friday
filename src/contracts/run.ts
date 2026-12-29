@@ -3,7 +3,7 @@ import type {Provider} from './models.ts';
 import type {Features, Files, Ledger, Plan, Proposal} from './planning.ts';
 import type {Check, Checkpoint, FuzzyPolicy, Improvement, ImprovementResult, Progress, Reading} from './quality.ts';
 import type {ApiTotals, Metrics, Opinion, Report, SearchActivity} from './reports.ts';
-import type {Recommendation} from './requests.ts';
+import type {Recommendation, ShellOutcome} from './requests.ts';
 import type {Instruction, Join} from './tasks.ts';
 
 export type Capture = (image: Uint8Array, name?: string) => void;
@@ -66,6 +66,7 @@ export interface Run extends Checkpoint {
   searchLimit: number;
   searchUsed: number;
   searchActivity?: SearchActivity;
+  writingTools?: Partial<Record<'T2' | 'T3', {event_id: string; outcome: ShellOutcome}>>;
   byApi?: ApiTotals;
   report?: Report;
   questionUsage?: Ledger;

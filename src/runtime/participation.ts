@@ -1,4 +1,5 @@
 import {auditEstimate} from '../agents/audit.ts';
+import {writingToolEvidence} from '../agents/tool-evidence.ts';
 import {fitFor} from '../agents/fleet-review.ts';
 import {estimateWork} from '../agents/manager.ts';
 import {officerReserve} from '../agents/officers.ts';
@@ -543,7 +544,9 @@ export function handoffFor(task: Task, state: Run, files: Files) {
   }
   if (isWriting(task.workflow)) {
     if (task.id !== 'T4' && !task.prior) return;
+    const shellActivity = task.id === 'T4' ? writingToolEvidence(state) : undefined;
     return {
+      ...(shellActivity ? {shellActivity} : {}),
       ...(task.id === 'T4' || task.prior === 'T2' ? {draft: JSON.parse(files['draft.json']).sections} : {}),
       ...(task.id === 'T4' || task.prior === 'T3' ? {findings: JSON.parse(files['findings.json']).points} : {})
     };

@@ -144,6 +144,7 @@ export async function infer(
           },
           shell
         );
+        if (!first) requests.shellOutcome = shell?.outcome ?? 'notOffered';
         if (!signal.aborted && allowance && unsent[task.id] === allowance.follow) {
           unsent[task.id] = 0;
           s.reserved -= allowance.follow;

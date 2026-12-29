@@ -310,6 +310,14 @@ export async function execute(
     queueSupport(s, t, decision && 'support' in decision ? decision : undefined, request.fit);
   s.inflight = s.inflight.filter(id => id !== t.id);
   s.results[t.id] = s.id + '-' + (s.seq + 1);
+  if (
+    (t.id === 'T2' || t.id === 'T3') &&
+    (t.workflow === 'general' || t.workflow === 'document') &&
+    request.shellOutcome
+  ) {
+    s.writingTools ??= {};
+    s.writingTools[t.id] = {event_id: s.results[t.id], outcome: request.shellOutcome};
+  }
   const result =
     t.id === 'T5'
       ? {reports: s.reports, userChecks: s.userChecks}
