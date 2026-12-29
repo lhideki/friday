@@ -2,6 +2,7 @@ import type {
   Annotation,
   Answer,
   Catalog,
+  Check,
   Delivery,
   Executor,
   Files,
@@ -19,6 +20,7 @@ import {missionParts} from '../planning/mission.ts';
 import {createTask} from '../planning/task.ts';
 import {documentProse} from '../shared/document-prose.ts';
 import {primaryRole, roleLabel} from '../shared/roles.ts';
+import {citationReview, type Link, sourceTitle} from './verification/citation-review.ts';
 
 interface SearchOutput {
   type: string;
@@ -207,7 +209,7 @@ export function reportFor(task: Task, decision?: object) {
 // there is no space between citations. Preserve punctuation inside links.
 function knownLinks(text: string, urls: Set<string>) {
   const scheme = /https?:\/\//gi;
-  let found = false;
+  const found: Link[] = [];
   for (let match; (match = scheme.exec(text)); ) {
     const before = text[match.index - 1];
     let end = scheme.lastIndex;
@@ -225,13 +227,13 @@ function knownLinks(text: string, urls: Set<string>) {
     const marker = text.slice(start, match.index);
     const bare = link.replace(/[,.]+$/, '');
     const wrapped = marker && text[start - 1] !== '\\' && bare.endsWith(marker);
-    const target = URL.parse(wrapped ? bare.slice(0, -marker.length) : link);
+    let target = URL.parse(wrapped ? bare.slice(0, -marker.length) : link);
     if (!target || !urls.has(target.href)) {
-      if (wrapped || before === '(' || before === '<') return false;
-      const plain = URL.parse(bare);
-      if (!plain || !urls.has(plain.href)) return false;
+      if (wrapped || before === '(' || before === '<') return;
+      target = URL.parse(bare);
+      if (!target || !urls.has(target.href)) return;
     }
-    found = true;
+    found.push({url: target.href, start: match.index, end});
     scheme.lastIndex = end;
   }
   return found;
@@ -239,10 +241,12 @@ function knownLinks(text: string, urls: Set<string>) {
 
 export function checkResearch(tasks: Task[], files: Files, live: boolean | undefined, mission = '') {
   const urls = new Set<string>();
-  const checks = tasks
+  const reports: Research[] = [];
+  const checks: Check[] = tasks
     .filter(t => t.webSearch)
     .map(t => {
       const data: Research = JSON.parse(files[t.files[0]]);
+      reports.push(data);
       if (live) for (const source of data.citations) urls.add(source.url);
       const ok = live
         ? data.citations.length > 0 && data.citations.every(c => c.start >= 0 && c.end <= data.text.length)
@@ -259,7 +263,19 @@ export function checkResearch(tasks: Task[], files: Files, live: boolean | undef
     // research citations. Do not reinterpret exclusions as requirements.
     const excluded =
       /URL.{0,20}(?:不要|省略|禁止|しない|せず|しなくて|せぬ|記載しません)|\b(?:not|never|don't)\s+(?:include|cite|list|show)\b/i;
-    if (explicit.test(instruction) && !excluded.test(instruction) && !/https?:\/\//i.test(mission)) {
+    // A negative research topic does not negate an affirmative instruction
+    // in another clause. Require a direct request, not a quoted example.
+    const clauses = instruction.split(/[。、,.!！\n]/);
+    const mapping = clauses.some(clause => {
+      if (/例え|たとえば|例示|ならば|場合は/.test(clause)) return false;
+      return (
+        /各(?:主張|記述|項目).{0,40}(?:出典|参照元|引用元)を(?:(?:対応付け|対応づけ|添え)て|併記し(?:て)?)(?:ください|下さい|ほしい)?\s*$/.test(
+          clause
+        ) || /(?:^|\band\s+)\s*(?:please\s+)?cite (?:a )?sources? for each claim\s*$/i.test(clause)
+      );
+    });
+    const required = clauses.some(clause => explicit.test(clause) && !excluded.test(clause));
+    if ((mapping || required) && !/https?:\/\//i.test(mission)) {
       const answer: Answer = JSON.parse(files['answer.json']);
       const text = [
         answer.title,
@@ -271,16 +287,33 @@ export function checkResearch(tasks: Task[], files: Files, live: boolean | undef
           return [
             heading,
             ...documentProse(body).flatMap(block =>
-              block.kind === 'table' ? [...block.columns, ...block.rows.flat()] : [block.value]
+              block.kind === 'table' ? [...block.columns, ...block.rows.map(row => row.join('\t'))] : [block.value]
             )
           ];
         })
       ].join('\n');
-      checks.push({
-        ok: knownLinks(text, urls),
-        target: 'T4',
-        name: '回答の出典 URL と検索結果の URL が一致します (記述内容の検証は含みません)'
-      });
+      const links = knownLinks(text, urls);
+      const review = citationReview(reports, text, links ?? [], answer.sections);
+      if (required)
+        checks.push({
+          ok: !!links?.length,
+          target: 'T4',
+          name: '回答の出典 URL と検索結果の URL が一致します (記述内容の検証は含みません)',
+          citationReview: review
+        });
+      if (mapping)
+        checks.push({
+          ok: !!links && (review.mapped > 0 || review.named) && !review.unlinked,
+          target: 'T4',
+          name: '回答と調査した出典の対応を示し、要約と同じ主張を単独で記す節にも出典を添えてください',
+          citationReview: review
+        });
+      if (review.compared)
+        checks.push({
+          ok: !review.reversed,
+          target: 'T4',
+          name: '同じ出典と条件について調査要約と回答の肯定・否定を一致させてください'
+        });
     }
   }
   return checks;
@@ -330,7 +363,7 @@ function briefing(task: string, report: Research) {
   for (const c of citations) {
     const source = {
       url: c.url,
-      title: Array.from(c.title).slice(0, 80).join(''),
+      title: sourceTitle(c.title),
       ...locationOf(report, c, text.length)
     };
     const size = bytes(source) + 1;
