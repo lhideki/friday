@@ -1,7 +1,6 @@
 import {auditEstimate} from '../agents/audit.ts';
 import {fitFor} from '../agents/fleet-review.ts';
 import {estimateWork} from '../agents/manager.ts';
-import {strategyBrief} from '../agents/observer.ts';
 import {officerReserve} from '../agents/officers.ts';
 import {contracts, noteBytes, supportTasks, userReviewReason} from '../agents/support.ts';
 import type {
@@ -22,6 +21,7 @@ import type {
 } from '../contracts/index.ts';
 import {bindInstances, dependencyGraph} from '../fleet/formation.ts';
 import {limitFor, reviewSize} from '../fleet/scaling.ts';
+import {strategyBrief} from '../fleet/strategy-brief.ts';
 import {classifyMission, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
 import {decisionsEnabled} from '../models/agent-models.ts';
 import {validate} from '../planning/assignments.ts';

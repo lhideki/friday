@@ -1,6 +1,6 @@
-import {strategyBrief} from '../agents/observer.ts';
 import type {Catalog, Observation, Plan, PlanOptions, Proposal} from '../contracts/index.ts';
 import {dependencyGraph, formation} from '../fleet/formation.ts';
+import {strategyBrief} from '../fleet/strategy-brief.ts';
 import {taxonomy} from '../fleet/taxonomy.ts';
 import {allocate} from './allocation.ts';
 import {assignTasks, orderAssignments, validate} from './assignments.ts';

@@ -12,6 +12,14 @@ useLocalData();
 const mission =
   '検証標本のデータセットで最高性能を目指してください。評価指標はF1です。性能を追求した手法の調査もお願いします。F1>0.9以上を達成してください。';
 
+test('編成方針と予測処理は同じ指標名と目標表記を使い、従来の参照先も維持します', async () => {
+  const labels = await import('../../src/shared/metric-labels.ts');
+  const prediction = await import('../../src/tools/computation/prediction/data.ts');
+  assert.equal(labels.metricNames, prediction.metricNames);
+  assert.equal(labels.goalLabel, prediction.goalLabel);
+  assert.equal(labels.goalLabel({metric: 'recall', operator: '>=', value: 0.92}), '再現率 >= 0.92');
+});
+
 test('手法の調査と性能目標があれば初期編成から調査を引き継ぎ、どの Strategy でも計算できます', () => {
   for (const strategy of ['auto', ...Object.keys(taxonomy.structures)]) {
     const p = plan({mission, budget: 1e6, strategy});

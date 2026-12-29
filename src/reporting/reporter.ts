@@ -1,6 +1,6 @@
 import {managerAnswer} from '../agents/manager.ts';
 import {observerAnswer} from '../agents/observer.ts';
-import {goalLabel, metricNames} from '../tools/computation/prediction/data.ts';
+import {goalLabel, metricNames} from '../shared/metric-labels.ts';
 import type {ManagerReport, ObserverReport, Repair, Report, Run, RunEvent} from '../contracts/index.ts';
 import {addMetric} from '../shared/metrics.ts';
 import {userBrief} from './report-content.ts';

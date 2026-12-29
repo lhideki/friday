@@ -3,7 +3,7 @@ import {record, text} from '../../models/schema.ts';
 import {clean} from '../../planning/attachments.ts';
 import {isRecord} from '../../shared/guards.ts';
 import {computeInsights} from './insights.ts';
-import {goalLabel} from './prediction/data.ts';
+import {goalLabel} from '../../shared/metric-labels.ts';
 import {readTable} from './tabular.ts';
 import {shellDescription} from '../shell/sandbox.ts';
 

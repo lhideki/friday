@@ -2,10 +2,10 @@ import type {Account, BatchAudit, Binding, BudgetAudit, Requests, Run, Task, Wor
 import {idleTask} from '../fleet/dispatch.ts';
 import {isAgentTask} from '../fleet/formation.ts';
 import {limitFor} from '../fleet/scaling.ts';
+import {strategyBrief} from '../fleet/strategy-brief.ts';
 import {generationFor} from '../models/agent-models.ts';
 import {workBudget} from '../runtime/consultations.ts';
 import {canJoin} from '../shared/roles.ts';
-import {strategyBrief} from './observer.ts';
 
 const sameBinding = (call: Binding, binding?: Binding) =>
   !!call &&

@@ -9,16 +9,14 @@ import type {
   Table,
   TableSource
 } from '../../../contracts/index.ts';
+import {metricNames} from '../../../shared/metric-labels.ts';
 import {checksum} from '../../digest.ts';
 import {readTable} from '../tabular.ts';
 
+export {metricNames};
+export {goalLabel} from '../../../shared/metric-labels.ts';
+
 const identifier = /^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,63}$/u;
-export const metricNames: Record<Metric, string> = {
-  accuracy: '正解率',
-  precision: '適合率',
-  recall: '再現率',
-  f1: 'F1'
-};
 const metricPattern =
   /(?<![a-z0-9])(?:正解率|適合率|再現率|accuracy|precision|recall|f1(?:スコア|[\s-]*score)?)(?![a-z0-9])/gi;
 const metricKey = (token: string) =>
@@ -48,7 +46,6 @@ export function metricGoal(text: string, metric?: string): MetricGoal | undefine
   return undefined;
 }
 
-export const goalLabel = (goal: MetricGoal) => metricNames[goal.metric] + ' ' + goal.operator + ' ' + goal.value;
 export const meetsGoal = (goal: MetricGoal, score: number) =>
   goal.operator === '>' ? score > goal.value : score >= goal.value;
 export function goalResult(goal: MetricGoal, development: Pick<Scores, Metric>, validation: Pick<Scores, Metric>) {
