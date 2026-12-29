@@ -15,8 +15,32 @@ const reasons: Record<string, string> = {
   unsettled: '未精算の呼び出しがあるため再送を保留しました',
   unavailable: '再試行できる担当や代替モデルがありません',
   error: '実行環境または応答を確認してください',
-  empty: '試験結果がありません'
+  empty: '試験結果がありません',
+  evidence: 'この版の検査記録と保存結果の一致を確認できないため、成果物を確定しません'
 };
+
+// Describe the boundary of the checks, without copying free-form model
+// text, source data, or a previous attempt's verdict into the report.
+function verificationLimits({plan}: Run) {
+  const {delivery} = plan;
+  const limits: string[] = [];
+  if (plan.catalog.live && plan.tasks.some(t => t.webSearch))
+    limits.push('出典の形式や URL の一致だけでは、原資料が各主張を裏付けるかは確認できません。');
+  if (!plan.researchOnly && !delivery?.simulation && !delivery?.previewOnly) {
+    if (delivery?.metric) limits.push('評価値は今回のデータと評価条件に限られます。別のデータでの性能は未確認です。');
+    else if (delivery?.dynamic)
+      limits.push(
+        '同じ処理の再実行で確認できるのは再現性です。独立した検算の範囲は、別の方法で照合した項目に限られます。'
+      );
+    else if (delivery?.goals || delivery?.kind === 'analysis')
+      limits.push('集計値の照合は記録した項目に限られます。集計方法の妥当性や解釈は原資料と照合してください。');
+    else if (delivery?.format === 'text' && !delivery.convert)
+      limits.push('文書の検査は構成と形式を中心に行います。要件の網羅性や事実関係は原資料と照合してください。');
+    else if (delivery?.format === 'file' || delivery?.format === 'app')
+      limits.push('動作の確認は検査した操作と条件に限られます。未検査の入力や環境での動作は未確認です。');
+  }
+  return limits;
+}
 
 // Read-only, deterministic advice for all strategies. Only the runtime can
 // schedule work, switch models or change the run state.
@@ -80,7 +104,7 @@ export function observe(
   const decision = stop ? 'stop' : issues.length ? 'improve' : enhancement ? 'enhance' : 'complete';
   const recipients = [...new Set(issues.map(i => i.instance || i.target))];
   const lines = [];
-  if (phase === 'verification') lines.push(passed + '/' + reports.length + ' 試験合格');
+  if (phase === 'verification' && reports.length) lines.push(passed + '/' + reports.length + ' 試験合格');
   if (userChecks.length) lines.push('利用者視点 ' + userChecks.filter(r => r.ok).length + '/' + userChecks.length);
   if (resolved) lines.push(resolved + ' 件改善しました');
   if (repeated) lines.push(repeated + ' 件が再発または未解決です');
@@ -100,9 +124,10 @@ export function observe(
   if (decision === 'complete')
     lines.push(
       reports.some(r => r.objective && !r.objective.achieved)
-        ? '成果物は検証済みです。性能目標は未達です。'
-        : '完了条件を達成しました'
+        ? '成果物の検査は完了しました。性能目標は未達です。'
+        : '記録した検査に合格しました。'
     );
+  if (decision === 'complete') lines.push(...verificationLimits(s));
   if (decision === 'enhance') lines.push('合格後の改善　' + enhancement);
   if (decision === 'complete' && s.qualityStop) lines.push(s.qualityStop);
   if (stop) lines.push(reasons[stop]);
@@ -144,7 +169,7 @@ export function observerAnswer(
   interventions: ReportSources['interventions']
 ): ObserverReport {
   const advice = s.observation?.rev === s.rev && s.observation.iteration === s.iteration ? s.observation : null;
-  const tested = s.done.includes('T5');
+  const tested = s.done.includes('T5') && advice?.stop !== 'evidence';
   const checks = (original: Check[]) => ({
     total: original.length,
     passed: original.filter(r => r.ok).length,
@@ -169,7 +194,7 @@ export function observerAnswer(
       verdict === 'complete'
         ? s.reports.some(r => r.ok && r.objective?.achieved === false)
           ? '成果物の検査は完了しました。性能目標は未達です。'
-          : '完了条件を満たしました。'
+          : '記録した検査に合格しました。'
         : verdict === 'improve'
           ? '修正と再検証を提案します。必要な予約額は ' + usd(advice.required) + ' です。'
           : verdict === 'enhance'
@@ -187,6 +212,7 @@ export function observerAnswer(
     source,
     answer,
     verdict,
+    ...(tested && fixed.total ? {limits: verificationLimits(s)} : {}),
     fixed,
     user,
     improvementTarget: s.briefing?.budgetPolicy?.improvementTarget,

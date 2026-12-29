@@ -84,6 +84,7 @@ export async function evaluate(
   corrections: Record<string, string | undefined> = {}
 ) {
   if (s.refinement && finishRefinement(runtime, s, invalid)) invalid = undefined;
+  if (!invalid && !designIssues && !runtime.confirmVerification(s)) return;
   const phase = invalid ? 'format' : 'verification';
   const reports =
     designIssues ??
@@ -286,6 +287,8 @@ export async function evaluate(
       await consultOfficer(runtime, s, 'Reporter');
       if (s.status !== 'running') return;
     }
+    // Officers may have run asynchronously since the first check.
+    if (s.plan.officers && !runtime.confirmVerification(s)) return;
     s.status = 'completed';
     const goal = s.reports.find(r => r.ok && r.objective)?.objective;
     runtime.record(
@@ -295,7 +298,7 @@ export async function evaluate(
         ? '成果物を検証しました。性能目標は' + (goal.achieved ? '達成' : '未達') + 'です。'
         : s.plan.delivery?.simulation
           ? '模擬実行の検査が完了しました。アプリは生成していません。'
-          : 'すべての試験に合格し、成果物を確定しました。'
+          : '記録した検査に合格し、成果物を確定しました。'
     );
     return;
   }

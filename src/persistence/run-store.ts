@@ -125,6 +125,48 @@ export class RunStore {
   report(id: string, at?: number) {
     return reportAtSequence(this.db, id, at);
   }
+
+  // Unlike files(), completion cannot inherit tests from an earlier attempt.
+  // Match the exact event and its saved test file to the current
+  // checkpoint, including reviewer checks which are only in the event.
+  matchesVerification(s: Run) {
+    const seq = Number(s.results.T5?.slice(s.id.length + 1));
+    if (
+      !s.done.includes('T5') ||
+      !Number.isSafeInteger(seq) ||
+      seq < 1 ||
+      seq > s.seq ||
+      s.results.T5 !== s.id + '-' + seq
+    )
+      return false;
+    const row = this.db
+      .prepare(
+        `SELECT e.data, a.body FROM events e JOIN artifacts a ON a.run=e.run
+        WHERE e.run=? AND e.seq=? AND a.rev=? AND a.iteration=? AND a.name='tests.json'`
+      )
+      .get(s.id, seq, s.rev, s.iteration);
+    if (!row) return false;
+    try {
+      const event = readJson<RunEvent>(row.data);
+      const expected = JSON.stringify(s.reports);
+      return (
+        event.type === 'finish' &&
+        event.task === 'T5' &&
+        event.run_id === s.id &&
+        event.event_id === s.results.T5 &&
+        event.seq === seq &&
+        event.rev === s.rev &&
+        event.iteration === s.iteration &&
+        event.files?.includes('tests.json') === true &&
+        JSON.stringify(event.reports) === expected &&
+        JSON.stringify(readJson(row.body)) === expected &&
+        JSON.stringify(event.userChecks) === JSON.stringify(s.userChecks)
+      );
+    } catch {
+      return false;
+    }
+  }
+
   files(id: string, rev: number, iteration: number): Artifacts;
   files(id: string, rev: number, iteration: number, textOnly: true): Files;
   files(id: string, rev: number, iteration: number, textOnly = false): Artifacts {

@@ -466,13 +466,23 @@ export class Runtime {
     }
   }
 
+  confirmVerification(s: Run) {
+    if (this.store.matchesVerification(s)) return true;
+    const advice = this.advise(s, {stop: 'evidence'});
+    s.status = 'failed';
+    this.record(s, 'error', advice.text);
+    return false;
+  }
+
   retainVerified(s: Run, reason: string) {
     // An optional experiment must not invalidate a delivered result.
     // Unknown usage, an overrun or a cancellation still needs its own status.
     if (!s.refinement || s.reserved || s.cost > workBudget(s) || s.status === 'cancelled' || s.plan.config.finalReview)
       return false;
     finishRefinement(this, s, true, reason);
-    this.advise(s, {reports: s.reports, userChecks: s.userChecks});
+    if (!this.confirmVerification(s)) return true;
+    const advice = this.advise(s, {reports: s.reports, userChecks: s.userChecks});
+    if (advice.decision !== 'complete') return false;
     s.status = 'completed';
     this.record(s, 'complete', '改善前の検査に合格した成果物を確定しました。');
     return true;

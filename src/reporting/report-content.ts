@@ -31,14 +31,17 @@ export function userBrief(
     : (delivery?.goal ?? 'ご依頼に合わせて、必要な担当と進め方を整理します。');
   const rows = [],
     notes: string[] = [];
-  if (s.done.includes('T5')) {
+  const tested = s.done.includes('T5') && observer.stop !== 'evidence';
+  if (tested) {
     const appChecks = s.reports.filter(c => !/^R\d+$/.test(c.target ?? ''));
     const research = s.reports.filter(c => /^R\d+$/.test(c.target ?? ''));
     if (appChecks.length)
       rows.push(
         resultRow(
           delivery?.goals
-            ? '入力と計算結果の照合'
+            ? delivery.dynamic && !delivery.metric
+              ? '出力の再現性と保存結果の照合'
+              : '入力と計算結果の照合'
             : writing
               ? delivery.kind === 'analysis'
                 ? '集計値と文書の形式'
@@ -77,25 +80,23 @@ export function userBrief(
     } else if (delivery.previewOnly)
       notes.push('モックで担当と作業の流れを確認しました。本文の作成には実モデルが必要です。');
     else if (delivery.convert) notes.push('変換元の表に対して行と列を照合しました。値は文字列として扱います。');
-    else notes.push('文書の検査は構成と形式を対象にしています。内容の正確性は原資料と照合してください。');
     if (delivery.file) steps.push('「' + delivery.file + '」から指定形式のファイルを保存できます。');
     if (delivery.purpose === 'code' && !delivery.previewOnly)
       notes.push('コードはテキストで提示しています。実行や動作検証は行っていません。');
     if (delivery.kind === 'analysis')
       notes.push('集計では数値列の空欄を除外します。数値以外が混在する列は集計しません。');
   }
+  notes.push(...(observer.limits ?? []));
   if (observer.user.total && !delivery?.simulation)
     notes.push(
       writing
         ? '読み手の視点で原稿の構成を機械的に点検しました。実際の読者による評価は行っていません。'
         : '利用者の視点で成果物を検査しました。実際の利用者による評価は行っていません。'
     );
-  if (manager.searches)
+  if (manager.searches && (!catalog.live || !complete))
     notes.push(
       catalog.live
-        ? complete
-          ? '出典のリンク形式を検査しました。記載内容は原資料でもご確認ください。'
-          : 'この時点では出典の検査は確定していません。'
+        ? 'この時点では出典の検査は確定していません。'
         : '調査は模擬実行です。外部サイトへのアクセスや事実確認は行っていません。'
     );
   if (
@@ -138,7 +139,7 @@ export function userBrief(
     const passed = new Set(issues.filter(name => verified.has(name))).size;
     if (passed) changes.push('前回までに未達だった検査のうち、' + passed + ' 件が今回の検査に合格しました。');
   }
-  const ratings = s.done.includes('T5') ? qualityRatings(s) : [];
+  const ratings = tested ? qualityRatings(s) : [];
   const mobile = !!(
     artifact &&
     complete &&

@@ -98,6 +98,7 @@ interface Verdict {
 }
 export interface ObserverReport extends Interview {
   verdict: string;
+  limits?: string[];
   fixed: Verdict;
   user: Verdict;
   byApi: ApiTotals;

@@ -9,6 +9,7 @@ import {reconcile} from '../../src/reporting/reporter.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {members, project} from '../../web/fleet/observatory.ts';
 import {expectValue} from '../fixtures/assertions.ts';
+import {fakeProvider} from '../fixtures/research-fixture.ts';
 
 const result = (ok: boolean) => [{ok, target: 'T3', name: '優先度を保持'}];
 const runner = async () => result(true);
@@ -41,8 +42,25 @@ test('全 Strategy の Reporter が Manager と Observer に照会し、設計�
     assert.equal(report.manager.delegated, strategy === 'single');
     assert.equal(report.manager.done, report.manager.total);
     assert.equal(report.observer.verdict, 'complete');
+    assert.match(report.observer.answer, /記録した検査/);
+    assert.match(markdown(report), /模擬実行/);
+    assert.doesNotMatch(markdown(report), /検査した操作と条件/);
     assert.deepEqual(report.doubts, []);
   }
+});
+
+test('Web 調査と成果物の検査範囲を区別し、監査と保存レポートの双方に残します', async t => {
+  const {provider} = await fakeProvider();
+  const r = setup(t, {provider});
+  const s = await r.wait(r.start({mission: 'Web検索してタスク管理アプリを作成してください。', budget: 2e6}));
+  assert.equal(s.status, 'completed');
+  const report = expectValue(s.report);
+  const audit = expectValue(r.read(s.id).events.findLast(e => e.type === 'observation'));
+  for (const text of [audit.text, markdown(report), report.observer.limits?.join('') ?? '']) {
+    assert.match(text, /検査した操作と条件/);
+    assert.match(text, /原資料が各主張を裏付けるか/);
+  }
+  assert.deepEqual(r.report(s.id, s.seq)?.observer.limits, report.observer.limits);
 });
 
 test('報告の根拠を実行時点までに限定し、修正後に前回の試験合格を引き継ぎません', async t => {
@@ -84,6 +102,7 @@ test('報告の根拠を実行時点までに限定し、修正後に前回の�
   assert.ok(repair?.report);
   assert.equal(repair.report.observer.verdict, 'pending');
   assert.equal(repair.report.observer.fixed.total, 0);
+  assert.doesNotMatch(markdown(repair.report), /検査した操作と条件/);
   assert.equal(repair.report.manager.repair, undefined);
   assert.equal(r.report(s.id, 0), undefined);
   assert.equal(expectValue(r.report(s.id, first.seq)).observer.verdict, 'improve');
