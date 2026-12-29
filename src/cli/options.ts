@@ -15,6 +15,7 @@ const flags = {
   live: {type: 'boolean'},
   mock: {type: 'boolean'},
   'no-join': {type: 'boolean'},
+  'search-topic': {type: 'string'},
   'final-review': {type: 'string'},
   file: {type: 'string', multiple: true},
   strategy: {type: 'string'},
@@ -70,6 +71,8 @@ export function parseCommand(argv: string[]) {
   const live = cmd === 'mission' || resuming || !!values.live;
   const mock = !!values.mock;
   const finalReview = values['final-review'];
+  if (used.has('search-topic') && (!auto || !values['search-topic']?.trim()))
+    throw Error('--search-topic は plan または mission で公開の検索語を指定してください。');
   if (finalReview !== undefined && (!auto || (finalReview !== 'independent' && finalReview !== 'self')))
     throw Error('plan または mission に --final-review=independent または --final-review=self を指定してください。');
   if (mock && live) throw Error('実モデルを使うコマンドと --mock は併用できません。');
@@ -131,6 +134,7 @@ export function parseCommand(argv: string[]) {
     pdf: !!values.pdf,
     preview,
     allowJoins: !values['no-join'],
+    searchTopic: values['search-topic']?.trim(),
     finalReview: finalReview as ReviewMode | undefined,
     auto,
     resuming,

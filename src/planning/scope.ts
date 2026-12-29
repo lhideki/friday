@@ -6,7 +6,7 @@ import {classifyMission, generationModels, noGenerationModels, taxonomy} from '.
 import {decisionsEnabled} from '../models/agent-models.ts';
 import {maxBudget} from './budget.ts';
 import {deliveryFor} from './deliverables.ts';
-import {missingInput, missionLimit} from './mission.ts';
+import {missingInput, missionLimit, missionParts} from './mission.ts';
 import {maxSeconds} from '../shared/time.ts';
 
 export const sample = '一般的なタスク管理ツールを作成してください。';
@@ -49,6 +49,11 @@ function normalize(options: PlanOptions, catalog: Catalog) {
     typeof fault !== 'boolean' ||
     (options.finalReview !== undefined && !['independent', 'self'].includes(options.finalReview)) ||
     (options.allowJoins !== undefined && typeof options.allowJoins !== 'boolean') ||
+    (options.searchTopic !== undefined &&
+      (typeof options.searchTopic !== 'string' ||
+        !/[\p{L}\p{N}]/u.test(options.searchTopic) ||
+        options.searchTopic.length > 240 ||
+        !/^[\p{L}\p{N}\p{M} -]+$/u.test(options.searchTopic))) ||
     !['auto', 'manual'].includes(budgetMode) ||
     (budgetMode === 'manual' && limit === undefined) ||
     (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0 || limit > maxBudget)) ||
@@ -62,6 +67,23 @@ function normalize(options: PlanOptions, catalog: Catalog) {
   const {attachments = [], instructions = []} = options;
 
   return {mission, strategy, mode, timeLimit, fault, model, iterations, limit, budgetMode, attachments, instructions};
+}
+
+// An explicit lookup still respects instructions to use only local material.
+// This additional check is confined to the command-line opt-in.
+function excludesPublicSources(mission: string) {
+  const brief = missionParts(mission).instruction.normalize('NFKC').replace(/\s+/g, ' ');
+  return (
+    /\b(?:(?:work|stay|remain|answer|respond|operate) offline|offline only|(?:no|without|never|do not|don['’]t) (?:use |access |consult |search |go )?(?:the )?(?:internet|web|online|external (?:sources?|data|references?)|outside sources?))\b/i.test(
+      brief
+    ) ||
+    /\b(?:only (?:use |using )?|(?:use|using) only )(?:the )?(?:attached|supplied|provided|local|given)\b/i.test(
+      brief
+    ) ||
+    /(?:提供|添付|手元|指定)(?:した|された|の)?(?:テキスト|本文|原文|ファイル|資料|データ)(?:だけ|のみ)|(?:インターネット|外部)(?:を|の利用は?|には?)?(?:禁止|使わず|利用せず|接続せず|使用しない)/.test(
+      brief
+    )
+  );
 }
 
 export type MissionScope = ReturnType<typeof resolveMission>;
@@ -78,7 +100,10 @@ export function resolveMission(options: PlanOptions, catalog: Catalog, proposal:
   const {features, sync, explicitStrategy} = classification;
   // A Manager recommendation is quoted separately. It never changes the
   // user's mission text or turns a document into a research-only job.
+  const conflict = !!options.searchTopic && (classification.researchProhibited || excludesPublicSources(mission));
+  const explicit = !!options.searchTopic && !conflict && !classification.webSearch;
   const requested =
+    !explicit &&
     options.managerResearch &&
     classification.researchAllowed &&
     !classification.webSearch &&
@@ -86,12 +111,18 @@ export function resolveMission(options: PlanOptions, catalog: Catalog, proposal:
     !options.keepSingle &&
     mode !== 'single' &&
     strategy !== 'single';
-  const webSearch = classification.webSearch || !!requested;
-  const researchers = requested ? 1 : classification.researchers;
-  const perspectives = requested ? [options.managerResearch!] : classification.perspectives;
-  const researchReason = requested
-    ? 'Manager が不足を指摘した公開情報の根拠を Researcher が確認します。'
-    : classification.researchReason;
+  const webSearch = classification.webSearch || !!requested || !!explicit;
+  const researchers = requested || explicit ? 1 : classification.researchers;
+  const perspectives = explicit
+    ? [taxonomy.instances.researcher.perspectives[0].name]
+    : requested
+      ? [options.managerResearch!]
+      : classification.perspectives;
+  const researchReason = explicit
+    ? '利用者が指定した1回の検索で、公開資料を確認します。'
+    : requested
+      ? 'Manager が不足を指摘した公開情報の根拠を Researcher が確認します。'
+      : classification.researchReason;
   const {planning} = options;
   const assessment = planning?.assessment;
   const keepSingle = options.keepSingle && strategy === 'auto';
@@ -147,6 +178,8 @@ export function resolveMission(options: PlanOptions, catalog: Catalog, proposal:
         ? taxonomy.structures[resolved].definition
         : autoReason;
   const issues: string[] = [];
+  if (conflict || (options.searchTopic && researchers !== 1))
+    issues.push('検索1回の指定と命題の調査条件が一致しません。');
   if (!local && catalog.discovery?.error) issues.push(catalog.discovery.error);
   else if (!local && catalog.live && !generationModels(catalog).length) issues.push(noGenerationModels);
   if (!local && catalog.live && fault) issues.push('実モデルでは障害注入をオフにしてください');

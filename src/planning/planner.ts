@@ -63,6 +63,7 @@ export function plan(
       dynamicTools,
       agentTools: scope.agentTools,
       assessFleet,
+      ...(options.searchTopic ? {searchTopic: options.searchTopic} : {}),
       ...(requested ? {managerResearch: options.managerResearch} : {}),
       ...(planning ? {planning} : {}),
       ...(options.finalReview ? {finalReview: options.finalReview} : {}),

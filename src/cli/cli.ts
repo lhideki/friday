@@ -23,6 +23,7 @@ const {
   pdf,
   preview,
   allowJoins,
+  searchTopic,
   finalReview,
   auto,
   resuming,
@@ -87,7 +88,8 @@ if (cmd === 'models') {
   process.exit();
 }
 const offline =
-  auto && plan({mission: clean(mission), strategy, budget, attachments: prepareAttachments(attachments)}).local;
+  auto &&
+  plan({mission: clean(mission), strategy, searchTopic, budget, attachments: prepareAttachments(attachments)}).local;
 const local = offline && (budget === 0 || mock);
 const provider = !local && !quoting && (live || (preview && !mock)) ? await loadProvider() : undefined;
 if (live && !quoting && !offline && !provider?.complete)
@@ -118,6 +120,7 @@ if (preview) {
       seconds,
       attachments,
       allowJoins,
+      searchTopic,
       finalReview,
       languageRoles: true
     };
@@ -244,7 +247,18 @@ try {
         await provider?.refresh?.();
         const useEstimate = auto || (cmd === 'demo' && !live);
         let options: MissionInput = useEstimate
-          ? {mission, strategy, budget, iterations, seconds, attachments, allowJoins, finalReview, languageRoles: true}
+          ? {
+              mission,
+              strategy,
+              budget,
+              iterations,
+              seconds,
+              attachments,
+              allowJoins,
+              searchTopic,
+              finalReview,
+              languageRoles: true
+            }
           : {
               mode,
               mission,

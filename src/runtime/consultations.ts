@@ -25,6 +25,7 @@ export function reviewConsent({config, resolved, officers, searches}: Plan) {
     config.seconds,
     resolved,
     searches,
+    ...(config.searchTopic ? [{searchTopic: config.searchTopic}] : []),
     officers
   ]);
 }
@@ -46,6 +47,7 @@ export function planKey(config: MissionInput) {
     config.seconds ?? null,
     config.live !== false,
     config.allowJoins !== false,
+    ...(config.searchTopic ? [{searchTopic: config.searchTopic}] : []),
     ...(config.finalReview ? [config.finalReview] : [])
   ]);
 }
