@@ -60,11 +60,21 @@ export function requiredPhrases(mission: string) {
 const omitTerm =
   /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠(?!さ(?:な|ず))|(?:削除|マスク)(?!し(?:な|ず|ません))|省[きいく]|別名|仮名|(?:変え|置き換え)(?!な|ず|ません)|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
 const nameLabel =
-  /(?:(?:正式|公式|正確|具体的|本来|実際|登録|フル)(?:な|の)?\s*)?(?:名称|名前|呼称|固有名詞|題名|タイトル|氏名|実名|本名|名(?=[はがをもの]))/;
+  /(?:(?:正式|公式|正確|具体的|本来|実際|登録|フル)(?:な|の)?\s*)?(?:名称|名前|呼称|固有名詞|題名|タイトル|氏名|実名|本名|名(?=及び|並びに|$|[^\p{Script=Han}\p{Script=Katakana}ーa-z0-9]))/iu;
+// A coordinated object shares the instruction at the end of its list.
+// Do not treat "X と Y を含めて" as an instruction to hide X.
+function listInstruction(rest: string) {
+  if (!/^(?:と(?!いう|き)|や|・|[、，,]|及び|および|並びに|ならびに)/.test(rest)) return;
+  const clause = rest.split(/[。！？\n]/, 1)[0];
+  if (/禁止|不要|非公開|非開示|せず|しな|しません|出さな|含めな|伏せ|隠す|記載不可|公表不可/.test(clause)) return true;
+  return !/含め(?:て|る)|(?:明記|記載|掲載)(?:して|する)/.test(clause);
+}
 // Recovery is optional. When a separate instruction about the name
 // is unclear, do not suggest putting it back. Accept only a positive
 // request or a direction to keep the spelling unchanged.
 function withholdName(rest: string) {
+  const list = listInstruction(rest.trimStart());
+  if (list !== undefined) return list;
   const clause = rest.trimStart().split(/[。！？、，,\n]/, 1)[0];
   if (omitTerm.test(clause)) return true;
   return !/^(?:[はをもの]|\s|必ず|そのまま|正確に){0,12}(?:含め(?:て|る|ます|$)|(?:記載|明記|掲載|表記|使用|表示|言及|記述|出力|挿入|保持|維持)(?:して|する|します|し?$)|(?:変え|置き換え|変更し|省略し|削除し)(?:ない|ず|ません)|使(?:い|う|って))/.test(
@@ -73,6 +83,8 @@ function withholdName(rest: string) {
 }
 
 function withholdQuote(after: string) {
+  const list = listInstruction(after);
+  if (list !== undefined) return list;
   if (omitTerm.test(after) || /^(?:(?:is|must (?:stay|remain|be))\s+)?(?:secret|private|confidential)\b/i.test(after))
     return true;
   const object = after.replace(/^の\s*/, '');
@@ -103,7 +115,7 @@ export function coverageTerms(directive: string, instruction: string) {
   // Preserve offsets and the location of a quoted object without
   // interpreting the content of a quote as another instruction.
   const outside = replaceQuotes(directive, text => '\0'.repeat(text.length));
-  for (const ref of outside.matchAll(new RegExp(nameLabel, 'g'))) {
+  for (const ref of outside.matchAll(new RegExp(nameLabel, 'giu'))) {
     if (!withholdName(outside.slice(ref.index + ref[0].length, ref.index + ref[0].length + 100))) continue;
     const left = outside.slice(Math.max(0, ref.index - 100), ref.index);
     if (/(?:他|ほか|別)の\s*$/.test(left)) continue;
@@ -159,7 +171,8 @@ export function coverageTerms(directive: string, instruction: string) {
     if (
       withholdQuote(after) ||
       before.split(nondisclosure).slice(1).at(-1) === '' ||
-      (excluded.size && (!subjectName || excluded.has(subjectName)))
+      (excluded.size &&
+        (!subjectName || [...excluded].some(target => subjectName.endsWith(target) || target.endsWith(subjectName))))
     )
       omitted.add(name.normalize('NFKC'));
     else if (!/例え|たとえ|例示|一例|\bexample\b/i.test(prefix) && !/場合|ならば/.test(before)) {
