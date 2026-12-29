@@ -365,6 +365,31 @@ test('依頼と設計と原稿のすべてにある名称が統合で落ちた�
   assert.equal(s.reports.find(c => c.coverage)?.coverage?.items[0].present, true);
 });
 
+test('検索禁止と名称の不記載を分け、検索しない依頼でも記載対象の改善を妨げません', async t => {
+  const request = '企画「青空の輪」の名称を含めてお知らせを書いてください。';
+  const draft = '青空の輪の日時に変更はありません。';
+  for (const mission of [
+    request + '外部検索はしないでください。',
+    request + 'Web 検索を行わずに作成してください。',
+    request + 'ネット検索は使いません。',
+    request + 'Do not search the web.',
+    'ウェブ検索せずに' + request,
+    '外部検索は不要です。企画「青空の輪」の紹介を書いてください。'
+  ]) {
+    const {edits, s} = await namedDetail(t, mission, draft);
+    assert.equal(edits, 2, mission);
+    assert.equal(s.searchUsed, 0);
+  }
+  for (const restriction of [
+    '外部検索はしないで名称は記載しないでください。',
+    'Web検索をせず、企画名の掲載は不要です。',
+    'Do not search the web. Do not mention the name.'
+  ]) {
+    const {edits} = await namedDetail(t, request + restriction, draft);
+    assert.equal(edits, 1, restriction);
+  }
+});
+
 test('見出しに残った名称、例、伏せる指定、原稿にない語句で新たな編集は要求しません', async t => {
   const mission = '企画「青空の輪」の紹介を書いてください。';
   const draft = '青空の輪の日時に変更はありません。';
