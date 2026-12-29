@@ -1,5 +1,5 @@
 import type {Advice, Check, Finding, ObserverReport, ReportSources, ReviewInput, Run} from '../contracts/index.ts';
-import {workBudget} from '../runtime/consultations.ts';
+import {remainingWorkBudget, workBudget} from '../shared/question-ledger.ts';
 import {money as usd} from '../shared/metrics.ts';
 import {unmet} from './improvements.ts';
 
@@ -153,7 +153,7 @@ export function observerAnswer(
   const fixed = checks(tested ? s.reports : []);
   const user = checks(tested ? (s.userChecks ?? []) : []);
   const budget = s.plan.config.budget;
-  const remaining = workBudget(s) - s.cost - s.reserved;
+  const remaining = remainingWorkBudget(s);
   const verdict = advice?.decision ?? 'pending';
   let answer;
   if (advice) {

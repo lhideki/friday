@@ -5,7 +5,7 @@ import {publicJob} from '../models/language.ts';
 import {clean} from '../planning/attachments.ts';
 import {documentEvidence} from '../reporting/document-design.ts';
 import {nextIteration} from './refinement.ts';
-import {workBudget} from './consultations.ts';
+import {workBudget} from '../shared/question-ledger.ts';
 import type {Runtime} from './runtime.ts';
 
 const targetName = (target: ReviewTarget) => (target === 'answer' ? '回答' : '報告書');

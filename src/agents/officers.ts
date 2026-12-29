@@ -12,7 +12,7 @@ import {languageJob, line, publicJob, runLanguage} from '../models/language.ts';
 import {rolePolicy} from '../fleet/taxonomy.ts';
 import {ModelHttpError} from '../models/http-error.ts';
 import {missionParts} from '../planning/mission.ts';
-import {workBudget} from '../runtime/consultations.ts';
+import {remainingWorkBudget, workBudget} from '../shared/question-ledger.ts';
 import type {Runtime} from '../runtime/runtime.ts';
 import {canJoin, roleLabel} from '../shared/roles.ts';
 import {improvements, qualityRatings} from '../tools/verification/experience.ts';
@@ -210,7 +210,7 @@ function evidence(s: Run, role: string) {
       userTotal: s.userChecks.length
     },
     performanceGoal: s.reports.find(r => r.ok && r.objective)?.objective,
-    remainingUSD: (workBudget(s) - s.cost - s.reserved) / 1e6
+    remainingUSD: remainingWorkBudget(s) / 1e6
   };
   const verification = s.officerNotes?.Verifier;
   if (verification?.rev === s.rev && verification.iteration === s.iteration && !verification.skipped)

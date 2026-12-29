@@ -31,7 +31,7 @@ import {assignmentName, canJoin} from '../shared/roles.ts';
 import {qualityRatings} from '../tools/verification/experience.ts';
 import {contractKey, readToolRequest, requestEnabled, requestIntent} from '../tools/maker/contract.ts';
 import {managerReview} from '../tools/maker/manager.ts';
-import {workBudget} from './consultations.ts';
+import {remainingWorkBudget} from '../shared/question-ledger.ts';
 
 interface Admission {
   review: Review;
@@ -330,7 +330,7 @@ function quote(
   reviewTier: string
 ): Admission {
   const {config, catalog} = s.plan;
-  const remaining = workBudget(s) - s.cost - s.reserved;
+  const remaining = remainingWorkBudget(s);
   const review: Omit<Review, 'approved'> & {fit: NonNullable<Review['fit']>} = {
     request,
     remaining,

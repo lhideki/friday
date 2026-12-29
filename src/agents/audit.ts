@@ -4,7 +4,7 @@ import {isAgentTask} from '../fleet/formation.ts';
 import {limitFor} from '../fleet/scaling.ts';
 import {strategyBrief} from '../fleet/strategy-brief.ts';
 import {generationFor} from '../models/agent-models.ts';
-import {workBudget} from '../runtime/consultations.ts';
+import {remainingWorkBudget, workBudget} from '../shared/question-ledger.ts';
 import {canJoin} from '../shared/roles.ts';
 
 const sameBinding = (call: Binding, binding?: Binding) =>
@@ -94,7 +94,7 @@ export function auditBatch(
     ceiling: cap
   }));
   const required = work.reduce((sum, j) => sum + j.ceiling, 0);
-  const remaining = workBudget(s) - s.cost - s.reserved;
+  const remaining = remainingWorkBudget(s);
   const searches = jobs.filter(j => j.request?.webSearch).length;
   const stop = violations.length
     ? 'strategy'

@@ -2,7 +2,7 @@ import type {Attachment, Catalog, OfficerQuote, Run} from '../contracts/index.ts
 import {metered} from '../models/usage.ts';
 import {ModelHttpError} from '../models/http-error.ts';
 import {missionParts} from '../planning/mission.ts';
-import {workBudget} from '../runtime/consultations.ts';
+import {workBudget} from '../shared/question-ledger.ts';
 import {rolePolicy} from '../fleet/taxonomy.ts';
 import type {Runtime} from '../runtime/runtime.ts';
 import {cheaperAssignments, estimateWork} from './manager.ts';
