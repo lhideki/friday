@@ -17,13 +17,13 @@ export async function admit(runtime: Runtime, s: Run, proposal: Join, attachment
   if (!canJoin(s.plan)) return;
   const files = runtime.textFiles(s.id, s.rev, s.iteration);
   const spec = JSON.parse(files['spec.json']);
-  const {next, task, review, authorization} = reviewJoin(
-    s,
-    request,
-    spec,
-    attachments,
-    runtime.observations.history(s.plan.catalog)
-  );
+  const {
+    next,
+    task,
+    review,
+    authorization,
+    changes = []
+  } = reviewJoin(s, request, spec, attachments, runtime.observations.history(s.plan.catalog));
   s.requests = (s.requests ?? []).filter(other =>
     request.toolRequest ? other !== proposal : other.role !== request.role
   );
@@ -70,12 +70,18 @@ export async function admit(runtime: Runtime, s: Run, proposal: Join, attachment
   }
   if (!next && request.afterRepair) return;
   if (review.before) {
-    const action = next ? 'consolidate' : 'decline';
-    const text = next
-      ? request.role + ' の担当を ' + review.desired + ' 個体から ' + review.granted + ' 個体に集約しました。'
-      : request.role + ' の追加を見送り、残作業の予算を確保します。';
+    const action = !next ? 'decline' : review.granted === review.desired ? 'reassign' : 'consolidate';
+    const text = !next
+      ? request.role + ' の追加を見送り、残作業の予算を確保します。'
+      : (action === 'consolidate'
+          ? request.role + ' の担当を ' + review.desired + ' 個体から ' + review.granted + ' 個体に集約しました。'
+          : request.role + ' の担当を ' + review.granted + ' 個体に保ち、見積もりを見直しました。') +
+        changes
+          .map(({task, previous, model}) => task + ' の候補を ' + previous + ' から ' + model + ' に変更しました。')
+          .join('');
     intervene(runtime, s, action, review.before, next ? (review.audit ?? null) : null, text, {
-      roleRequested: request.role
+      roleRequested: request.role,
+      ...(changes.length === 1 ? changes[0] : {})
     });
   }
   if (!next) {

@@ -1,8 +1,54 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {openAIModels} from '../../src/models/catalog.ts';
 import {expectValue} from '../fixtures/assertions.ts';
 import {dashboard, estimate, runner} from '../fixtures/dashboard.ts';
 import {fakeProvider} from '../fixtures/research-fixture.ts';
+
+test('参加人数を変えずにモデルだけを見直した場合は、予算台帳と報告書に両方の候補を表示します', async t => {
+  const sections = [{heading: '方針', body: '全体の作業を確認します。'}];
+  const {provider, chats} = await fakeProvider(undefined, {
+    T1: {title: '連絡', summary: '計画を確認します。', points: ['実施日']},
+    T2: {sections, support: 'UserReviewer'},
+    T3: {points: ['実施日を確認します。'], support: 'Reviewer'},
+    T4: {title: '現在の予定', summary: '連絡します。', sections}
+  });
+  provider.catalog.models = [...openAIModels];
+  const {base, page, runtime} = await dashboard(t, {provider, pace: 0});
+  const s = await runtime.wait(
+    runtime.start({
+      mission: '集会の案内文を書いてください。',
+      strategy: 'hierarchical',
+      budget: 1600000,
+      iterations: 2,
+      languageRoles: true,
+      allowJoins: true
+    })
+  );
+  assert.equal(s.status, 'completed');
+  const {events} = runtime.read(s.id);
+  const change = expectValue(events.find(e => e.intervention?.roleRequested === 'UserReviewer')).intervention!;
+  assert.equal(change.action, 'reassign');
+  assert.equal(change.task, 'U1');
+  assert.equal(change.previous, 'gpt-6.3-astra');
+  assert.equal(change.model, 'gpt-6.2-sol');
+  assert.ok(change.before.shortfall && change.after?.shortfall === 0);
+  assert.deepEqual(
+    chats.filter(c => c.task === 'U1').map(c => c.model),
+    [change.model]
+  );
+  assert.equal(s.reserved, 0);
+  assert.ok(s.cost <= s.plan.config.budget);
+  await page.goto(base + '/?run=' + s.id);
+  await page.click('#fundingSummary');
+  const check = (text: string) => {
+    assert.match(text, /UserReviewer.*gpt-6\.3-astra.*gpt-6\.2-sol/);
+    assert.doesNotMatch(text, /1 個体から 1 個体/);
+  };
+  check(await page.innerText('#details .budget-ledger'));
+  await page.click('#reportSummary');
+  check(await page.innerText('#reportContent'));
+});
 
 test('個体番号を凡例・通信図・詳細・介入で照合し、選択した Researcher だけ再検索する', async t => {
   const {provider, searches} = await fakeProvider();

@@ -35,6 +35,7 @@ import {remainingWorkBudget} from '../shared/question-ledger.ts';
 
 interface Admission {
   review: Review;
+  changes?: {task: string; previous: string; model: string}[];
   authorization?: import('../contracts/index.ts').LanguageJob;
   next?: Plan;
   task?: Task;
@@ -302,7 +303,7 @@ export function reviewJoin(
     tier && config.mode === 'fleet' && !config.model && policy?.models.includes(tier)
       ? policy.models.slice(policy.models.indexOf(tier))
       : [];
-  let initial;
+  let initial: Review | undefined;
   // Fewer instances share the same checks when the full split exceeds the cap.
   for (let count = desired; count >= 1; count--) {
     // Price the full path at each review tier before reducing the number of
@@ -311,8 +312,18 @@ export function reviewJoin(
       const result = quote(s, request, spec, attachments, history, count, reviewTier);
       result.review.desired = desired;
       result.review.granted = result.next ? count : 0;
-      initial ??= result.review.audit;
-      if (initial?.shortfall) result.review.before = initial;
+      initial ??= result.review;
+      if (initial.audit?.shortfall) {
+        result.review.before = initial.audit;
+        // Compare the actual quoted jobs, including paired participants.
+        // A policy tier need not be the model quoted for every assignment.
+        const first = initial.manager?.work;
+        result.changes = result.review.participants?.flatMap(({id}) => {
+          const previous = first?.find(row => row.task === id)?.model;
+          const model = result.review.manager?.work.find(row => row.task === id)?.model;
+          return previous && model && previous !== model ? [{task: id, previous, model}] : [];
+        });
+      }
       if (result.next || !result.review.required || !result.review.audit?.shortfall) return result;
       if (!reviewTier && count === 1) return result;
     }
