@@ -1,4 +1,5 @@
 import {setTimeout as sleep} from 'node:timers/promises';
+import {operationCheck} from './local-operations.ts';
 import {recordFit} from '../agents/fleet-review.ts';
 import {checkResearch, reportFor} from '../tools/web-search.ts';
 import {fileChecks} from '../tools/verification/files.ts';
@@ -138,6 +139,8 @@ export async function execute(
       for (const c of trials) if (c.fuzzy) reports.push({...c, name: '操作確認　' + c.name, target: c.target ?? 'T2'});
     }
     signal.throwIfAborted();
+    const local = operationCheck(s);
+    if (local) reports.push(local);
     if (s.plan.catalog.live) runtime.observations.verify(s, reports);
     s.reports = reports;
     s.lastVerificationMs = Date.now() - started;

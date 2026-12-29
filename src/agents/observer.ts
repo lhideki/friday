@@ -16,14 +16,19 @@ const reasons: Record<string, string> = {
   unavailable: '再試行できる担当や代替モデルがありません',
   error: '実行環境または応答を確認してください',
   empty: '試験結果がありません',
+  operations: '許可した操作の完了を確認できないため、再送せず停止しました',
   evidence: 'この版の検査記録と保存結果の一致を確認できないため、成果物を確定しません'
 };
 
 // Describe the boundary of the checks, without copying free-form model
 // text, source data, or a previous attempt's verdict into the report.
-export function verificationLimits({plan}: Run) {
+export function verificationLimits({plan, localOperations}: Run) {
   const {delivery} = plan;
   const limits: string[] = [];
+  if (localOperations)
+    limits.push(
+      'ローカル操作の検査は許可した対象、実行記録と観測時点の状態に限られます。回答全体の正確さは未確認です。'
+    );
   if (plan.catalog.live && plan.tasks.some(t => t.webSearch))
     limits.push('出典の形式や URL の一致だけでは、原資料が各主張を裏付けるかは確認できません。');
   if (!plan.researchOnly && !delivery?.simulation && !delivery?.previewOnly) {

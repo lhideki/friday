@@ -1,3 +1,4 @@
+import type {OperationReceipt} from '../tools/operations/contract.ts';
 import type {DispatchState, RunEvent} from './events.ts';
 import type {Provider} from './models.ts';
 import type {Features, Files, Ledger, Plan, Proposal} from './planning.ts';
@@ -66,6 +67,7 @@ export interface Run extends Checkpoint {
   searchLimit: number;
   searchUsed: number;
   searchActivity?: SearchActivity;
+  localOperations?: {receipt?: OperationReceipt};
   writingTools?: Partial<Record<'T2' | 'T3', {event_id: string; outcome: ShellOutcome}>>;
   byApi?: ApiTotals;
   report?: Report;
