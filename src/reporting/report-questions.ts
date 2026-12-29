@@ -1,5 +1,4 @@
 import type {DatabaseSync} from 'node:sqlite';
-import {agentJournal, journalSummary} from '../agents/agent-journal.ts';
 import {officerReserve} from '../agents/officers.ts';
 import type {
   Answer,
@@ -8,14 +7,13 @@ import type {
   LanguageResponse,
   Question,
   QuestionContext,
-  QuestionView,
   Reply,
   ResponseRecord
 } from '../contracts/index.ts';
 import {languageJob, line} from '../models/language.ts';
-import {readJson} from '../persistence/sqlite.ts';
+import {ledger} from '../persistence/consultation-ledger.ts';
 import {clean} from '../planning/attachments.ts';
-import {consult, ledger} from '../runtime/consultations.ts';
+import {consult} from '../runtime/consultations.ts';
 import type {Runtime} from '../runtime/runtime.ts';
 import {addressQuestion, recipients} from '../shared/mentions.ts';
 import {money as amount, percent, ratingRows} from '../shared/metrics.ts';
@@ -35,16 +33,11 @@ import {
   unique
 } from './interviews.ts';
 import {briefFor} from './report-content.ts';
-import {exportSnapshot} from './report-files.ts';
+import {questionContextAt} from './question-view.ts';
+
+export {questionView} from './question-view.ts';
 
 type ConsultOfficer = (context: QuestionContext, question: string) => Reply | undefined;
-
-function contextAt(db: DatabaseSync, id: string, at?: number): QuestionContext {
-  if (at === undefined || !Number.isSafeInteger(at) || at < 1) throw Error('質問する時点を確認してください。');
-  const snapshot = exportSnapshot(db, id, at, {activity: false});
-  if (!snapshot) throw Object.assign(Error('指定した時点のレポートがありません。'), {status: 404});
-  return {...snapshot, journal: agentJournal(db, snapshot.report)};
-}
 
 function tableAnswer({rows, columns, tables}: NonNullable<Answer['table']>, q: string) {
   if (/予算|コスト|トークン|推論費|モデル|エージェント|検査|テスト|web検索/.test(q)) return;
@@ -381,22 +374,6 @@ function fromReport({report: r, files, journal}: QuestionContext, q: string): Re
   return undefined;
 }
 
-export function questionView(db: DatabaseSync, id: string, at: number): QuestionView {
-  const {journal, report} = contextAt(db, id, at);
-  const records = db
-    .prepare('SELECT data FROM questions WHERE run=? AND seq<=? ORDER BY id DESC LIMIT 100')
-    .all(id, report.seq)
-    .reverse()
-    .map(row => readJson<ResponseRecord>(row.data));
-  return {
-    seq: report.seq,
-    members: journal.members.map(journalSummary),
-    officers: journal.officers,
-    records,
-    account: ledger(db, 'question:' + id)
-  };
-}
-
 function prepareQuestion(db: DatabaseSync, id: string, {at, question, target, latest}: Question, fallback = 'fleet') {
   if (
     typeof question !== 'string' ||
@@ -405,7 +382,7 @@ function prepareQuestion(db: DatabaseSync, id: string, {at, question, target, la
     /[\u0000-\u0008\u000b-\u001f]/.test(question)
   )
     throw Error('質問は1～500文字で入力してください。');
-  const context = contextAt(db, id, latest === true ? Number.MAX_SAFE_INTEGER : at);
+  const context = questionContextAt(db, id, latest === true ? Number.MAX_SAFE_INTEGER : at);
   const {
     report,
     journal: {members}
