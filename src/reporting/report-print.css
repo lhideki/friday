@@ -63,6 +63,12 @@ main:has(.answer-body) .interviews h2{font-size:13px;margin-bottom:5px}
 
 figure.comparison{margin:8px 0 11px;break-after:avoid}
 figure.comparison figcaption{font-size:12px;color:#29465c;margin-top:5px}
+.bars{background:#f4f8fa;border-radius:6px;padding:8px 12px;color:#203a51;font-size:12px;text-align:left}
+.bars div{display:grid;align-items:center;grid-template-columns:25% 1fr 22%;gap:10px;min-height:28px}
+.bars i,.bars b{display:block;border-radius:2px;height:14px;background:#e2ebf1}
+.bars b{background:#4d7696}
+.bars b.peak{background:#08766b}
+.bars span:last-child{text-align:right;font-variant-numeric:tabular-nums}
 
 .screen:has(figure.mobile),.quality,.cost{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 14px;align-items:start}
 .screen:has(figure.mobile){grid-template-columns:3.3fr 1fr;align-items:end}
