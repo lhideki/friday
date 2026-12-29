@@ -291,6 +291,25 @@ export const useBrief = (text: string) =>
     text
   );
 
+// A script or snippet may simply be the topic. A requested example
+// can also be a companion to an explanation, in either language.
+function requestsCodeChangeOrExample(text: string) {
+  const edit =
+    /(?:修正|変更|更新|改良|改善|リファクタリング)(?:して|し、|をお願い)|(?:直して|直し、)|(?:^|[。.!?\n]\s*|\b(?:and|then)\s+)(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:fix|correct|refactor|repair|update|edit|debug|modify|optimi[sz]e|revise)\b/i;
+  if (edit.test(text)) return true;
+  const japanese =
+    /(?:サンプルコード|コード例|スクリプト|ソースコード)(?:の例)?(?:付き|付で|と(?:一緒に|併せて|ともに)|(?:を|も|が)?(?:書い|記述|生成|作成|実装|作って|示し|出力|ください|教えて|欲しい|ほしい|添え|交え|含め|付け|つけ))/;
+  if (japanese.test(text)) return true;
+  const request =
+    /\b(?:write|generate|provide|give|show|create|build|make|get|need|want|include|share)\s+(?:(?!(?:how|what|which|where|when|who|why|whether|of|to|about|on|for|from)\b)[\w.+-]+\s+){0,6}(?:script|snippet|code example)\b/i;
+  const example = /\bwhat (?:is|would be) (?:an? |one )?(?:code example|snippet) (?:of|for)\b/i;
+  if (request.test(text) || example.test(text)) return true;
+  const explain = /\b(?:explain|explanation|illustrate|describe|demonstrate|teach|walk (?:me|us) through)\b/i;
+  const withExample =
+    /\b(?:with|using|including|through|via)\s+(?:an?|one|some)\s+(?:[\w+-]+\s+){0,3}(?:code example|snippet|script)\b/i;
+  return explain.test(text) && withExample.test(text);
+}
+
 export function purposeOf(text: string, has: (key: string) => boolean) {
   const intent = (key: string) => has('intent.' + key);
   if (intent('translate') || /(?:語|英文|英語|日本語)に(?:して|直し|訳)|翻訳/.test(text)) return 'translate';
@@ -310,6 +329,16 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
   )
     return 'brief';
   if (intent('review') && !/(?:相互|技術|独立|追加の?|ux)(?:レビュー|査読)|reviewer/i.test(text)) return 'review';
+  const mentionsCode = intent('code');
+  const explanation =
+    (mentionsCode &&
+      /\b(?:who|where|whether|describe)\b|\b(?:is|are|was|were|does|do|did|can|could|will|would|has|have)\s+(?:this|that|the|my|our|your|a)\s+(?:[\w+-]+\s+){0,3}(?:script|snippet|code example)\b/i.test(
+        text
+      )) ||
+    (intent('explain') && !/説明会|説明書/.test(text)) ||
+    /とは[?。]?$|知りたい|どのよう|どうやって|でしょうか|ですか|コツ|ポイント|\b(?:how|what|why|when|which)\b/i.test(
+      text
+    );
   // Identifiers (商品コード, 文字コード) and questions about a language
   // are not requests for executable examples.
   const programming = text.replace(/(?:[\p{Script=Han}]{1,8}|バー|QR|ID)コード(?!例)/giu, '');
@@ -318,7 +347,9 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
   const writingCode =
     /(?:python|javascript|typescript|rust|powershell|bash|sql).{0,24}(?:書い|記述|実装)|\b(?:write|generate|give|provide)\b.*\b(?:code|function|query|regex|python|sql|bash)\b/i;
   if (
-    (intent('code') && !/(?:脚本|台本)|\bscript for (?:a |an )?(?:film|play|podcast|video)\b/i.test(text)) ||
+    (mentionsCode &&
+      (!explanation || requestsCodeChangeOrExample(text)) &&
+      !/(?:脚本|台本)|\bscript for (?:a |an )?(?:film|play|podcast|video)\b/i.test(text)) ||
     codeObject.test(programming) ||
     writingCode.test(text)
   )
@@ -335,13 +366,8 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
   )
     return 'ideas';
   if (intent('plan')) return 'plan';
-  if (
-    (intent('explain') && !/説明会|説明書/.test(text)) ||
-    /とは[?。]?$|知りたい|どのよう|どうやって|でしょうか|ですか|コツ|ポイント|[?]$|\b(?:how|what|why|when|which)\b/i.test(
-      text
-    )
-  )
-    return 'explain';
+  // A question mark alone can be a polite request to change existing code.
+  if (explanation || text.endsWith('?')) return 'explain';
   return 'answer';
 }
 
