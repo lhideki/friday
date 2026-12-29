@@ -222,6 +222,20 @@ export function assignTasks(scope: MissionScope, registry: typeof taxonomy.agent
     design.evidenceLimit = evidenceBytes * research.length;
     if (delivery.dynamic) tasks.find(t => t.id === 'T2')!.evidenceLimit = design.evidenceLimit;
     design.input += 450 * research.length;
+    // Reuse the recipient's own evidence when editing prose. Do not
+    // transfer sources to a separate merge duty or an independent author.
+    const editor = tasks.find(t => t.id === 'T4');
+    if (
+      catalog.live &&
+      isWriting(workflow) &&
+      !delivery.file &&
+      editor?.quality &&
+      editor.instance === design.instance &&
+      editor.duty === design.duty
+    ) {
+      editor.evidenceLimit = design.evidenceLimit;
+      editor.input += 450 * research.length;
+    }
   }
 
   const required = [...researchIds, ...(researchOnly ? ['T5'] : Object.keys(stages))];

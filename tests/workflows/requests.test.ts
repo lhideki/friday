@@ -14,7 +14,7 @@ import {askReport} from '../../src/reporting/report-questions.ts';
 import {resumeReview} from '../../src/runtime/replan.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {expectValue} from '../fixtures/assertions.ts';
-import {fakeProvider} from '../fixtures/research-fixture.ts';
+import {fakeProvider, searchResponse} from '../fixtures/research-fixture.ts';
 
 const runtime = (t: TestContext, provider?: Provider) => {
   const r = new Runtime({dir: ':memory:', provider});
@@ -256,6 +256,85 @@ test('調査と計画や提案が同じ命題にあれば、出典を引き渡�
     '次の5件の記録を要約してください。'
   ])
     assert.equal(r.preview({mission}).delivery.count, undefined, mission);
+});
+
+test('調査を受け取った担当が文書を統合するとき、要約の末尾にある出典と検索実績を再検索なしで照合できます', async t => {
+  const url = 'https://example.com/limits';
+  const answer = () => {
+    const result = searchResponse();
+    const record = result.output[1].content![0];
+    const text = '要点です。'.repeat(130) + '対象外となる条件です。';
+    record.text = text + '[1]';
+    record.annotations[0] = {...record.annotations[0], url, start_index: text.length, end_index: record.text.length};
+    return result;
+  };
+  const {provider, searches, chats} = await fakeProvider(answer, documentReply('確認した条件の出典 ' + url));
+  const r = runtime(t, provider);
+  const s = await r.wait(
+    r.start({
+      strategy: 'hierarchical',
+      mission: 'Web検索して利用条件を比較した報告書を作成し、出典のURLを明記してください。',
+      budget: 1000000,
+      iterations: 1
+    })
+  );
+  assert.equal(s.status, 'completed');
+  assert.equal(searches.length, 1);
+  assert.equal(s.searchUsed, 1);
+  const {events} = r.read(s.id);
+  for (const task of ['T1', 'T4']) {
+    const prompt = expectValue(chats.find(c => c.task === task)).prompt;
+    assert.match(prompt, /対象外となる条件/);
+    assert.ok(prompt.includes(url));
+    assert.match(prompt, /"searches":1/);
+    const call = expectValue(
+      events.find(e => e.task === task && e.type === 'model_call' && e.purpose === 'generation')
+    );
+    assert.ok(call.received?.some(item => item.kind === 'research' && item.task === 'R1'));
+    assert.doesNotMatch(JSON.stringify(call), /example\.com|対象外となる条件/);
+  }
+  for (const c of chats.filter(c => ['T2', 'T3'].includes(c.task))) assert.doesNotMatch(c.prompt, /対象外となる条件/);
+  assert.ok(events.every(e => e.total + e.reserved <= s.plan.config.budget));
+  assert.equal(s.reserved, 0);
+});
+
+test('明示した出典 URL の欠落や検索結果にないリンクを検出し、再検索はしません', async t => {
+  for (const body of [
+    '出典なし',
+    '出典 https://example.com/source-extra',
+    '[資料](https://example.com/source) と https://example.net/other'
+  ]) {
+    const {provider, searches} = await fakeProvider(undefined, documentReply(body));
+    const r = runtime(t, provider);
+    const s = await r.wait(
+      r.start({
+        strategy: 'hierarchical',
+        mission: 'Web検索して利用条件を比較した報告書を作成し、出典のURLを明記してください。',
+        budget: 1000000,
+        iterations: 1
+      })
+    );
+    assert.notEqual(s.status, 'completed');
+    assert.equal(searches.length, 1);
+    assert.ok(s.reports.some(check => !check.ok && check.target === 'T4' && check.name.includes('出典 URL')));
+    assert.equal(s.reserved, 0);
+  }
+});
+
+test('出典の URL を省く指定を、リンクを含める義務に変更しません', async t => {
+  const {provider, searches} = await fakeProvider(undefined, documentReply('比較内容を確認しました。'));
+  const r = runtime(t, provider);
+  const s = await r.wait(
+    r.start({
+      strategy: 'hierarchical',
+      mission: 'Web検索して利用条件を比較した報告書を作成し、出典のURLを明記しないでください。',
+      budget: 1000000,
+      iterations: 1
+    })
+  );
+  assert.equal(s.status, 'completed');
+  assert.equal(searches.length, 1);
+  assert.ok(!s.reports.some(check => check.name.includes('出典 URL')));
 });
 
 test('貼り付けた表の後に介入しても行を増やさず、検索の追加は再確認し表の値を渡しません', async t => {
