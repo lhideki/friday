@@ -3,7 +3,7 @@ import test from 'node:test';
 import {openAIModels} from '../../src/models/catalog.ts';
 import {expectValue} from '../fixtures/assertions.ts';
 import {dashboard, estimate, runner} from '../fixtures/dashboard.ts';
-import {fakeProvider} from '../fixtures/research-fixture.ts';
+import {fakeProvider, searchResponse} from '../fixtures/research-fixture.ts';
 
 test('参加人数を変えずにモデルだけを見直した場合は、予算台帳と報告書に両方の候補を表示します', async t => {
   const sections = [{heading: '方針', body: '全体の作業を確認します。'}];
@@ -51,8 +51,14 @@ test('参加人数を変えずにモデルだけを見直した場合は、予�
 });
 
 test('個体番号を凡例・通信図・詳細・介入で照合し、選択した Researcher だけ再検索する', async t => {
-  const {provider, searches} = await fakeProvider();
-  const {base, page, runtime} = await dashboard(t, {provider, pace: 500});
+  // Keep the first batch in flight until the dashboard has requested a pause.
+  const release = Promise.withResolvers<void>();
+  const {provider, searches} = await fakeProvider(async () => {
+    await release.promise;
+    return searchResponse();
+  });
+  const {base, page, runtime} = await dashboard(t, {provider, pace: 0});
+  t.after(() => release.resolve());
   await page.goto(base);
   await estimate(page);
   assert.match(await page.innerText('#instances'), /3 個体/);
@@ -102,7 +108,13 @@ test('個体番号を凡例・通信図・詳細・介入で照合し、選択�
   await page.click('#confirmRun');
   await page.locator('#pause').waitFor();
   assert.equal(await page.locator('.node-instruct:visible').count(), 3);
-  await page.click('#node-research2 .node-instruct');
+  const [pause] = await Promise.all([
+    page.waitForResponse('**/api/runs/*/control'),
+    page.click('#node-research2 .node-instruct')
+  ]);
+  assert.equal(pause.request().postDataJSON().action, 'pause');
+  assert.ok(pause.ok());
+  release.resolve();
   await page.locator('#resume:enabled').waitFor();
   assert.equal(await page.inputValue('#target'), 'researcher-2');
   assert.match(await page.innerText('#target option[value="role:Researcher"]'), /3 個体/);
