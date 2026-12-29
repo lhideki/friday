@@ -1,7 +1,8 @@
 import {createHash, randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import type {Assessment, Bill, Consultation, Ledger, MissionInput, Plan, Receipt, Run} from '../contracts/index.ts';
+import type {Assessment, Bill, Consultation, MissionInput, Plan, Receipt, Run} from '../contracts/index.ts';
 import {runLanguage} from '../models/language.ts';
+import {ledger, syncQuestions} from '../persistence/consultation-ledger.ts';
 import {readJson} from '../persistence/sqlite.ts';
 import type {Runtime} from './runtime.ts';
 import {ModelHttpError} from '../models/http-error.ts';
@@ -31,26 +32,11 @@ const conflict = (text: string) => Object.assign(Error(text), {status: 409});
 export const draftScope = (id: unknown) =>
   typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id) ? 'draft:' + id : undefined;
 
-export function ledger(db: DatabaseSync, scope: string): Ledger {
-  const row = db
-    .prepare(
-      `SELECT coalesce(sum(amount),0) spent,count(*) count,coalesce(sum(state!='settled'),0) pending,
-    coalesce(sum(CASE WHEN state='pending' THEN amount ELSE json_extract(data,'$.reserved') END),0) held
-    FROM consultations WHERE scope=?`
-    )
-    .get(scope);
-  if (!row) throw Error('費用の履歴が見つかりません。');
-  return {spent: Number(row.spent), count: Number(row.count), pending: Number(row.pending), held: Number(row.held)};
-}
+export {ledger, syncQuestions};
 
 // A question can be answered while a batch is in flight. Keep its paid or
 // reserved amount separate from task reservations and from past checkpoints.
 export const workBudget = (s: Run) => s.plan.config.budget - (s.questionUsage?.spent ?? 0);
-export function syncQuestions(db: DatabaseSync, s?: Run) {
-  if (!s) return;
-  const account = ledger(db, 'question:' + s.id);
-  if (account.count) s.questionUsage = account;
-}
 
 export function planKey(config: MissionInput) {
   return digest([

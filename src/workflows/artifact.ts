@@ -1,39 +1,12 @@
 import {z} from 'zod';
 import type {ArtifactSpec, ArtifactPart, Delivery, Files, ResponseFormat, Task} from '../contracts/index.ts';
 import {boundedList, boundedText, choice, record, ResponseProblem, text, type Fields} from '../models/schema.ts';
+import {artifactExtension} from '../shared/artifact-name.ts';
 import {isRecord} from '../shared/guards.ts';
 import {steps, operations} from '../tools/verification/criteria.ts';
 
-// Workers write a single inert slot. Only a validated extension may affect
-// the download name. No generated name can address a path on the host.
-const extensions = [
-  'html',
-  'svg',
-  'txt',
-  'md',
-  'json',
-  'csv',
-  'tsv',
-  'yaml',
-  'toml',
-  'xml',
-  'css',
-  'js',
-  'ts',
-  'py',
-  'sh',
-  'sql',
-  'swift',
-  'go',
-  'rs',
-  'java',
-  'c',
-  'cpp',
-  'rb',
-  'r',
-  'tex',
-  'ics'
-] as const;
+export {artifactName} from '../shared/artifact-name.ts';
+
 const line = z
   .string()
   .trim()
@@ -46,7 +19,7 @@ const spec = z
   .strictObject({
     title: line.max(96),
     summary: line,
-    extension: z.enum(extensions),
+    extension: artifactExtension,
     languages: z
       .array(language)
       .max(12)
@@ -75,7 +48,7 @@ const contract: Record<string, Fields> = {
   T1: {
     title: boundedText(96),
     summary: boundedText(400),
-    extension: choice(...extensions),
+    extension: choice(...artifactExtension.options),
     languages: boundedList({...text, pattern: '^[a-z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$'}, 12, 0),
     contract: boundedText(2000),
     requirements: boundedList(boundedText(160), 8)
@@ -209,10 +182,6 @@ export function designChecks(design: ArtifactSpec, delivery: Pick<Delivery, 'req
         }
       ]
     : [];
-}
-
-export function artifactName(extension: string) {
-  return 'result.' + z.enum(extensions).parse(extension);
 }
 
 export function artifactFiles(task: Pick<Task, 'id'>, part: ArtifactPart, files: Files): Files {
