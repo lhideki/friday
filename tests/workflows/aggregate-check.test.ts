@@ -107,6 +107,23 @@ test('変換後の集計や未対応の指示を、変換前の値を基準に�
     assert.equal(request(text, csv).check(table), undefined, text);
 });
 
+test('列指定以外の引用に変換や対象が隠れているときは、空欄を指示なしと見なしません', () => {
+  const csv = '班,差分\n青,-3\n青,2\n';
+  const base = '添付表から班別の差分を集計';
+  const schema = '列は順に「班」、 「合計」「件数」とします。';
+  const table = {columns: ['班', '合計', '件数'], rows: [['青', '5', '2']]};
+  for (const text of [
+    base + 'し、「絶対値」で計算してください。' + schema,
+    base + 'し、「青だけ」とします。' + schema,
+    base + 'します。' + schema + '"絶対値"で処理します。',
+    base + 'します。' + schema + '`青だけ`とします。',
+    base + 'します。' + schema + '『差分は絶対値で計算』してください。'
+  ])
+    assert.equal(request(text, csv).check(table), undefined, text);
+  for (const message of ['してください。', 'します。'])
+    assert.equal(request(base + message + schema, csv).check(table)?.problem, 'aggregate_sum');
+});
+
 test('列名の条件を単位と決めつけず、指示で確認できた単位だけを外して検算します', () => {
   const csv = '班,差分\n青,-3\n青,2\n赤,4\n';
   const base = '添付表から班別の差分を集計';

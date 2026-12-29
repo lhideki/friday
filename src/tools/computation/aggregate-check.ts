@@ -190,7 +190,18 @@ export function checkAggregate(data: Calculation, table: Table, mission: string)
   if (id && skipBlanks && !instruction.includes('最初の行だけ残し、次に' + blank)) return;
   // An omitted tail can prevent a check but never supply the grouping
   // operation, policy or expected value.
-  const {source: material} = missionParts(mission).material;
+  const {
+    directive,
+    instruction: masked,
+    material: {source: material}
+  } = missionParts(mission);
+  // A quoted filter or transformation disappears from the instruction.
+  // Reproduce the mask using only the known column declaration. Any
+  // other omission disqualifies the check, without interpreting its data.
+  const declaration = required.extra.split('。').find(part => part.includes('「'));
+  if (!declaration) return;
+  const projection = directive.replace(declaration, () => declaration.replace(/「[^」]+」/g, ' '));
+  if (projection.normalize('NFKC').trim() !== masked) return;
   const tail = material?.startsWith(required.extra) ? material.slice(required.extra.length) : material;
   if (!understood(instruction + (tail ?? '').replace(/\s/g, ''), required, key, value, id)) return;
   const checks = fields(required.columns, key, value, instruction, id);
