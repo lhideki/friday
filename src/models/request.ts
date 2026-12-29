@@ -55,6 +55,21 @@ export function responseFormat(
   };
 }
 
+// Removing a quoted string can turn a complete statement into visible
+// blanks. Describe the projection, without forwarding the omitted data.
+function instructionView(instruction: string, original: {mission: string; source?: string}) {
+  const quotes = original.mission.normalize('NFKC').trim() !== instruction;
+  if (!quotes && !original.source) return {mission: instruction};
+  return {
+    mission: instruction,
+    missionView: {
+      ...(quotes ? {quotes: '引用部分を空白に置き換えました。'} : {}),
+      ...(original.source ? {source: '別に受け取った原文は転送していません。'} : {}),
+      scope: 'この担当への転送時の省略です。利用者の入力漏れを示すものではありません。'
+    }
+  };
+}
+
 export function requestFor(task: Task, plan: RequestPlan, ...context: RequestContext): RequestPart {
   const [spec, feedback, attachments = [], findings, support, implementation, prior] = context;
   if (task.webSearch) return searchRequest(task, plan);
@@ -76,7 +91,7 @@ export function requestFor(task: Task, plan: RequestPlan, ...context: RequestCon
     : isWriting(task.workflow)
       ? ['T1', 'T2'].includes(task.id)
         ? original
-        : {mission: instruction}
+        : instructionView(instruction, original)
       : {mission: plan.config.mission};
   const format = structuredClone(responseFormat(task.id, task.workflow, task.adjustments, canJoin(plan)));
   const offer = requestEnabled(task, plan)
