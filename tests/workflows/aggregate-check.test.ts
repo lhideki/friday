@@ -106,3 +106,29 @@ test('変換後の集計や未対応の指示を、変換前の値を基準に�
   ])
     assert.equal(request(text, csv).check(table), undefined, text);
 });
+
+test('列名の条件を単位と決めつけず、指示で確認できた単位だけを外して検算します', () => {
+  const csv = '班,差分\n青,-3\n青,2\n赤,4\n';
+  const base = '添付表から班別の差分を集計';
+  const chart = 'し、班別の合計を個単位で比べる棒グラフを作成してください。';
+  const rows = [
+    ['青', '5', '2'],
+    ['赤', '4', '1']
+  ];
+  for (const [unit, message] of [
+    ['(絶対値)', 'してください。'],
+    ['（正の値）', 'してください。'],
+    ['(累計)', chart],
+    ['(絶対値)(個)', chart]
+  ]) {
+    const columns = ['班', '合計' + unit, '件数'];
+    const text = base + message + '列は順に「班」「合計' + unit + '」「件数」とします。';
+    assert.equal(request(text, csv).check({columns, rows}), undefined, unit);
+  }
+  const columns = ['班', '合計(個)', '件数'];
+  const text = base + chart + '列は順に「班」「合計(個)」「件数」とします。';
+  const data = request(text, csv);
+  assert.equal(data.check({columns, rows})?.problem, 'aggregate_sum');
+  rows[0][1] = '-1';
+  assert.deepEqual(data.check({columns, rows})?.columns, [2, 3]);
+});

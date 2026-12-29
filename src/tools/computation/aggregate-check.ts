@@ -123,9 +123,22 @@ function understood(text: string, schema: TableRequirements, key: string, value:
     rest = rest.replace(id + 'の重複は最初の行だけ残', '');
     for (const column of schema.columns) rest = rest.replace(column.normalize('NFKC') + 'は採用した' + id + 'を', '');
   }
-  if (schema.chart?.label === key) {
-    const measure = schema.chart.measure.normalize('NFKC');
-    const unit = measure.match(/\(([^()]+)\)$/)?.[1];
+  // Parentheses may describe a transformation or a filter. Strip them
+  // only when the instruction actually identifies the suffix as a unit.
+  const measure = schema.chart?.label === key ? schema.chart.measure.normalize('NFKC') : undefined;
+  const unit = measure?.match(/\(([^()]+)\)$/)?.[1];
+  for (const column of schema.columns) {
+    const name = column.normalize('NFKC');
+    if (!/[()]/.test(name)) continue;
+    if (
+      !unit ||
+      !rest.includes(unit + '単位で') ||
+      !name.endsWith('(' + unit + ')') ||
+      /[()]/.test(name.slice(0, -unit.length - 2))
+    )
+      return false;
+  }
+  if (measure) {
     rest = rest.replace(key + '別の' + measure.replace(/\([^()]+\)$/, ''), '');
     if (unit) rest = rest.replace(unit + '単位で', '');
   }
