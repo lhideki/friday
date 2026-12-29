@@ -321,6 +321,37 @@ test('明示した出典 URL の欠落や検索結果にないリンクを検出
   }
 });
 
+test('Markdown 出典の URL 内にある括弧を保存し、リンクの外側の記号だけを除きます', async t => {
+  const url = 'https://example.com/reference_(A_(B))';
+  const answer = () => {
+    const result = searchResponse();
+    result.output[1].content![0].annotations[0].url = url;
+    return result;
+  };
+  for (const [body, ok] of [
+    ['[手順](' + url + ').', true],
+    ['[資料](' + url + ')に記載されています。', true],
+    ['資料 (' + url + ')', true],
+    ['[手順](' + url + '.)', false],
+    ['[資料](' + url + ')[補足](https://example.net/unverified)', false]
+  ] as const) {
+    const {provider, searches} = await fakeProvider(answer, documentReply(body));
+    const r = runtime(t, provider);
+    const s = await r.wait(
+      r.start({
+        strategy: 'hierarchical',
+        mission: 'Web検索で調べて比較報告書を作成し、出典のURLを明記してください。',
+        budget: 1000000,
+        iterations: 1
+      })
+    );
+    assert.equal(s.reports.find(c => c.name.includes('出典 URL'))?.ok, ok, body);
+    assert.equal(s.status === 'completed', ok);
+    assert.equal(searches.length, 1);
+    assert.equal(s.reserved, 0);
+  }
+});
+
 test('出典の URL を省く指定を、リンクを含める義務に変更しません', async t => {
   const {provider, searches} = await fakeProvider(undefined, documentReply('比較内容を確認しました。'));
   const r = runtime(t, provider);

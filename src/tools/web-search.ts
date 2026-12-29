@@ -201,6 +201,34 @@ export function reportFor(task: Task, decision?: object) {
   return {[task.files[0]]: JSON.stringify({perspective: task.perspective, ...report})};
 }
 
+// A Markdown destination can itself end in balanced parentheses. Stop at
+// the enclosing delimiter and keep scanning for the next link, even if
+// there is no space between citations. Preserve punctuation inside links.
+function knownLinks(text: string, urls: Set<string>) {
+  const scheme = /https?:\/\//gi;
+  let found = false;
+  for (let match; (match = scheme.exec(text)); ) {
+    const before = text[match.index - 1];
+    let end = scheme.lastIndex;
+    let depth = 0;
+    for (; end < text.length && !/[\s。、<>"「」）】]/.test(text[end]); end++) {
+      if (text[end] === '(') depth++;
+      if (text[end] === ')' && before === '(' && !depth) break;
+      if (text[end] === ')' && depth) depth--;
+    }
+    const link = text.slice(match.index, end);
+    const target = URL.parse(link);
+    if (!target || !urls.has(target.href)) {
+      if (before === '(' || before === '<') return false;
+      const bare = URL.parse(link.replace(/[,.]+$/, ''));
+      if (!bare || !urls.has(bare.href)) return false;
+    }
+    found = true;
+    scheme.lastIndex = end;
+  }
+  return found;
+}
+
 export function checkResearch(tasks: Task[], files: Files, live: boolean | undefined, mission = '') {
   const urls = new Set<string>();
   const checks = tasks
@@ -230,17 +258,8 @@ export function checkResearch(tasks: Task[], files: Files, live: boolean | undef
         answer.summary,
         ...answer.sections.flatMap(section => [section.heading, section.body])
       ].join('\n');
-      const links = text.match(/https?:\/\/[^\s。、<>"「」）】]+/gi) ?? [];
-      const ok =
-        links.length > 0 &&
-        links.every(link => {
-          const target = URL.parse(link);
-          if (target && urls.has(target.href)) return true;
-          const bare = URL.parse(link.replace(/[),.]+$/, ''));
-          return !!bare && urls.has(bare.href);
-        });
       checks.push({
-        ok,
+        ok: knownLinks(text, urls),
         target: 'T4',
         name: '回答の出典 URL と検索結果の URL が一致します (記述内容の検証は含みません)'
       });
