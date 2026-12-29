@@ -73,4 +73,9 @@ PR 用のブランチ名は `type/短い説明` の形式にします。主な�
 | `fix/resume-double-charge` | `fix(runtime): 再開時に費用が二重計上される問題を修正` |
 | `docs/update-setup` | `docs: セットアップ手順を更新` |
 
-PR には目的、関連 Issue、検証手順と結果を記載します。画面変更には機密情報を除いた変更前後の画像を添えます。
+PR には目的、関連 Issue、検証手順と結果を記載します。
+
+- PR 専用の画像・動画・ログ・生成レポートなどは Git 管理外の場所 (例 `tmp/pr/`) に出力し、コミットしません。README や利用ガイドなどの恒久的な文書から直接参照する画像は引き続き Git で管理します。
+- 共有前に資料から機密情報を除きます。画面変更では、変更前後の画像を PR 本文に添付するか、再現可能な CI で生成して GitHub Actions の Artifact に保存します。
+- Artifact の[保存期間](https://docs.github.com/ja/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)は既定で 90 日です (設定により変わります)。期限後も確認できるよう、PR 本文にワークフロー実行へのリンクと再生成手順を記載します。
+- 添付も CI も利用できない場合は、変更前後の画面を再現する手順を PR 本文に記載します。
