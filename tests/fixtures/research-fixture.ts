@@ -225,6 +225,8 @@ export async function fakeProvider(
         reply && 'fleet' in reply && !schema.properties.fleet
           ? Object.fromEntries(Object.entries(reply).filter(([key]) => key !== 'fleet'))
           : reply;
+      if (answerForStep && schema.properties.lead && !('lead' in answerForStep))
+        return generationReply(url, {...answerForStep, lead: 'discussion'});
       return generationReply(
         url,
         task === 'REPORTER' && answerForStep && !schema.properties.document

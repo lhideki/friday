@@ -27,7 +27,13 @@ import {isWriting} from '../planning/deliverables.ts';
 import {missionParts} from '../planning/mission.ts';
 import {toolIntent} from '../shared/tool-intent.ts';
 import {canJoin, primaryRole, roleLabel} from '../shared/roles.ts';
-import {adjustmentFormat, envelope, workflowFormat, workflowPrompt} from '../workflows/workflow-schema.ts';
+import {
+  adjustmentFormat,
+  envelope,
+  supportsAnswerLead,
+  workflowFormat,
+  workflowPrompt
+} from '../workflows/workflow-schema.ts';
 import {focusInstruction, generationFor} from './agent-models.ts';
 import {decisionRequest} from './decisions.ts';
 
@@ -35,14 +41,15 @@ export function responseFormat(
   task: string,
   workflow = 'artifact',
   adjustments?: string[],
-  allowJoins = true
+  allowJoins = true,
+  answerLead = false
 ): ResponseFormat {
   if (workflow === 'maker') return makerFormat();
   if (workflow === 'tool-check') return checkFormat();
   if (workflow === 'artifact' && task === 'T2' && adjustments) return artifactFormat(task, {}, true);
   if (workflow === 'computation') return reviewFormat(task);
   if (['T2', 'T4'].includes(task) && adjustments) return adjustmentFormat(adjustments, task);
-  if (workflow && /^T[1-4]$/.test(task)) return workflowFormat(workflow, task, allowJoins);
+  if (workflow && /^T[1-4]$/.test(task)) return workflowFormat(workflow, task, allowJoins, answerLead);
   if (!['A1', 'Q1', 'U1', 'U2', 'U3'].includes(task)) throw Error('生成形式が不明です。');
   const properties = {note: {type: 'string', minLength: 1, maxLength: 160}};
   return {
@@ -93,7 +100,9 @@ export function requestFor(task: Task, plan: RequestPlan, ...context: RequestCon
         ? original
         : instructionView(instruction, original)
       : {mission: plan.config.mission};
-  const format = structuredClone(responseFormat(task.id, task.workflow, task.adjustments, canJoin(plan)));
+  const format = structuredClone(
+    responseFormat(task.id, task.workflow, task.adjustments, canJoin(plan), supportsAnswerLead(plan.delivery))
+  );
   const offer = requestEnabled(task, plan)
     ? offerRequest(format, requestIntent(task, plan))
     : task.id === 'T4' && task.role === 'Manager' && instructionsForTask?.some(toolIntent)

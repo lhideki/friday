@@ -117,11 +117,13 @@ export function textChecks(
       missionParts(mission).instruction
     )
   ) {
-    const ratings = finalRatings(policy, answer.sections);
+    const ratings = finalRatings(policy, answer.sections, answer.finalAnswer);
     ratings.forEach((fuzzy, i) => {
       checks[i].fuzzy = fuzzy;
     });
   }
+  if (answer.finalAnswer !== undefined)
+    check('回答が最初の節の本文と一致します', answer.finalAnswer === answer.sections[0]?.body);
   check('回答と Markdown が一致します', answerMarkdown(answer) === files['answer.md']);
   const draft = JSON.parse(files['draft.json']).sections as Section[];
   if (!delivery.file && !delivery.previewOnly && !answer.simulated && ['general', 'document'].includes(kind)) {

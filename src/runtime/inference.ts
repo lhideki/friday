@@ -215,7 +215,8 @@ export async function infer(
                   requests.toolRequest = readToolRequest(value);
                   if (intent === 'consider') requests.toolDecline = readToolDecline(value);
                 }
-              : undefined
+              : undefined,
+            !!call.format?.json_schema.schema.properties.lead
           );
     } catch (error) {
       runtime.observations.add(s, observed, batch, usage.latencyMs, 0, usage);

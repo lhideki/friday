@@ -12,7 +12,8 @@ export function parseDecision(
   workflow = 'artifact',
   adjustments?: string[],
   assess?: (fit: unknown) => void,
-  requestTool?: (request: unknown) => void
+  requestTool?: (request: unknown) => void,
+  answerLead = false
 ) {
   const o: unknown = JSON.parse(
     text
@@ -48,7 +49,7 @@ export function parseDecision(
   if (workflow === 'computation') return id === 'T2' ? toolProgram(o) : readReview(id, o);
   if (workflow === 'artifact' && id === 'T2' && adjustments) return parseArtifact(id, o, true);
   if (['T2', 'T4'].includes(id) && adjustments) return parseAdjustment(o, adjustments);
-  if (workflow && /^T[1-4]$/.test(id)) return parseWorkflow(workflow, id, o);
+  if (workflow && /^T[1-4]$/.test(id)) return parseWorkflow(workflow, id, o, answerLead);
   if (['A1', 'Q1', 'U1', 'U2', 'U3'].includes(id)) {
     if (typeof o.note !== 'string' || !o.note.trim() || o.note.length > 160)
       throw new ResponseProblem('査読の note は空にせず、日本語で120文字以内に要約してください。');

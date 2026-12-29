@@ -37,6 +37,7 @@ export interface Section {
 }
 
 export interface Prose {
+  lead?: 'answer' | 'discussion';
   title?: string;
   summary?: string;
   sections?: Section[];
@@ -61,6 +62,8 @@ export interface WritingSpec extends Prose {
   headings?: string;
 }
 export interface Answer extends Article {
+  // When present this is a verbatim copy of the first visible section body.
+  finalAnswer?: string;
   // Preserve the exact downloadable Markdown of older checkpoints.
   markdownVersion?: 2;
   downloads?: {file: string; label: string}[];

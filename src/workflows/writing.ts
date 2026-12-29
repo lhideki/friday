@@ -158,13 +158,13 @@ export function prepareWriting(
             key === 'reading' ? (decision?.reading ?? 'line') : (decision?.headings ?? 'number')
           ])
         );
-        answer.sections = layoutSections(answer.sections, presets);
+        answer.sections = layoutSections(answer.sections, presets, answer.finalAnswer);
         answer.markdownVersion = 2;
         return {'answer.json': encode(answer), 'answer.md': answerMarkdown(answer)};
       }
       const {table, points}: Findings = JSON.parse(files['findings.json']);
       const {sections} = JSON.parse(files['draft.json']);
-      const answer = decision ?? {
+      const answer: WritingSpec = decision ?? {
         title: spec.title,
         summary: spec.summary,
         sections:
@@ -173,8 +173,10 @@ export function prepareWriting(
             : [...sections, part('確認事項', points.join('\n'))]
       };
       if (!answer.title || !answer.summary || !answer.sections) throw Error('文書の構成が不足しています。');
+      const {lead, ...article} = answer;
       const result: Answer = {
-        ...answer,
+        ...article,
+        ...(lead === 'answer' ? {finalAnswer: answer.sections[0].body} : {}),
         markdownVersion: 2,
         title: answer.title,
         summary: answer.summary,
