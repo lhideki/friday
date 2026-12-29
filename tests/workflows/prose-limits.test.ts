@@ -110,6 +110,10 @@ test('長すぎる要約を両編成で編集担当へ差し戻し、応答内�
     assert.match(invalid[0].text, /summary.*300/);
     assert.doesNotMatch(JSON.stringify(events), /PRIVATE_CONTENT/);
     assert.deepEqual(events.find(e => e.type === 'retry')?.targets, ['T4']);
+    for (const call of chats.filter(c => ['T1', 'T2', 'T3', 'T4'].includes(c.task))) {
+      assert.ok(!call.prompt.includes(JSON.stringify(call.schema)), call.task);
+      for (const key of call.schema.required) assert.ok(call.prompt.includes(key), key);
+    }
     const edits = chats.filter(c => c.task === 'T4');
     assert.ok(edits.length >= 2);
     assert.ok(edits[1].prompt.includes('応答形式を確認してください。summary'));
