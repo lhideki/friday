@@ -6,7 +6,7 @@ import {classifyMission, generationModels, noGenerationModels, taxonomy} from '.
 import {decisionsEnabled} from '../models/agent-models.ts';
 import {maxBudget} from './budget.ts';
 import {deliveryFor} from './deliverables.ts';
-import {missingInput, missionLimit} from './mission.ts';
+import {missingInput, missionLimit, missionParts} from './mission.ts';
 import {maxSeconds} from '../shared/time.ts';
 
 export const sample = '一般的なタスク管理ツールを作成してください。';
@@ -72,9 +72,9 @@ function normalize(options: PlanOptions, catalog: Catalog) {
 // An explicit lookup still respects instructions to use only local material.
 // This additional check is confined to the command-line opt-in.
 function excludesPublicSources(mission: string) {
-  const brief = mission.normalize('NFKC').replace(/\s+/g, ' ');
+  const brief = missionParts(mission).instruction.normalize('NFKC').replace(/\s+/g, ' ');
   return (
-    /\b(?:offline|(?:no|without|never|do not|don['’]t) (?:use |access |consult |search |go )?(?:the )?(?:internet|web|online|external (?:sources?|data|references?)|outside sources?))\b/i.test(
+    /\b(?:(?:work|stay|remain|answer|respond|operate) offline|offline only|(?:no|without|never|do not|don['’]t) (?:use |access |consult |search |go )?(?:the )?(?:internet|web|online|external (?:sources?|data|references?)|outside sources?))\b/i.test(
       brief
     ) ||
     /\b(?:only (?:use |using )?|(?:use|using) only )(?:the )?(?:attached|supplied|provided|local|given)\b/i.test(

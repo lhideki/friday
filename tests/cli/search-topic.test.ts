@@ -130,3 +130,25 @@ test('見積もり後に公開語の変更や削除があれば再承認が必�
   assert.equal(result.plan.config.planning?.spent, quotation.config.planning?.spent);
   assert.ok(result.cost <= opts.budget && !result.reserved);
 });
+
+test('原文と引用、学術用語中の offline を調査禁止と誤認しません', () => {
+  for (const other of [
+    'Explain offline reinforcement learning.',
+    'Translate this sentence into Japanese.\nSource: We offer offline access to your files.',
+    'Translate this sentence into Japanese.\nSource: No internet access.',
+    'Explain the term "no internet access".'
+  ]) {
+    const p = plan({...opts, mission: other}, taxonomy.agents, catalog);
+    assert.deepEqual(p.issues, [], other);
+    assert.equal(p.searches, 1, other);
+  }
+  for (const other of [
+    'Stay offline. Explain rainbows.',
+    'Please work offline and explain rainbows.',
+    'Offline only. What is light?'
+  ]) {
+    const p = plan({...opts, mission: other}, taxonomy.agents, catalog);
+    assert.ok(p.issues.length, other);
+    assert.equal(p.searches, 0, other);
+  }
+});
