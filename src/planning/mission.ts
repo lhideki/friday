@@ -67,9 +67,22 @@ const nameLabel =
 function withholdName(rest: string) {
   const clause = rest.trimStart().split(/[。！？、，,\n]/, 1)[0];
   if (omitTerm.test(clause)) return true;
-  return !/^(?:[はをもの]|\s|必ず|そのまま|正確に){0,12}(?:含め(?:て|る|ます|$)|(?:記載|明記|掲載|表記|使用|表示|言及|記述|出力|挿入|保持|維持)(?:して|する|します|し$)|(?:変え|置き換え|変更し|省略し|削除し)(?:ない|ず|ません)|使(?:い|う|って))/.test(
+  return !/^(?:[はをもの]|\s|必ず|そのまま|正確に){0,12}(?:含め(?:て|る|ます|$)|(?:記載|明記|掲載|表記|使用|表示|言及|記述|出力|挿入|保持|維持)(?:して|する|します|し?$)|(?:変え|置き換え|変更し|省略し|削除し)(?:ない|ず|ません)|使(?:い|う|って))/.test(
     clause
   );
+}
+
+function withholdQuote(after: string) {
+  if (omitTerm.test(after) || /^(?:(?:is|must (?:stay|remain|be))\s+)?(?:secret|private|confidential)\b/i.test(after))
+    return true;
+  const object = after.replace(/^の\s*/, '');
+  const label = nameLabel.exec(object);
+  if (label?.index === 0) return withholdName(object.slice(label[0].length));
+  // A repeated object can carry its own disclosure rule without a
+  // label. "X の紹介" still introduces a subject, not a disclosure rule.
+  if (/^(?:[はをがも]|について|に関して|自体|そのもの|の(?:公表|公開|開示|掲載|記載|表示|言及|引用|使用))/.test(after))
+    return withholdName(after);
+  return false;
 }
 const nondisclosure =
   /\b(?:(?:do not|don't|never)\s+(?:include|mention|use|write|print|show|reveal|disclose|publish|display|list)|without(?:\s+(?:including|mentioning|using|writing|printing|showing|revealing|disclosing|publishing|displaying|listing))?)\s+/i;
@@ -142,16 +155,13 @@ export function coverageTerms(directive: string, instruction: string) {
       .at(-1)!;
     const before = prefix.split(/[、，,]/).at(-1)!;
     const after = outside.slice(end, end + 100).trimStart();
-    const object = after.replace(/^の\s*/, '');
-    const label = nameLabel.exec(object);
     const subjectName = nameSubject(before);
     if (
-      omitTerm.test(after) ||
-      (label?.index === 0 && withholdName(object.slice(label[0].length))) ||
+      withholdQuote(after) ||
       before.split(nondisclosure).slice(1).at(-1) === '' ||
       (excluded.size && (!subjectName || excluded.has(subjectName)))
     )
-      omitted.add(name);
+      omitted.add(name.normalize('NFKC'));
     else if (!/例え|たとえ|例示|一例|\bexample\b/i.test(prefix) && !/場合|ならば/.test(before)) {
       const subject =
         /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&
@@ -163,7 +173,7 @@ export function coverageTerms(directive: string, instruction: string) {
     }
     return '';
   });
-  return [...terms].filter(([name]) => !omitted.has(name));
+  return [...terms].filter(([name]) => !omitted.has(name.normalize('NFKC')));
 }
 
 export const calculation =
