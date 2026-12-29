@@ -17,6 +17,7 @@ import {modelPolicy} from '../fleet/taxonomy.ts';
 import {price} from '../models/usage.ts';
 import {missionParts} from '../planning/mission.ts';
 import {createTask} from '../planning/task.ts';
+import {documentProse} from '../shared/document-prose.ts';
 import {primaryRole, roleLabel} from '../shared/roles.ts';
 
 interface SearchOutput {
@@ -263,7 +264,17 @@ export function checkResearch(tasks: Task[], files: Files, live: boolean | undef
       const text = [
         answer.title,
         answer.summary,
-        ...answer.sections.flatMap(section => [section.heading, section.body])
+        ...answer.sections.flatMap(({heading, body}) => {
+          // Use the same cell boundaries as answerMarkdown. Splitting every
+          // pipe would also shorten literal and escaped URL paths.
+          if (answer.markdownVersion !== 2 || answer.file || answer.convert) return [heading, body];
+          return [
+            heading,
+            ...documentProse(body).flatMap(block =>
+              block.kind === 'table' ? [...block.columns, ...block.rows.flat()] : [block.value]
+            )
+          ];
+        })
       ].join('\n');
       checks.push({
         ok: knownLinks(text, urls),

@@ -344,10 +344,29 @@ test('調査要約の長さを UTF-8 で制限し、範囲、完全な URL、省
   }
 });
 
-test('Markdown 出典の対になった装飾だけを除き、リンク先の記号や未確認の URL は残します', async () => {
+async function sourceCheck() {
   const {provider} = await fakeProvider();
   const mission = 'Web検索して比較報告書を作成し、出典のURLを明記してください。';
   const {tasks} = plan({mission, strategy: 'hierarchical', budget: 2e6}, taxonomy.agents, provider.catalog);
+  return (body: string, url: string) => {
+    const files = Object.fromEntries(
+      tasks
+        .filter(t => t.webSearch)
+        .map(t => [t.files[0], JSON.stringify({text: '資料', citations: [{url, start: 0, end: 2}]})])
+    );
+    files['answer.json'] = JSON.stringify({
+      markdownVersion: 2,
+      title: '比較',
+      summary: '概要',
+      sections: [{heading: '資料', body}]
+    });
+    const checks = checkResearch(tasks, files, true, mission);
+    return checks.find(c => c.target === 'T4')?.ok;
+  };
+}
+
+test('Markdown 出典の対になった装飾だけを除き、リンク先の記号や未確認の URL は残します', async () => {
+  const check = await sourceCheck();
   const base = 'https://example.com/source';
   for (const [body, url, ok] of [
     ['`' + base + '`', base, true],
@@ -360,16 +379,26 @@ test('Markdown 出典の対になった装飾だけを除き、リンク先の�
     ['**' + base + '*', base, false],
     [base + '**', base, false],
     ['**' + base + '** と `https://example.org/other`', base, false]
-  ] as const) {
-    const files = Object.fromEntries(
-      tasks
-        .filter(t => t.webSearch)
-        .map(t => [t.files[0], JSON.stringify({text: '資料', citations: [{url, start: 0, end: 2}]})])
-    );
-    files['answer.json'] = JSON.stringify({title: '比較', summary: '概要', sections: [{heading: '資料', body}]});
-    const checks = checkResearch(tasks, files, true, mission);
-    assert.equal(checks.find(c => c.target === 'T4')?.ok, ok, body);
-  }
+  ] as const)
+    assert.equal(check(body, url), ok, body);
+});
+
+test('Markdown 出典の表は本文と同じ規則でセルに分け、セル内の縦線と別の出典も検査します', async () => {
+  const check = await sourceCheck();
+  const base = 'https://example.com/source';
+  const header = '|項目|出典|\n|---|---|\n';
+  for (const [body, url, ok] of [
+    [header + '|資料|' + base + '|', base, true],
+    [header + '|' + base + '|資料|', base, true],
+    ['項目|出典\n---|---\n資料|' + base, base, true],
+    [header + '|資料|**' + base + '**|', base, true],
+    [header + '|資料|' + base + '\\|v|', base + '|v', true],
+    [header + '|資料|' + base + '\\|v|', base, false],
+    [base + '|v', base + '|v', true],
+    [base + '|v', base, false],
+    [header + '|' + base + '|https://example.net/unknown|', base, false]
+  ] as const)
+    assert.equal(check(body, url), ok, body);
 });
 
 test('別の統合担当へ調査資料を広げず、模擬調査は検索実績にしません', async () => {
