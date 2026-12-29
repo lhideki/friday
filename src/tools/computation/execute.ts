@@ -22,6 +22,7 @@ import type {
 } from '../../contracts/index.ts';
 import {isRecord} from '../../shared/guards.ts';
 import {answerMarkdown} from '../../workflows/writing.ts';
+import {aggregateContext, checkAggregate} from './aggregate-check.ts';
 import {computeInsights, insightSections} from './insights.ts';
 import {tables} from './measurements.ts';
 import {computationInput, operations} from './planning.ts';
@@ -223,7 +224,7 @@ function settings(plan: Plan, attachments: Attachment[], files: Files) {
   return {data, rounds, spec};
 }
 
-async function tableOutput(data: Calculation, program: Program, signal: AbortSignal) {
+async function tableOutput(data: Calculation, program: Program, signal: AbortSignal, mission: string) {
   const [output] = await runShell(program, [data.input], signal);
   if (!isRecord(output)) throw failure('table');
   const {columns, rows} = output;
@@ -242,7 +243,8 @@ async function tableOutput(data: Calculation, program: Program, signal: AbortSig
     throw failure('table');
   const csv = csvFor({columns, rows: rows.map(row => row.map(String))}, true);
   if (data.spec.resultTable) {
-    const {problem} = checkTable(data.spec.resultTable, readTable({name: 'result.csv', text: csv}));
+    const table = readTable({name: 'result.csv', text: csv});
+    const problem = checkTable(data.spec.resultTable, table).problem ?? checkAggregate(data, table, mission)?.problem;
     if (problem) throw failure(problem);
   }
   return csv;
@@ -262,7 +264,7 @@ export async function verifyCommand(
   const program = toolId ? lookup(toolId).program : toolProgram({name, hypothesis, command});
   if (hash !== program.hash || program.name !== name) return false;
   const {data} = settings(plan, attachments, files);
-  return (await tableOutput(data, program, signal)) === files['result.csv'];
+  return (await tableOutput(data, program, signal, plan.config.mission)) === files['result.csv'];
 }
 
 export async function runTool(
@@ -298,7 +300,7 @@ export async function runTool(
     for (let i = 1; i <= spec.toolAttempts; i++) {
       try {
         if (!program || program.rejected !== undefined) throw failure(program?.rejected ?? 'format');
-        const output = await tableOutput(data, program, signal);
+        const output = await tableOutput(data, program, signal, plan.config.mission);
         record({command: {name: program.name, hash: program.hash}});
         if (issued && program === issued.program) {
           issued.record();
@@ -357,11 +359,16 @@ export function verifyTools(plan: Plan, files: Files, attachments: Attachment[])
     if ('labeled' in data) predictionChecks(data, rounds, files, check);
     if (spec.resultTable) {
       const table = readTable({name: 'result.csv', text: files['result.csv']});
-      check(
-        '計算結果の列と作図条件が指定に一致します',
-        !checkTable(spec.resultTable, table).problem,
-        'cap.composeTool'
-      );
+      const valid = !checkTable(spec.resultTable, table).problem;
+      check('計算結果の列と作図条件が指定に一致します', valid, 'cap.composeTool');
+      const audit = valid ? checkAggregate(data, table, plan.config.mission) : undefined;
+      if (audit) {
+        const {groups, columns, problem} = audit;
+        check('入力表から組別に独立検算します', !problem, 'cap.composeTool');
+        checks.at(-1)!.recalculation = {groups, columns};
+      } else if (aggregateContext(plan.config.mission, spec.resultTable)?.quotesOmitted) {
+        checks.at(-1)!.calculationQuotesOmitted = true;
+      }
     }
     const savedAnswer: Answer = JSON.parse(files['answer.json']);
     const sections = savedAnswer.sections;

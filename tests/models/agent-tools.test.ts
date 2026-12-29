@@ -345,6 +345,83 @@ const tableMission =
   '空欄は除外します。ゼロは含めます。出力列は順に「区分」「長さ(cm)」「件数」とします。小数第1位で四捨五入します。';
 const diagnostic = script('jq -n \'{columns:["状態","備考"],rows:[["停止","private_problem"]]}\'');
 
+const byGroup = '添付の表から分類別の長さを集計してください。列は順に「分類」「合計」「件数」とします。';
+const observations = [
+  {name: 'points.csv', data: Buffer.from('分類,長さ\nprivate_A,12\nprivate_B,13\nprivate_A,4\n').toString('base64')}
+];
+const groupTool = (swap: boolean) =>
+  script(
+    'jq \'(.tables[0].rows | group_by(.[0])) as $g | {columns:["分類","合計","件数"],' +
+      'rows:[range(0;2) as $i | [$g[$i][0][0], ($g[' +
+      (swap ? '1-$i' : '$i') +
+      "] | map(.[1]|tonumber) | add), ($g[$i]|length)]]}' input.json"
+  );
+
+test('総計が同じでも組別の入れ替えがある再現可能な表は独立検算で止めます', async t => {
+  const {state, files, events} = await mock(t, groupTool(true), byGroup, {attachments: observations, iterations: 1});
+  assert.notEqual(state.status, 'completed');
+  assert.ok(events.some(e => e.type === 'tool_error' && e.text.includes('aggregate_sum')));
+  assert.equal(files['result.csv'], undefined);
+  assert.equal(state.reserved, 0);
+});
+
+test('独立検算に失敗した場合は元の訂正枠だけを使い、元データを担当に渡さず再検査します', async t => {
+  const {state, files, chats, searches} = await mock(t, [groupTool(true), groupTool(false)], byGroup, {
+    attachments: observations,
+    iterations: 2
+  });
+  assert.equal(state.status, 'completed');
+  const trials = chats.filter(c => c.task === 'T2');
+  assert.equal(trials.length, 2);
+  assert.match(trials[1].prompt, /aggregate_sum/);
+  assert.doesNotMatch(JSON.stringify(chats), /private_[AB]/);
+  assert.equal(searches.length, 0);
+  assert.match(files['result.csv'], /"private_A","16","2"/);
+  assert.match(markdown(expectValue(state.report), files), /独立検算.*2 組/);
+  const changed = {...files, 'result.csv': files['result.csv'].replace('"16"', '"15"')};
+  assert.ok(verifyTools(state.plan, changed, prepareAttachments(observations)).some(c => !c.ok && c.target === 'T2'));
+});
+
+test('絶対値にした正しい集計結果を採用し、独立に検算できなかったことを明記します', async t => {
+  const attachments = [{name: 'values.csv', data: Buffer.from('班,差分\n青,-3\n青,2\n').toString('base64')}];
+  const mission =
+    '添付表から班別の差分を集計し、差分は絶対値にして合計してください。列は順に「班」「合計」「件数」とします。';
+  const tool = command(
+    'rows=payload["tables"][0]["rows"]\n' +
+      'result=[[k,sum(abs(int(v)) for a,v in rows if a==k),sum(1 for a,v in rows if a==k)] for k in sorted(set(a for a,v in rows))]\n' +
+      'print(json.dumps({"columns":["班","合計","件数"],"rows":result}))'
+  );
+  const {state, files, chats} = await mock(t, tool, mission, {attachments, iterations: 1});
+  assert.equal(state.status, 'completed');
+  assert.equal(chats.filter(c => c.task === 'T2').length, 1);
+  assert.match(files['result.csv'], /"青","5","2"/);
+  assert.ok(state.reports.every(c => !c.recalculation));
+  assert.match(markdown(expectValue(state.report), files), /独立検算は行っていません/);
+  assert.doesNotMatch(markdown(expectValue(state.report), files), /列の指定以外の引用/);
+});
+
+test('計算の指示で引用が省略されたら、内容は転送せず検査記録と報告書に明示します', async t => {
+  const attachments = [{name: 'values.csv', data: Buffer.from('班,差分\n青,-3\n青,2\n').toString('base64')}];
+  const mission =
+    '添付表から班別の差分を集計し、「絶対値」で計算してください。列は順に「班」「合計」「件数」とします。';
+  const tool = command(
+    'rows=payload["tables"][0]["rows"]\n' +
+      'result=[[k,sum(int(v) for a,v in rows if a==k),sum(1 for a,v in rows if a==k)] for k in sorted(set(a for a,v in rows))]\n' +
+      'print(json.dumps({"columns":["班","合計","件数"],"rows":result}))'
+  );
+  const {state, files, chats} = await mock(t, tool, mission, {attachments, iterations: 1});
+  assert.equal(state.status, 'completed');
+  assert.match(files['result.csv'], /"青","-1","2"/);
+  assert.ok(state.reports.every(c => !c.recalculation));
+  assert.doesNotMatch(JSON.stringify(chats.filter(c => c.task === 'T2')), /絶対値/);
+  assert.doesNotMatch(files['tests.json'], /絶対値/);
+  assert.ok(state.reports.some(c => c.calculationQuotesOmitted));
+  assert.match(files['tests.json'], /calculationQuotesOmitted/);
+  const report = markdown(expectValue(state.report), files);
+  assert.match(report, /独立検算は行っていません/);
+  assert.match(report, /列の指定以外の引用.*計算/);
+});
+
 test('明示した列と異なる診断表を採用せず、指定された指標だけを全行から作図します', async t => {
   const fixed = script(
     'jq \'{columns:["区分","長さ(cm)","件数"],rows:[.tables[0].rows[] | [.[0],.[1],1]]}\' input.json'

@@ -117,6 +117,22 @@ export function userBrief(
   if (!complete && manager.total) notes.push('作業中の成果は未確定です。検査に合格した版だけに成果物を掲載します。');
   const changes: string[] = [];
   if (complete) {
+    if (delivery?.resultTable) {
+      const audit = s.reports.find(r => r.ok && r.recalculation)?.recalculation;
+      notes.push(
+        audit
+          ? '入力表から独立検算した範囲は ' +
+              audit.groups +
+              ' 組、結果表の列番号 ' +
+              audit.columns.join('、') +
+              ' です。'
+          : '入力表からの独立検算は行っていません。集計条件と計算結果を照合してください。'
+      );
+      if (s.reports.some(c => c.calculationQuotesOmitted))
+        notes.push(
+          '列の指定以外の引用を計算担当への指示から省きました。引用部分に計算条件がある場合は、結果に反映されているか確認してください。'
+        );
+    }
     const coverage = s.reports.find(r => r.coverage)?.coverage;
     if (coverage) {
       const missing = coverage.items.filter(item => !item.present).length;
