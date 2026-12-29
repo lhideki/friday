@@ -263,12 +263,19 @@ export function checkResearch(tasks: Task[], files: Files, live: boolean | undef
     // research citations. Do not reinterpret exclusions as requirements.
     const excluded =
       /URL.{0,20}(?:不要|省略|禁止|しない|せず|しなくて|せぬ|記載しません)|\b(?:not|never|don't)\s+(?:include|cite|list|show)\b/i;
-    const mapping =
-      /各(?:主張|記述|項目)[^。\n]{0,40}(?:出典|参照元|引用元)を(?:対応付け|対応づけ|併記|添え)(?:て|し)|\bcite (?:a )?source(?:s)? for each claim\b/i.test(
-        instruction
-      ) && !/不要|禁止|例え|しない|せず|しなくて|ません|\b(?:not|never|don't)\b/i.test(instruction);
-    const required = explicit.test(instruction);
-    if ((mapping || required) && !excluded.test(instruction) && !/https?:\/\//i.test(mission)) {
+    // A negative research topic does not negate an affirmative instruction
+    // in another clause. Require a direct request, not a quoted example.
+    const clauses = instruction.split(/[。、,.!！\n]/);
+    const mapping = clauses.some(clause => {
+      if (/例え|たとえば|例示|ならば|場合は/.test(clause)) return false;
+      return (
+        /各(?:主張|記述|項目).{0,40}(?:出典|参照元|引用元)を(?:(?:対応付け|対応づけ|添え)て|併記し(?:て)?)(?:ください|下さい|ほしい)?\s*$/.test(
+          clause
+        ) || /(?:^|\band\s+)\s*(?:please\s+)?cite (?:a )?sources? for each claim\s*$/i.test(clause)
+      );
+    });
+    const required = clauses.some(clause => explicit.test(clause) && !excluded.test(clause));
+    if ((mapping || required) && !/https?:\/\//i.test(mission)) {
       const answer: Answer = JSON.parse(files['answer.json']);
       const text = [
         answer.title,

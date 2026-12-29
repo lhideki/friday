@@ -372,6 +372,10 @@ test('同じ URL でも調査要約の同じ条件で必要と不要が逆なら
     [supported + ' [1]\n[1]: ' + url, true, 1],
     [reverse + ' [1]\n[1]: ' + url, false, 1],
     [supported + ' (検証用資料)', true, 0],
+    ['検証用資料によると、' + supported, true, 0],
+    ['「検証用資料」によれば、' + supported, true, 0],
+    ['検証用資料\n検証用資料には次のようにあります。' + supported, true, 0],
+    ['出典：検証用資料', false, 0],
     [reverse.replace('代理', '当日') + ' ' + url, true, 0],
     ['出典の一覧\n' + url, false, 0],
     ['資料が必要です。', false, 0]
@@ -422,6 +426,27 @@ test('同じ URL でも調査要約の同じ条件で必要と不要が逆なら
   const prior = r.read(s.id).events.find(e => e.type === 'finish' && e.task === 'T5');
   assert.equal(prior?.reports?.find(c => !c.ok)?.citationReview?.unlinked, 1);
   assert.equal(s.reports.find(c => c.citationReview)?.citationReview?.unlinked, 0);
+});
+
+test('調べる対象の否定と出典の併記を求めない指示を区別します', async t => {
+  for (const [mission, required] of [
+    ['Web検索して許可が必要か不要か調べ、比較報告書を作成し、各主張に出典を添えてください。', true],
+    ['Web検索して禁止事項を比較し、各項目に出典を併記してください。', true],
+    ['Web検索して許可が不要な条件を比較して各記述に出典を対応付けてください。', true],
+    ['Web検索して比較し、各主張に出典を併記しないでください。', false],
+    ['Web検索して比較し、各主張に出典を添えてはいけません。', false],
+    ['Web検索して比較し、各主張に出典を添えてくださいという例について説明してください。', false],
+    ['Web検索して比較してください。Do not cite a source for each claim.', false],
+    ['Web検索して比較してください。Do not guess. Cite a source for each claim.', true]
+  ] as const) {
+    const {provider, searches} = await fakeProvider(undefined, documentReply('比較内容を確認しました。'));
+    const r = runtime(t, provider);
+    const s = await r.wait(r.start({strategy: 'hierarchical', budget: 1000000, iterations: 1, mission}));
+    assert.equal(s.plan.researchOnly, false, mission);
+    assert.equal(s.status === 'completed', !required, mission);
+    assert.equal(searches.length, 1, mission);
+    assert.equal(!!s.reports.find(c => c.citationReview), required, mission);
+  }
 });
 
 test('出典の URL を省く指定を、リンクを含める義務に変更しません', async t => {

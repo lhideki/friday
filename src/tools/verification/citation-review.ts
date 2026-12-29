@@ -98,8 +98,16 @@ export function citationReview(reports: Research[], text: string, links: Link[],
   const named =
     !links.length &&
     [...titles].some(title => {
-      const start = text.indexOf(title);
-      return start >= 0 && /[\p{L}\p{N}]{2}/u.test(preceding(text, start));
+      for (let start = text.indexOf(title); start >= 0; start = text.indexOf(title, start + title.length)) {
+        if (/[\p{L}\p{N}]{2}/u.test(preceding(text, start))) return true;
+        const end = start + title.length;
+        const rest = text.slice(end, end + 362).split(/\r?\n/, 1)[0];
+        if (
+          /^[」』”）)]?\s*(?:によると|によれば|によりますと|では|には|[:：\t])\s*[、,]?\s*[\p{L}\p{N}]{2}/u.test(rest)
+        )
+          return true;
+      }
+      return false;
     });
   // Only flag an isolated, recognizable assertion. A multi-sentence
   // section or cross-reference cannot be resolved by this local check.
