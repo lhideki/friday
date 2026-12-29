@@ -22,6 +22,15 @@ function preceding(text: string, start: number) {
     .trim();
 }
 
+// Strip only a recognized attribution, on the same line as the source.
+// Keep the full assertion (including any qualification) for comparison.
+function following(text: string, end: number) {
+  const rest = text.slice(end, end + 430).split(/\r?\n/, 1)[0];
+  const match = /^[」』”）)>]? *(?:によると|によれば|によりますと|では|には|[:：\t]) *[、,]? *(.+)$/u.exec(rest);
+  const claim = match?.[1].trim() ?? '';
+  return claim.length <= 360 && /^[\p{L}\p{N}]{2}/u.test(claim) ? claim : '';
+}
+
 function polarity(sentence: string) {
   const line = sentence
     .replace(/^[•*-]\s+/, '')
@@ -78,12 +87,9 @@ export function citationReview(reports: Research[], text: string, links: Link[],
       if (second >= 0 && /^[:：]?\s*$/.test(text.slice(second + marker.length, link.start)))
         sentence = preceding(text, first);
     }
-    // A two-column row may present the reference before the assertion.
-    if (!sentence && link.end && text[link.end] === '\t')
-      sentence = text
-        .slice(link.end + 1, link.end + 362)
-        .split('\n', 1)[0]
-        .trim();
+    // Markdown destinations end just before the closing parenthesis.
+    // A two-column row can also place the source in the first cell.
+    if (!sentence && link.end) sentence = following(text, link.end);
     if (!/[\p{L}\p{N}]{2}/u.test(sentence) || /^https?:/i.test(sentence)) continue;
     mapped++;
     const claim = polarity(sentence);
@@ -100,12 +106,7 @@ export function citationReview(reports: Research[], text: string, links: Link[],
     [...titles].some(title => {
       for (let start = text.indexOf(title); start >= 0; start = text.indexOf(title, start + title.length)) {
         if (/[\p{L}\p{N}]{2}/u.test(preceding(text, start))) return true;
-        const end = start + title.length;
-        const rest = text.slice(end, end + 362).split(/\r?\n/, 1)[0];
-        if (
-          /^[」』”）)]?\s*(?:によると|によれば|によりますと|では|には|[:：\t])\s*[、,]?\s*[\p{L}\p{N}]{2}/u.test(rest)
-        )
-          return true;
+        if (following(text, start + title.length)) return true;
       }
       return false;
     });
