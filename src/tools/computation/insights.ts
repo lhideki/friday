@@ -1,5 +1,5 @@
 import type {Files, Plan, PredictionMetrics} from '../../contracts/index.ts';
-import {metricNames} from './prediction/data.ts';
+import {metricNames} from '../../shared/metric-labels.ts';
 import {selectedCandidate} from './prediction/experiment.ts';
 import {readTable} from './tabular.ts';
 

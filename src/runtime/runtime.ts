@@ -2,7 +2,7 @@ import {consultRouter} from '../agents/router.ts';
 import {officerPending} from '../agents/officers.ts';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {observe, strategyBrief} from '../agents/observer.ts';
+import {observe} from '../agents/observer.ts';
 import type {
   Artifacts,
   Attachment,
@@ -20,6 +20,7 @@ import type {
 } from '../contracts/index.ts';
 import {route} from '../fleet/dispatch.ts';
 import {targeted} from '../fleet/formation.ts';
+import {strategyBrief} from '../fleet/strategy-brief.ts';
 import {hasLegacyAssignment, taxonomy} from '../fleet/taxonomy.ts';
 import {AgentFleet} from '../models/ai-agents.ts';
 import {Observations} from '../persistence/observations.ts';

@@ -1,10 +1,10 @@
-import {strategyBrief} from '../agents/observer.ts';
 import {evidenceBytes, researchTasks} from '../tools/web-search.ts';
 import type {Catalog, Plan, Stages, Task} from '../contracts/index.ts';
 import {dispatchPolicy, subscribe} from '../fleet/dispatch.ts';
 import {bindInstances, dependencyGraph, designGraph} from '../fleet/formation.ts';
 import {assignDuties} from '../fleet/strategy.ts';
 import {limitFor} from '../fleet/scaling.ts';
+import {strategyBrief} from '../fleet/strategy-brief.ts';
 import {conceptId, generationModels, modelPolicy, rolePolicy, taxonomy} from '../fleet/taxonomy.ts';
 import {isWriting, stagesFor} from './deliverables.ts';
 import {requiredLanguages, requestedOperations} from './mission.ts';

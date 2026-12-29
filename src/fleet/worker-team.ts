@@ -1,10 +1,10 @@
-import {strategyBrief} from '../agents/observer.ts';
 import type {Plan, Run, Task} from '../contracts/index.ts';
 import type {Runtime} from '../runtime/runtime.ts';
 import {assignmentName, canJoin, primaryRole} from '../shared/roles.ts';
 import {take} from './dispatch.ts';
 import {bindInstances, dependencyGraph, numberByRole} from './formation.ts';
 import {limitFor, release, scale} from './scaling.ts';
+import {strategyBrief} from './strategy-brief.ts';
 import {taxonomy} from './taxonomy.ts';
 
 // The work contract determines whether independent proposals make sense.
