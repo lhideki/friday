@@ -90,3 +90,65 @@ export function comparisonCosts(group: Trial[]) {
     toolPerSuccess: perSuccess(tools)
   };
 }
+
+// Summarize only audit fields published by the CLI. The raw event payloads
+// and the individual model inputs stay out of the comparison file.
+export function runSummary({state, events}: Snapshot) {
+  return {
+    status: state.status,
+    checks: state.reports.filter(r => r.ok).length,
+    total: state.reports.length,
+    ms: state.ms,
+    retries: events.filter(e => e.type === 'retry' && e.phase !== 'enhancement').length,
+    improvements: events.filter(e => e.quality?.accepted).length,
+    tokens: state.input + state.output,
+    cost: state.cost,
+    toolCost: events.reduce((n, e) => n + (e.type === 'usage' ? (e.toolCost ?? 0) : 0), 0),
+    unsettled: state.reserved
+  };
+}
+
+export type ComparisonResult = {id: string; mode: string} & ReturnType<typeof trialConditions> &
+  ReturnType<typeof runSummary>;
+
+export function summarizeComparison(results: readonly ComparisonResult[]) {
+  const report = [...Map.groupBy(results, r => r.mode)].map(([mode, group]) => {
+    const {passed, ...costs} = comparisonCosts(group);
+    return {
+      mode,
+      strategy: [...new Set(group.map(r => r.strategy))].join(' / '),
+      execution: [...new Set(group.map(r => r.execution))].join(' / '),
+      status: [...new Set(group.map(r => r.status))].join(' / '),
+      runs: group.length,
+      passed,
+      successRate: passed / group.length,
+      avgMs: group.reduce((n, r) => n + r.ms, 0) / group.length,
+      retries: group.reduce((n, r) => n + r.retries, 0),
+      ...costs
+    };
+  });
+  const interpretation =
+    'mode は比較区分、strategy は選択した最終的な編成方式です。' +
+    (new Set(results.map(r => r.strategy)).size === 1 ? 'すべて同じ編成方式のため、方式間の差は測れません。' : '') +
+    (results.some(r => r.execution === 'preview' || r.execution === 'simulation')
+      ? 'preview と simulation は作成を模擬し、成果物を生成しません。'
+      : '') +
+    'passed と successRate は実行の完了数と完了率です。成果物の品質や命題の達成は別に評価してください。';
+  return {
+    interpretation,
+    scope:
+      interpretation +
+      'single は単一編成で共通モデル、uniform は共通モデル、fleet は担当別のモデル選択です。' +
+      'execution の mock は模擬実行、local はローカル計算、live は実モデル設定です。' +
+      'recipe.initial は開始時の編成方式・推定額・候補に対応した過去実績の有無です。' +
+      'recipe.reporter は予定した執筆方式と文書の採用有無、recipe.usage は精算済みのモデル呼び出しです。完了単価には未完了分も含め、完了なしや未精算の場合は未確定です。' +
+      '推計額は推論費とツール料(Web 検索)を含む USD 表示です。基盤費は含みません。未精算の予約額(unsettled)はマイクロドルです。モックの料金と使用量は合成値です。',
+    report,
+    results: results.map(({cost, toolCost, ...run}) => ({
+      ...run,
+      estimatedUSD: cost / 1e6,
+      inferenceUSD: (cost - toolCost) / 1e6,
+      toolUSD: toolCost / 1e6
+    }))
+  };
+}

@@ -8,7 +8,7 @@ import {plan} from '../planning/planner.ts';
 import {exportSnapshot, writeReport} from '../reporting/report-files.ts';
 import {resumeReview} from '../runtime/replan.ts';
 import {Runtime} from '../runtime/runtime.ts';
-import {comparisonCosts, trialConditions} from './compare.ts';
+import {type ComparisonResult, runSummary, summarizeComparison, trialConditions} from './compare.ts';
 import {updateModels} from './model-updates.ts';
 import {parseCommand} from './options.ts';
 import {resumeMission, showPlan, showQuote} from './presentation.ts';
@@ -160,7 +160,6 @@ if (preview) {
   }
   process.exit(0);
 }
-type Result = Awaited<ReturnType<typeof saveResult>>;
 async function saveResult(runtime: Runtime, id: string, mode: string, estimated: boolean, show: boolean) {
   const state = await runtime.wait(id);
   const quote = resumeReview(runtime, state);
@@ -213,21 +212,8 @@ async function saveResult(runtime: Runtime, id: string, mode: string, estimated:
     await writeReport(folder, snapshot, {pdf, relative: true});
     console.log('Reporter', state.report.summary, folder + '/report.md', pdf ? folder + '/report.pdf' : '');
   }
-  const run = {
-    id,
-    mode,
-    ...(cmd === 'compare' ? trialConditions(audit) : {}),
-    status: state.status,
-    checks: state.reports.filter(r => r.ok).length,
-    total: state.reports.length,
-    ms: state.ms,
-    retries: audit.events.filter(e => e.type === 'retry' && e.phase !== 'enhancement').length,
-    improvements: audit.events.filter(e => e.quality?.accepted).length,
-    tokens: state.input + state.output,
-    cost: state.cost,
-    toolCost: audit.events.reduce((n, e) => n + (e.type === 'usage' ? (e.toolCost ?? 0) : 0), 0),
-    unsettled: state.reserved
-  };
+  const run = runSummary({state, events: audit.events});
+  const result = cmd === 'compare' ? {id, mode, ...trialConditions(audit), ...run} : undefined;
   console.log(
     folder,
     run.status,
@@ -243,19 +229,17 @@ async function saveResult(runtime: Runtime, id: string, mode: string, estimated:
       'USD',
       state.plan.catalog.live ? '(使用量と登録単価による推計)' : '(模擬)'
     );
-  return run;
+  return result;
 }
 
 const runtime = new Runtime({dir: '.friday/cli', provider, metrics: '.friday/observations.sqlite', recover: !resuming});
 const modes = cmd === 'compare' ? ['single', 'uniform', 'fleet'] : ['fleet'];
 const repeats = cmd === 'compare' ? 2 : 1;
-const results: Result[] = [];
-const report = [];
+const results: ComparisonResult[] = [];
 try {
   if (quoting && resumeId) resumeMission(runtime, resumeId);
   else
     for (const mode of modes) {
-      const group: Result[] = [];
       for (let i = 0; i < repeats; i++) {
         await provider?.refresh?.();
         const useEstimate = auto || (cmd === 'demo' && !live);
@@ -277,58 +261,14 @@ try {
         const id = resumeId ? resumeMission(runtime, resumeId, approval) : runtime.start(options);
         if (useEstimate) showPlan(runtime.state(id).plan, iterations);
         const run = await saveResult(runtime, id, mode, useEstimate, live && !useEstimate);
-        group.push(run);
-        results.push(run);
+        if (run) results.push(run);
       }
-      const {passed, ...costs} = comparisonCosts(group);
-      report.push({
-        mode,
-        strategy: [...new Set(group.map(r => r.strategy))].join(' / '),
-        execution: [...new Set(group.map(r => r.execution))].join(' / '),
-        status: [...new Set(group.map(r => r.status))].join(' / '),
-        runs: repeats,
-        passed,
-        successRate: passed / repeats,
-        avgMs: group.reduce((n, r) => n + r.ms, 0) / repeats,
-        retries: group.reduce((n, r) => n + r.retries, 0),
-        ...costs
-      });
     }
   if (cmd === 'compare') {
-    const interpretation =
-      'mode は比較区分、strategy は選択した最終的な編成方式です。' +
-      (new Set(results.map(r => r.strategy)).size === 1 ? 'すべて同じ編成方式のため、方式間の差は測れません。' : '') +
-      (results.some(r => r.execution === 'preview' || r.execution === 'simulation')
-        ? 'preview と simulation は作成を模擬し、成果物を生成しません。'
-        : '') +
-      'passed と successRate は実行の完了数と完了率です。成果物の品質や命題の達成は別に評価してください。';
+    const {interpretation, ...summary} = summarizeComparison(results);
     console.log(interpretation);
-    console.table(report);
-    writeFileSync(
-      'output/compare-' + results[0].id + '.json',
-      JSON.stringify(
-        {
-          mission,
-          live,
-          scope:
-            interpretation +
-            'single は単一編成で共通モデル、uniform は共通モデル、fleet は担当別のモデル選択です。' +
-            'execution の mock は模擬実行、local はローカル計算、live は実モデル設定です。' +
-            'recipe.initial は開始時の編成方式・推定額・候補に対応した過去実績の有無です。' +
-            'recipe.reporter は予定した執筆方式と文書の採用有無、recipe.usage は精算済みのモデル呼び出しです。完了単価には未完了分も含め、完了なしや未精算の場合は未確定です。' +
-            '推計額は推論費とツール料(Web 検索)を含む USD 表示です。基盤費は含みません。未精算の予約額(unsettled)はマイクロドルです。モックの料金と使用量は合成値です。',
-          report,
-          results: results.map(({cost, toolCost, ...run}) => ({
-            ...run,
-            estimatedUSD: cost / 1e6,
-            inferenceUSD: (cost - toolCost) / 1e6,
-            toolUSD: toolCost / 1e6
-          }))
-        },
-        null,
-        2
-      )
-    );
+    console.table(summary.report);
+    writeFileSync('output/compare-' + results[0].id + '.json', JSON.stringify({mission, live, ...summary}, null, 2));
   }
 } finally {
   runtime.close();

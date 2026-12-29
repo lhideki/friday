@@ -4,7 +4,7 @@ import {mkdtempDisposableSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import test from 'node:test';
-import {comparisonCosts, trialConditions} from '../../src/cli/compare.ts';
+import {comparisonCosts, runSummary, summarizeComparison, trialConditions} from '../../src/cli/compare.ts';
 import type {Snapshot} from '../../src/contracts/index.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {initialEstimate} from '../../src/shared/metrics.ts';
@@ -21,7 +21,16 @@ test('compare の3構成・各2回で、検索料を含む総額と費用の内�
   const folder = join(dir.path, 'output');
   const files = readdirSync(folder).filter(name => name.startsWith('compare-'));
   assert.equal(files.length, 1);
-  const {scope, results, report} = JSON.parse(readFileSync(join(folder, files[0]), 'utf8'));
+  const summary = JSON.parse(readFileSync(join(folder, files[0]), 'utf8'));
+  const {scope, results, report} = summary;
+  assert.deepEqual(Object.keys(summary), ['mission', 'live', 'scope', 'report', 'results']);
+  assert.equal(summary.mission, 'Web 検索で調査');
+  assert.equal(summary.live, false);
+  assert.equal(files[0], 'compare-' + results[0].id + '.json');
+  assert.deepEqual(
+    results.map((r: {mode: string}) => r.mode),
+    ['single', 'single', 'uniform', 'uniform', 'fleet', 'fleet']
+  );
   assert.match(scope, /Web 検索/);
   assert.doesNotMatch(scope, /推論費のみ/);
   assert.match(stdout, /toolPerSuccess/);
@@ -32,6 +41,15 @@ test('compare の3構成・各2回で、検索料を含む総額と費用の内�
     const usage = events.filter(e => e.type === 'usage');
     const tools = usage.reduce((n, e) => n + (e.toolCost ?? 0), 0);
     assert.ok(tools > 0);
+    assert.equal(row.id, state.id);
+    assert.equal(row.status, state.status);
+    assert.equal(row.checks, state.reports.filter(r => r.ok).length);
+    assert.equal(row.total, state.reports.length);
+    assert.equal(row.ms, state.ms);
+    assert.equal(row.retries, events.filter(e => e.type === 'retry' && e.phase !== 'enhancement').length);
+    assert.equal(row.improvements, events.filter(e => e.quality?.accepted).length);
+    assert.equal(row.tokens, state.input + state.output);
+    assert.equal('cost' in row || 'toolCost' in row, false);
     assert.equal(row.strategy, state.plan.resolved);
     assert.equal(row.execution, 'mock');
     assert.equal(row.recipe.searches, state.plan.searches);
@@ -45,7 +63,9 @@ test('compare の3構成・各2回で、検索料を含む総額と費用の内�
     assert.equal(row.unsettled, 0);
   }
   for (const group of report) {
-    const first = results.find((r: {mode: string}) => r.mode === group.mode);
+    const [first, second] = results.filter((r: {mode: string}) => r.mode === group.mode);
+    assert.equal(group.avgMs, (first.ms + second.ms) / 2);
+    assert.equal(group.retries, first.retries + second.retries);
     assert.equal(group.strategy, group.mode === 'single' ? 'single' : 'hierarchical');
     assert.equal(group.execution, 'mock');
     assert.equal(group.status, 'completed');
@@ -227,4 +247,52 @@ test('比較は初回推定に使った候補実績の有無を残し、精算�
     assert.equal(s.status, observed ? 'limit' : 'completed');
     assert.equal(trialConditions({...audit, events: []}).recipe.initial, null);
   }
+});
+
+test('比較の集計は実行順を保ち、未完了分と未精算分の扱いを混同しません', async t => {
+  const runtime = new Runtime({dir: ':memory:', pace: 0});
+  t.after(() => runtime.close());
+  const state = await runtime.wait(runtime.start({mission: 'Web 検索で調査', strategy: 'hierarchical', budget: 50000}));
+  const snapshot = runtime.read(state.id);
+  const trial = {
+    id: 'first',
+    mode: 'uniform',
+    ...trialConditions(snapshot),
+    ...runSummary(snapshot),
+    status: 'completed',
+    cost: 12000,
+    toolCost: 10000,
+    unsettled: 0,
+    retries: 1,
+    ms: 10
+  };
+  const pending = {...trial, id: 'second', mode: 'fleet', unsettled: 999};
+  const failed = {...trial, id: 'third', strategy: 'single', status: 'limit', cost: 4000, toolCost: 0, ms: 30};
+  const {report, results, interpretation} = summarizeComparison([trial, pending, failed]);
+  assert.deepEqual(
+    report.map(r => r.mode),
+    ['uniform', 'fleet']
+  );
+  assert.deepEqual(report[0], {
+    mode: 'uniform',
+    strategy: trial.strategy + ' / single',
+    execution: trial.execution,
+    status: 'completed / limit',
+    runs: 2,
+    passed: 1,
+    successRate: 0.5,
+    avgMs: 20,
+    retries: 2,
+    costPerSuccess: 0.016,
+    inferencePerSuccess: 0.006,
+    toolPerSuccess: 0.01
+  });
+  assert.equal(report[1].costPerSuccess, null);
+  assert.equal(report[1].passed, 1);
+  assert.equal(results[1].unsettled, 999);
+  assert.deepEqual(
+    results.map(r => r.id),
+    ['first', 'second', 'third']
+  );
+  assert.doesNotMatch(interpretation, /すべて同じ編成/);
 });
