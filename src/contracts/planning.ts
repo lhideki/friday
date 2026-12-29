@@ -168,6 +168,8 @@ export interface Configuration {
   languageRoles?: boolean;
   finalReview?: ReviewMode;
   decisions: boolean;
+  // The user can specify a public topic separately from the private mission.
+  searchTopic?: string;
   managerResearch?: string;
   planning?: Receipt;
   approvedOfficers?: OfficerQuote[];
