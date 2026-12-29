@@ -397,6 +397,27 @@ test('名称を変えない指示と名称を出さない指示を区別しま�
   }
 });
 
+test('別の対象の名前を伏せる指示で記載を求められた名称を失いません', () => {
+  const both = '催事「緑の会」と会場「中央広場」の名称を含めてください。';
+  for (const [mission, expected] of [
+    [both + '会場の名称は書かないでください。', ['緑の会']],
+    [both + '催事名は出さないでください。', ['中央広場']],
+    [both + '名称は記載しないでください。', []],
+    [both + '「緑の会」の名前は出さないでください。', ['中央広場']],
+    [both + '運営者の氏名は記載しないでください。', ['緑の会', '中央広場']],
+    ['企画「青空の輪」を記載し、担当者「試験太郎」の氏名は書かないでください。', ['青空の輪']],
+    ['Include the project "Blue Sky". Do not mention the organizer name.', ['Blue Sky']],
+    ['Include the project "Blue Sky". Do not mention the project name.', []]
+  ] as const) {
+    const parts = missionParts(mission);
+    assert.deepEqual(
+      coverageTerms(parts.directive, parts.instruction).map(([term]) => term),
+      expected,
+      mission
+    );
+  }
+});
+
 test('検索禁止と名称の不記載を分け、検索しない依頼でも記載対象の改善を妨げません', async t => {
   const request = '企画「青空の輪」の名称を含めてお知らせを書いてください。';
   const draft = '青空の輪の日時に変更はありません。';
@@ -405,6 +426,8 @@ test('検索禁止と名称の不記載を分け、検索しない依頼でも�
     request + 'Web 検索を行わずに作成してください。',
     request + 'ネット検索は使いません。',
     request + '専門用語は使わないでください。',
+    request + '担当者の氏名は記載しないでください。',
+    request + '発行元の名称は書かないでください。',
     request + '他の氏名の仮名化を例示してください。',
     '企画「青空の輪」の名称を含めて、雨の場合の対応も記載したお知らせを書いてください。',
     '企画「青空の輪」の名称を含めて専門用語は使わないでください。',
@@ -420,6 +443,7 @@ test('検索禁止と名称の不記載を分け、検索しない依頼でも�
   for (const restriction of [
     '外部検索はしないで名称は記載しないでください。',
     'Web検索をせず、企画名の掲載は不要です。',
+    '企画の名称は記載しないでください。',
     '雨の場合の対応を含め、名称の記載は不要です。',
     '専門用語は使わずに名称を省いてください。',
     '「青空の輪」は記載しないでください。',

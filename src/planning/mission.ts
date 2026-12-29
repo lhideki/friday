@@ -59,29 +59,44 @@ export function requiredPhrases(mission: string) {
 // name. A restriction on a different action does not govern every term.
 const omitTerm =
   /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠(?!さ(?:な|ず))|(?:削除|マスク)(?!し(?:な|ず|ません))|省[きいく]|別名|仮名|(?:変え|置き換え)(?!な|ず|ません)|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
-const nameLabel = /名称|名前|呼称|固有名詞|題名|タイトル|氏名|名(?=[はがをもの])/g;
+const nameLabel = /名称|名前|呼称|固有名詞|題名|タイトル|氏名|名(?=[はがをもの])/;
 const nondisclosure =
   /\b(?:(?:do not|don't|never)\s+(?:include|mention|use|write|print|show|reveal|disclose|publish|display|list)|without(?:\s+(?:including|mentioning|using|writing|printing|showing|revealing|disclosing|publishing|displaying|listing))?)\s+/i;
 
+// Keep only an adjacent, explicit subject. If a restriction has no
+// identifiable subject, err on the side of not suggesting a name.
+function nameSubject(prefix: string) {
+  return /([\p{Script=Han}\p{Script=Katakana}ーa-z0-9]+)\s*(?:の)?$/iu.exec(prefix.trimEnd())?.[1].toLowerCase();
+}
+
 export function coverageTerms(directive: string, instruction: string) {
   const requested = /含め|明記|記載|言及|include|mention/i.test(instruction);
-  for (const ref of instruction.matchAll(nameLabel)) {
-    const left = instruction.slice(Math.max(0, ref.index - 8), ref.index);
+  const excluded = new Set<string>();
+  // Preserve offsets and the location of a quoted object without
+  // interpreting the content of a quote as another instruction.
+  const outside = replaceQuotes(directive, text => '\0'.repeat(text.length));
+  for (const ref of outside.matchAll(new RegExp(nameLabel, 'g'))) {
+    if (!omitTerm.test(outside.slice(ref.index + ref[0].length, ref.index + ref[0].length + 100).trimStart())) continue;
+    const left = outside.slice(Math.max(0, ref.index - 100), ref.index);
     if (/(?:他|ほか|別)の\s*$/.test(left)) continue;
-    if (omitTerm.test(instruction.slice(ref.index + ref[0].length).trimStart())) return [];
+    if (/\0\s*(?:の)?\s*$/.test(left)) continue; // Bound to the quote below.
+    const target = nameSubject(left);
+    if (!target) return [];
+    excluded.add(target);
   }
   // A request to preserve a name ("do not change the name") is not
   // a request to withhold it. Check the action as well as the object.
-  if (
-    instruction
-      .split(nondisclosure)
-      .slice(1)
-      .some(rest => /^(?:\w+\s+){0,4}(?:name|title)\b/i.test(rest))
-  )
-    return [];
+  for (const rest of instruction.split(nondisclosure).slice(1)) {
+    const ref =
+      /^(?:(?:the|a|any|its|their|our|your|his|her|full|real|actual|original|proper|exact|first|last)\s+)*(?:(\w+)(?:['’]s)?\s+)?(?:name|title)\b/i.exec(
+        rest
+      );
+    if (!ref) continue;
+    if (!ref[1]) return [];
+    excluded.add(ref[1].toLowerCase());
+  }
   const terms = new Map<string, boolean>();
   const omitted = new Set<string>();
-  const outside = replaceQuotes(directive, text => ' '.repeat(text.length));
   replaceQuotes(directive, (quote, start, end) => {
     const name = quote.slice(1, -1);
     if (quote.startsWith('\x60') || !name.trim() || name.length > 48 || /[\r\n]/.test(name)) return '';
@@ -91,7 +106,16 @@ export function coverageTerms(directive: string, instruction: string) {
       .at(-1)!;
     const before = prefix.split(/[、，,]/).at(-1)!;
     const after = outside.slice(end, end + 100).trimStart();
-    if (omitTerm.test(after) || before.split(nondisclosure).slice(1).at(-1) === '') omitted.add(name);
+    const object = after.replace(/^の\s*/, '');
+    const label = nameLabel.exec(object);
+    const subjectName = nameSubject(before);
+    if (
+      omitTerm.test(after) ||
+      (label?.index === 0 && omitTerm.test(object.slice(label[0].length).trimStart())) ||
+      before.split(nondisclosure).slice(1).at(-1) === '' ||
+      (excluded.size && (!subjectName || excluded.has(subjectName)))
+    )
+      omitted.add(name);
     else if (!/例え|たとえ|例示|一例|\bexample\b/i.test(prefix) && !/場合|ならば/.test(before)) {
       const subject =
         /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&
