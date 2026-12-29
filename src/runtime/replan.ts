@@ -16,7 +16,7 @@ import {plan} from '../planning/planner.ts';
 import {savedOptions} from '../planning/scope.ts';
 import type {Runtime} from './runtime.ts';
 import {canJoin} from '../shared/roles.ts';
-import {workBudget} from './consultations.ts';
+import {remainingWorkBudget} from '../shared/question-ledger.ts';
 import {retainParticipants, roleChangeError} from './participation.ts';
 
 export function checkToolChange(plan: Plan, target: string, message: string) {
@@ -157,7 +157,7 @@ function revision(runtime: Runtime, s: Run, attachments: Attachment[]) {
           fees: searches.reduce((sum, t) => sum + (t.toolCost ?? 0), 0),
           estimate: pending.reduce((sum, t) => sum + t.cost, 0),
           reserve: searches.reduce((sum, t) => sum + next.budgetEstimate!.amounts[t.id], 0),
-          remaining: workBudget(s) - s.cost - s.reserved
+          remaining: remainingWorkBudget(s)
         }
       : null;
   if (review && proposalSource) {

@@ -3,7 +3,7 @@ import {cheaperAssignments, compactManager, estimateWork} from '../agents/manage
 import {officerReserve} from '../agents/officers.ts';
 import type {Attachment, BudgetAudit, Intervention, Run, Task, WorkEstimate} from '../contracts/index.ts';
 import {idleTask} from '../fleet/dispatch.ts';
-import {workBudget} from './consultations.ts';
+import {remainingWorkBudget} from '../shared/question-ledger.ts';
 import type {Runtime} from './runtime.ts';
 import {money as usd} from '../shared/metrics.ts';
 
@@ -136,7 +136,7 @@ function estimate(
 ) {
   const manager = estimateWork(s, s.plan, pending, attachments, spec, s.feedback, {
     ready,
-    available: workBudget(s) - s.cost - s.reserved - officerReserve(s)
+    available: remainingWorkBudget(s) - officerReserve(s)
   });
   const estimateId = s.id + '-' + (s.seq + 1);
   runtime.record(

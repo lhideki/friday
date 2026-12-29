@@ -1,6 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import type {Assessment, Bill, Consultation, MissionInput, Plan, Receipt, Run} from '../contracts/index.ts';
+import type {Assessment, Bill, Consultation, MissionInput, Plan, Receipt} from '../contracts/index.ts';
 import {runLanguage} from '../models/language.ts';
 import {ledger, syncQuestions} from '../persistence/consultation-ledger.ts';
 import {readJson} from '../persistence/sqlite.ts';
@@ -33,10 +33,7 @@ export const draftScope = (id: unknown) =>
   typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id) ? 'draft:' + id : undefined;
 
 export {ledger, syncQuestions};
-
-// A question can be answered while a batch is in flight. Keep its paid or
-// reserved amount separate from task reservations and from past checkpoints.
-export const workBudget = (s: Run) => s.plan.config.budget - (s.questionUsage?.spent ?? 0);
+export {workBudget} from '../shared/question-ledger.ts';
 
 export function planKey(config: MissionInput) {
   return digest([
