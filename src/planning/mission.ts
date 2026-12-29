@@ -291,6 +291,22 @@ export const useBrief = (text: string) =>
     text
   );
 
+// A script or snippet may simply be the topic. A requested example
+// can also be a companion to an explanation, in either language.
+function requestsCodeExample(text: string) {
+  const japanese =
+    /(?:サンプルコード|コード例|スクリプト|ソースコード)(?:の例)?(?:付き|付で|と(?:一緒に|併せて|ともに)|(?:を|も|が)?(?:書い|記述|生成|作成|実装|作って|示し|出力|ください|教えて|欲しい|ほしい|添え|交え|含め|付け|つけ))/;
+  if (japanese.test(text)) return true;
+  const request =
+    /\b(?:write|generate|provide|give|show|create|build|make|get|need|want|include|share)\s+(?:(?!(?:how|what|which|where|when|who|why|whether|of|to|about|on|for|from)\b)[\w.+-]+\s+){0,6}(?:script|snippet|code example)\b/i;
+  const example = /\bwhat (?:is|would be) (?:an? |one )?(?:code example|snippet) (?:of|for)\b/i;
+  if (request.test(text) || example.test(text)) return true;
+  const explain = /\b(?:explain|explanation|illustrate|describe|demonstrate|teach|walk (?:me|us) through)\b/i;
+  const withExample =
+    /\b(?:with|using|including|through|via)\s+(?:an?|one|some)\s+(?:[\w+-]+\s+){0,3}(?:code example|snippet|script)\b/i;
+  return explain.test(text) && withExample.test(text);
+}
+
 export function purposeOf(text: string, has: (key: string) => boolean) {
   const intent = (key: string) => has('intent.' + key);
   if (intent('translate') || /(?:語|英文|英語|日本語)に(?:して|直し|訳)|翻訳/.test(text)) return 'translate';
@@ -324,19 +340,9 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
     /(?:コード|プログラム|関数|クエリ|正規表現|sql)(?:を|が|の例を)?(?:書い|記述|生成|作成|実装|作って|示し|出力|ください|教えて|欲しい|ほしい)/i;
   const writingCode =
     /(?:python|javascript|typescript|rust|powershell|bash|sql).{0,24}(?:書い|記述|実装)|\b(?:write|generate|give|provide)\b.*\b(?:code|function|query|regex|python|sql|bash)\b/i;
-  // A script or snippet may be the subject of a question. Keep requests
-  // for an example, including polite questions, on the code path.
-  const exampleRequested =
-    /(?:サンプルコード|コード例|スクリプト|ソースコード)(?:を|が|の例を)?(?:書い|記述|生成|作成|実装|作って|示し|出力|ください|教えて|欲しい|ほしい)/.test(
-      text
-    ) ||
-    /\b(?:write|generate|provide|give|show|create|build|make|get|need|want|include|share)\s+(?:(?!(?:how|what|which|where|when|who|why|whether|of|to|about|on|for|from)\b)[\w.+-]+\s+){0,6}(?:script|snippet|code example)\b/i.test(
-      text
-    ) ||
-    /\bwhat (?:is|would be) (?:an? |one )?(?:code example|snippet) (?:of|for)\b/i.test(text);
   if (
     (mentionsCode &&
-      (!explanation || exampleRequested) &&
+      (!explanation || requestsCodeExample(text)) &&
       !/(?:脚本|台本)|\bscript for (?:a |an )?(?:film|play|podcast|video)\b/i.test(text)) ||
     codeObject.test(programming) ||
     writingCode.test(text)
