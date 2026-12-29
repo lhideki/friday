@@ -137,24 +137,56 @@ function printPage(doc: ReturnType<typeof reportDocument>) {
   );
 }
 
+export class PdfTimeout extends Error {
+  constructor() {
+    super('PDF の作成が制限時間を超えました。再度お試しいただくか、Markdown を保存してください。');
+  }
+}
+
+// Every step shares the same deadline. If a stalled command eventually
+// resolves, it cannot advance to another command or publish a late PDF.
+function deadline(ms: number, signal?: AbortSignal) {
+  const {promise, reject} = Promise.withResolvers<never>();
+  const stop = () => reject(signal?.reason);
+  const timer = setTimeout(() => reject(new PdfTimeout()), ms);
+  signal?.addEventListener('abort', stop, {once: true});
+  return {
+    wait: <T>(command: Promise<T>) => Promise.race([command, promise]),
+    clear() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    }
+  };
+}
+
 // Print the trusted template in a fresh, offline browser. The generated app,
 // attached files and remote citations are never executed or fetched.
-export async function reportPdf(report: Report, files: Artifacts = {}, activity?: ReportActivity) {
+export async function reportPdf(
+  report: Report,
+  files: Artifacts = {},
+  activity?: ReportActivity,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted();
   const doc = reportDocument(report, files, activity);
   const browser = await launchBrowser();
+  const print = deadline(30000, signal);
   try {
-    const context = await browser.newContext({
-      offline: true,
-      javaScriptEnabled: false,
-      serviceWorkers: 'block',
-      locale: 'ja-JP'
-    });
-    await context.route('**/*', route => route.abort());
-    const page = await context.newPage();
-    await page.setContent(printPage(doc), {waitUntil: 'load', timeout: 10000});
-    if (!(await page.evaluate(() => [...document.images].every(img => img.complete && img.naturalWidth > 0))))
-      throw Error('レポートの画像を読み込めませんでした。');
-    return await page.pdf({
+    signal?.throwIfAborted();
+    const context = await print.wait(
+      browser.newContext({
+        offline: true,
+        javaScriptEnabled: false,
+        serviceWorkers: 'block',
+        locale: 'ja-JP'
+      })
+    );
+    await print.wait(context.route('**/*', route => route.abort()));
+    const page = await print.wait(context.newPage());
+    await print.wait(page.setContent(printPage(doc), {waitUntil: 'load', timeout: 10000}));
+    const images = page.evaluate(() => [...document.images].every(img => img.complete && img.naturalWidth > 0));
+    if (!(await print.wait(images))) throw Error('レポートの画像を読み込めませんでした。');
+    const pdf = page.pdf({
       format: 'A4',
       printBackground: true,
       tagged: true,
@@ -171,7 +203,15 @@ export async function reportPdf(report: Report, files: Artifacts = {}, activity?
         '</div>' +
         '<div><span class="pageNumber"></span>　/　<span class="totalPages"></span></div></div>'
     });
+    return await print.wait(pdf);
   } finally {
-    await browser.close();
+    print.clear();
+    // Allow Playwright its 30 s graceful-close/kill window before giving up the slot.
+    const closing = deadline(35000);
+    try {
+      await closing.wait(browser.close());
+    } finally {
+      closing.clear();
+    }
   }
 }

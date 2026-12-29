@@ -5,7 +5,7 @@ import {taxonomy} from '../fleet/taxonomy.ts';
 import {agentActivity, hasActivity} from '../reporting/report-activity.ts';
 import {markdown} from '../reporting/report-export.ts';
 import {exportSnapshot} from '../reporting/report-files.ts';
-import {reportPdf} from '../reporting/report-pdf.ts';
+import {PdfTimeout, reportPdf} from '../reporting/report-pdf.ts';
 import {questionView} from '../reporting/report-questions.ts';
 import {ledger} from '../runtime/consultations.ts';
 import {questionLedgerVersion} from '../shared/question-ledger.ts';
@@ -30,14 +30,21 @@ export function historyRoutes(runtime: Runtime) {
       let body;
       if (format === 'pdf') {
         if (printing) return reply(409, {error: '別の PDF を作成中です。しばらくしてから再度お試しください。'});
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        res.once('close', stop);
         printing = true;
         try {
-          body = await reportPdf(report, files, activity);
-        } catch {
+          body = await reportPdf(report, files, activity, controller.signal);
+        } catch (error) {
+          if (res.destroyed) return;
+          if (error instanceof PdfTimeout) return reply(504, {error: error.message});
           return reply(500, {error: 'PDF を作成できませんでした。Chromium のセットアップをご確認ください。'});
         } finally {
+          res.off('close', stop);
           printing = false;
         }
+        if (res.destroyed) return;
         if (!runtime.report(id, at)) return reply(404, {error: 'この報告は削除されました。'});
       } else body = markdown(report, files, {activity});
       res.setHeader(
