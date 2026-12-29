@@ -200,7 +200,7 @@ function dispatch(
   const jobs = tasks.map(t => {
     const evidence = t.evidenceLimit ? findings(s.plan.tasks, files) : undefined;
     const support = supportFor(t, s.plan, files);
-    const implementation = t.id === 'Q1' && !t.tool ? inspection(spec, files, t.workflow) : undefined;
+    const implementation = t.id === 'Q1' && !t.tool ? inspection(spec, files, t.workflow, s.plan) : undefined;
     const prior =
       t.workflow === 'tool-check'
         ? toolInspection(runtime, s, t)
