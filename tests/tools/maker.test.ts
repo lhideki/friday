@@ -4,6 +4,7 @@ import {agentJournal} from '../../src/agents/agent-journal.ts';
 import {fleetCheck} from '../../src/cli/fleet-check.ts';
 import type {ModelCall, ToolRequest} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
+import {agentActivity} from '../../src/reporting/report-activity.ts';
 import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {toolIntent} from '../../src/shared/tool-intent.ts';
@@ -220,7 +221,9 @@ test('同一の依頼はローカルで再検査して再利用し、最後の�
   const activity = expectValue(exportSnapshot(runtime.db, b.id)?.activity);
   const tool = activity.rows.find(row => row.name.includes('共有ツール'));
   assert.match(expectValue(tool).summary, /再検査.*再利用/);
-  assert.ok(!JSON.stringify(activity).includes(spec.name));
+  const reused = expectValue(activity.rows.find(row => row.name.startsWith('ToolMaker')));
+  assert.match(reused.summary, /保存版.*double.*検査担当.*再利用/);
+  assert.doesNotMatch(reused.summary, /作成し|input\.json|jq/);
   assert.ok(!runtime.read(b.id).events.some(e => e.type === 'model_call' && ['M1', 'V1'].includes(e.task ?? '')));
   runtime.deleteRuns([a.id]);
   assert.equal(lookupTool(runtime.db, spec)?.receipt.id, receipt.id);
@@ -266,7 +269,11 @@ test('精算済みの不正な作成・査読応答は配布せず、主作業�
       activity.rows.some(row => row.name.includes('共有ツール')),
       invalid === 'check'
     );
-    assert.doesNotMatch(JSON.stringify(activity), /ツールの検査に合格/);
+    assert.doesNotMatch(JSON.stringify(activity), /配布を承認|配布が承認|再利用されました/);
+    assert.match(
+      expectValue(activity.rows.find(row => row.name.startsWith('ToolMaker'))).summary,
+      invalid === 'check' ? /検査で承認されず/ : /候補を作成できませんでした/
+    );
     assert.doesNotMatch(expectValue(chats.find(c => c.task === 'T2')).prompt, /toolId に [0-9a-f]{64}/);
   }
 });
@@ -562,4 +569,61 @@ test('配布後に別の個体に指示した場合も、旧版の権限は引�
   assert.equal(events.filter(e => e.type === 'tool_published').length, 2);
   assert.ok(state.plan.tasks.find(t => t.id === 'V1')?.receipt?.reused);
   for (const task of state.plan.tasks) assert.ok(task.deps.every(dep => state.plan.tasks.some(t => t.id === dep)));
+});
+test('ツール名と承認済みの用途は依頼ごとに書き分け、実装、入出力例、権限を転記しません', async t => {
+  const reports = [];
+  for (const extra of [false, true]) {
+    const request = extra
+      ? {
+          name: 'increment',
+          purpose: '整数に一を加えます。',
+          examples: [
+            {input: '2', expected: '3'},
+            {input: '4', expected: '5'}
+          ]
+        }
+      : spec;
+    const {run, runtime, chats} = await setup(
+      t,
+      extra
+        ? {
+            T1: {...counter.T1, toolRequest: request},
+            maker: {name: request.name, hypothesis: '一を加えます。', command: "jq '. + 1' input.json"},
+            check: {...check, input: '6', expected: '7'}
+          }
+        : {}
+    );
+    const s = await run();
+    assert.equal(s.status, 'completed');
+    const calls = chats.length;
+    const rows = expectValue(exportSnapshot(runtime.db, s.id)?.activity).rows;
+    const author = expectValue(rows.find(r => r.name.startsWith('ToolMaker')));
+    assert.ok(author.summary.includes('「' + request.name + '」'));
+    assert.ok(author.summary.includes(request.purpose.slice(0, -1)));
+    assert.match(author.summary, /作成し、独立検査に渡しました.*配布が承認/);
+    assert.match(expectValue(rows.find(r => r.name.includes('共有ツール'))).summary, /3件の入出力例.*配布を承認/);
+    assert.match(expectValue(rows.find(r => r.summary.includes('HTMLファイル'))).summary, /来場者数.*最終版に採用/);
+    assert.match(expectValue(rows.find(r => r.summary.includes('試験手順'))).summary, /再読み込み/);
+    const {events} = runtime.read(s.id);
+    const approved = expectValue(events.find(e => e.type === 'finish' && e.receipt));
+    assert.equal(approved.receipt?.passed, true);
+    assert.equal(approved.receipt?.checks, 3);
+    assert.equal(author.sources.at(-1), approved.seq);
+    const report = expectValue(s.report);
+    const offered = expectValue(events.find(e => e.type === 'tool_proposed'));
+    const proposal = agentActivity({...report, status: 'paused', seq: offered.seq}, events, taxonomy, runtime.db);
+    assert.ok(!proposal?.rows.some(row => row.name.startsWith('ToolMaker')));
+    const staged = expectValue(
+      agentActivity({...report, status: 'paused', seq: author.sources[0]}, events, taxonomy, runtime.db)
+    );
+    const earlier = expectValue(staged.rows.find(row => row.name.startsWith('ToolMaker')));
+    assert.doesNotMatch(earlier.summary, /配布が承認|再利用|合格|整数/);
+    assert.match(earlier.summary, /独立検査に渡しました/);
+    reports.push(author.summary);
+    assert.doesNotMatch(JSON.stringify(rows), /jq|input\.json|expected|toolId|[a-f0-9]{64}/);
+    assert.equal(chats.length, calls);
+  }
+  assert.notEqual(reports[0], reports[1]);
+  assert.doesNotMatch(reports[0], /一を加え/);
+  assert.doesNotMatch(reports[1], /2倍/);
 });

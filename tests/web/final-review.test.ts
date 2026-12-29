@@ -89,7 +89,7 @@ test('管制画面の最終査読は明示選択と担当・転送範囲の承�
   assert.match(await report.innerText(), /独立査読/);
   const appendix = report.locator('.report-activity');
   assert.equal(await appendix.locator('.activity-row').filter({hasText: 'Generalist'}).count(), 1);
-  assert.match(await appendix.innerText(), /報告書を執筆/);
+  assert.match(await appendix.innerText(), /執筆した.*報告書「規程の要点」/);
   assert.doesNotMatch(await appendix.innerText(), /開封|返金|キット/);
   const markdown = await page.request.get(base + (await page.getAttribute('#saveReport', 'href')));
   assert.equal(markdown.status(), 200);

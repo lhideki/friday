@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import type {Artifacts, Checkpoint, Report, ReportSnapshot, Retained, Run, RunEvent} from '../contracts/index.ts';
 import {journalEvents} from '../agents/agent-journal.ts';
 import {taxonomy} from '../fleet/taxonomy.ts';
-import {agentActivity, hasActivity} from '../shared/report-activity.ts';
+import {agentActivity, hasActivity} from './report-activity.ts';
 import {artifactBody, readJson} from '../persistence/sqlite.ts';
 import {replayMetrics} from '../shared/metrics.ts';
 import {userBrief} from './report-content.ts';
@@ -206,7 +206,7 @@ export function exportSnapshot(
         );
     }
   }
-  return {report, files, ...(appendix ? {activity: agentActivity(report, entries, taxonomy)} : {})};
+  return {report, files, ...(appendix ? {activity: agentActivity(report, entries, taxonomy, db)} : {})};
 }
 
 export async function writeReport(

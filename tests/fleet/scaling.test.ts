@@ -231,8 +231,8 @@ test('途中参加後の停止と復帰で個体への指示を分離し、他�
     assert.match(row.name, /[123]\/3$/);
     if (row.name.endsWith('2/3')) {
       assert.doesNotMatch(row.summary, /再利用/);
-      assert.match(row.summary, /旧版.*利用者視点/);
-    } else assert.match(row.summary, /旧版から再利用/);
+      assert.match(row.summary, /旧版.*利用者の視点.*利用者の視点/);
+    } else assert.match(row.summary, /旧版.*再利用/);
   }
   assert.equal(s.spending['user-reviewer-2'], s.spending['user-reviewer-1'] * 2);
 });

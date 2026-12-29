@@ -390,7 +390,7 @@ dialog::backdrop{background:#02060ab8;backdrop-filter:blur(3px)}
 #reportContent details{margin-top:10px}
 #reportContent .research-report{margin-top:8px}
 .report-action p{font-size:12px}
-.report-activity summary{font-size:15px;font-weight:600;padding:8px 0}
+.report-activity h3{font-size:15px;font-weight:600;color:var(--cyan);margin:12px 0 8px}
 .activity-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.75fr) minmax(125px,auto);gap:12px;align-items:center;font-size:13px;line-height:1.6;padding:8px 0;border-top:1px solid var(--line)}
 .activity-row strong{font-weight:600}
 .activity-row .report-evidence{justify-content:flex-end}

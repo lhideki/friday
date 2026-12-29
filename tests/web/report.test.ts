@@ -129,6 +129,11 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
   await page.locator('#reportContent summary', {hasText: '調査結果と出典'}).click();
   await page.locator('#reportContent .research-report h3').first().waitFor();
   assert.equal(await page.locator('#reportContent .research-report').count(), 3);
+  const researchers = page.locator('#reportContent .activity-row').filter({hasText: 'Researcher'});
+  assert.equal(await researchers.count(), 3);
+  const research = await researchers.locator('span').allTextContents();
+  assert.ok(research.every(summary => summary.includes('「検証用資料」を参照')));
+  assert.equal(new Set(research).size, 3);
   assert.deepEqual(
     await page
       .locator('#reportContent .research-report p a')
@@ -143,6 +148,7 @@ test('実ブラウザで動的な参加・個体数と両者へのヒアリン�
   const markdown = await response.text();
   assert.ok(/完了報告[\s\S]*Manager[\s\S]*Observer/.test(markdown));
   assert.ok(markdown.includes('| 確認したこと | 合格 / 全件 | 結果 |'));
+  for (const entry of research) assert.ok(markdown.includes(entry));
   assert.ok(markdown.includes('[friday-screen]: data:image/png;base64,'));
   assert.ok(markdown.includes('[friday-mobile]: data:image/png;base64,'));
   for (const name of ['ratings', 'tests', 'roles', 'trend'])

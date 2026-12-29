@@ -1,7 +1,7 @@
 import {maxSeconds} from '../src/shared/time.ts';
 import {toolIntent} from '../src/shared/tool-intent.ts';
 import {questionLedgerVersion} from '../src/shared/question-ledger.ts';
-import type {DashboardInfo, Ledger, Plan, ResumeReview, Run, RunEvent} from '../src/contracts/index.ts';
+import type {DashboardInfo, Ledger, Plan, ReportActivity, ResumeReview, Run, RunEvent} from '../src/contracts/index.ts';
 import {canJoin} from '../src/shared/roles.ts';
 import {api, messageFor} from './api.ts';
 import {forgetRuns} from './components/artifacts.ts';
@@ -32,6 +32,7 @@ let info: DashboardInfo,
   draft: Plan | null = null,
   frame: Frame | null = null,
   events: RunEvent[] = [],
+  activities: Record<number, ReportActivity> = {},
   selection: Selection = {node: 'lead'},
   run = '',
   cursor = 0,
@@ -179,7 +180,7 @@ function render(fresh: ReadonlySet<number> = new Set()) {
   if (!frame.pipes.some(p => p.id === selection.pipe)) selection.pipe = null;
   renderCounters(frame, follow, cursor === events.length, questionUsage);
   showInference(plan, info, strategyLabels, run);
-  renderReport(frame.report, seek, seen, info.taxonomy);
+  renderReport(frame.report, seek, frame.report ? activities[frame.report.seq] : undefined);
   $('askFleet').hidden = !frame.report;
   questionsPanel.update();
   renderForecast($('forecast'), run || planning ? null : plan);
@@ -224,7 +225,7 @@ bind('reportSummary', () => $('reportDialog').showModal());
 const questionsPanel = questionPanel(
   seek,
   () => frame?.report && {...frame.report, follow},
-  () => renderReport(frame?.report, seek, events, info.taxonomy),
+  () => renderReport(frame?.report, seek, frame?.report ? activities[frame.report.seq] : undefined),
   (id, account) => {
     if (run !== id) return;
     questionUsage = account;
@@ -289,6 +290,7 @@ function reset(id: string) {
   }
   run = id;
   events = [];
+  activities = {};
   state = null;
   connected = false;
   syncLiveNodes();
@@ -362,6 +364,7 @@ async function refresh(changesOnly = false) {
   )
     $('allowExtra').checked = false;
   resumeReview = result.resumeReview;
+  Object.assign(activities, result.activities);
   for (const e of result.events) if (e.seq === events.length + 1) events.push(e);
   if (follow) cursor = events.length;
   if (before !== events.length || stream.offline || reconnected) {

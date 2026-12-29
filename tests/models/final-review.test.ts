@@ -10,6 +10,7 @@ import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {markdown} from '../../src/reporting/report-export.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import {authoredDocument} from '../../src/shared/report-layout.ts';
+import {expectValue} from '../fixtures/assertions.ts';
 import {documentCases, documentReplies, mission, passages} from '../fixtures/document-quality.ts';
 import {fakeProvider, generationReply, generationRequest} from '../fixtures/research-fixture.ts';
 
@@ -179,6 +180,12 @@ test('回答だけの誤りは編集者に条件と節を返し、修正、固�
   const writer = activity?.rows.find(row => row.name.startsWith('Generalist'));
   assert.ok(writer);
   assert.match(writer.summary, /前の試行.*最終版に採用/);
+  const critic = expectValue(activity?.rows.find(row => row.name.startsWith('Reviewer')));
+  assert.match(critic.summary, /回答の査読.*第1節.*意味の相違.*修正を求め.*再査読/);
+  assert.deepEqual(
+    critic.sources,
+    events.filter(e => e.type === 'final_review' && e.reading?.target === 'answer').map(e => e.seq)
+  );
   assert.equal(writer.summary.match(/最終版に採用/g)?.length, 1);
 });
 
@@ -205,7 +212,11 @@ test('報告書だけを修正し、再査読した版だけを出力します',
   assert.equal(events.filter(e => e.type === 'report_retry').length, 1);
   const summary = activity?.rows.find(row => row.name.startsWith('Reporter'))?.summary;
   assert.ok(summary);
-  assert.match(summary, /差し戻し.*最終版に採用/);
+  assert.match(summary, /差し戻され.*最終版に採用/);
+  assert.match(
+    expectValue(activity?.rows.find(row => row.name.startsWith('Reviewer'))).summary,
+    /報告書の査読.*修正を求め.*再査読/
+  );
   assert.equal(summary.match(/採用/g)?.length, 1);
   assert.ok(exported.includes(passages.valid));
   assert.ok(!exported.includes(passages.obsolete));

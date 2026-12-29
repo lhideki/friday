@@ -148,8 +148,10 @@ test('改善しない版や機能が退行した版は不採用にし、精算�
     assert.match(r.textFiles(s.id, 1, 2)['artifact.txt'], /min-height:48px/);
     const snapshot = expectValue(exportSnapshot(r.db, s.id));
     assert.equal(Buffer.from(snapshot.files['preview.png']).toString(), 'screen-1');
-    const file = expectValue(snapshot.activity?.rows.find(row => row.summary.includes('ファイルを作成')));
-    assert.match(file.summary, /最終版に採用.*改善を不採用/);
+    const file = expectValue(
+      snapshot.activity?.rows.find(row => row.summary.includes('作成した') && row.summary.includes('ファイル'))
+    );
+    assert.match(file.summary, /最終版に採用.*追加改善.*不採用/);
     assert.equal(file.summary.match(/最終版に採用/g)?.length, 1);
     const frame = project(s.plan, events);
     assert.equal(frame.completed, s.plan.tasks.length);
@@ -240,7 +242,9 @@ test('画面の追加改善が未精算で止まっても、合格版とその�
   assert.equal(attempts, 1);
   assert.ok(s.reserved > 0 && s.cost + s.reserved <= options.budget);
   const {report, activity} = expectValue(exportSnapshot(r.db, s.id));
-  const file = expectValue(activity?.rows.find(row => row.summary.includes('ファイルを作成')));
+  const file = expectValue(
+    activity?.rows.find(row => row.summary.includes('作成した') && row.summary.includes('ファイル'))
+  );
   assert.match(file.summary, /直前の合格版.*未精算/);
   assert.doesNotMatch(JSON.stringify(activity), /最終版に採用/);
   assert.ok(report.retained);
