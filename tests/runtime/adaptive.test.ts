@@ -315,6 +315,83 @@ async function writing(t: TestContext, versions: string[], options: MissionInput
   return {r, s, events, chats};
 }
 
+async function namedDetail(t: TestContext, mission: string, draft: string, initial = body('日時に変更はありません。')) {
+  const reference = '青空の輪';
+  const {provider, chats} = await fakeProvider(undefined, {
+    T1: {
+      title: 'お知らせ',
+      summary: '当日の予定です。',
+      points: [reference + 'の予定を確認します。'],
+      criteria: ['予定を伝えます。']
+    },
+    T2: {sections: body(draft).sections},
+    T3: {points: ['予定を確認しました。']},
+    T4: initial
+  });
+  const complete = provider.complete.bind(provider);
+  let edits = 0;
+  provider.complete = async req => {
+    const result = await complete(req);
+    if (req.task === 'T4' && edits++ > 0) result.text = JSON.stringify(body(reference + 'の日時に変更はありません。'));
+    return result;
+  };
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(r.start({budget, mission, strategy: 'hierarchical', languageRoles: true}));
+  const {events} = r.read(s.id);
+  assert.equal(s.status, 'completed', expectValue(events.at(-1)).text);
+  ledger(s, events);
+  assert.equal(chats.filter(c => c.task === 'T2').length, 1);
+  assert.doesNotMatch(JSON.stringify(chats.filter(c => c.task === 'OBSERVER')), /青空の輪/);
+  assert.doesNotMatch(JSON.stringify(s.reports), /青空の輪/);
+  return {edits, s, events, answer: r.textFiles(s.id, s.rev, s.iteration)['answer.json']};
+}
+
+test('依頼と設計と原稿のすべてにある名称が統合で落ちたときは、既存の改善枠で補います', async t => {
+  const {edits, s, events, answer} = await namedDetail(
+    t,
+    '企画「青空の輪」の参加者向けに短いお知らせを書いてください。外部検索は不要です。',
+    '青空の輪の日時に変更はありません。'
+  );
+  assert.equal(edits, 2);
+  assert.match(answer, /青空の輪/);
+  assert.deepEqual(
+    s.qualityHistory?.map(x => [x.proposal.actions, x.accepted]),
+    [[['point1'], true]]
+  );
+  assert.ok(
+    events.filter(e => e.iteration > 1 && e.type === 'start').every(e => ['T4', 'T5'].includes(expectValue(e.task)))
+  );
+  assert.equal(s.reports.find(c => c.coverage)?.coverage?.items[0].present, true);
+});
+
+test('見出しに残った名称、例、伏せる指定、原稿にない語句で新たな編集は要求しません', async t => {
+  const mission = '企画「青空の輪」の紹介を書いてください。';
+  const draft = '青空の輪の日時に変更はありません。';
+  for (const [request, text, initial] of [
+    [mission, draft, {...body('予定に変更はありません。'), title: '青空の輪'}],
+    [mission, '日時に変更はありません。'],
+    ['例えば' + mission, draft],
+    ['企画「青空の輪」の名称を伏せて紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を出さずに紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を省いた紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を記載しないで紹介を書いてください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。名称は記載しません。', draft],
+    ['企画「青空の輪」の名称は使わないで案内を書いてください。', draft],
+    ['企画「青空の輪」の案内を書いてください。名称を削除してください。', draft],
+    ['企画「青空の輪」の名称をマスクして紹介を書いてください。', draft],
+    ['企画「青空の輪」の名前は書かないで紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称は不要です。紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称は記載不要です。紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を別の語に置き換えて紹介を書いてください。', draft],
+    ['企画の紹介を書いてください。\n原文：企画「青空の輪」の案内です。', draft]
+  ] as const) {
+    const {edits, s} = await namedDetail(t, request, text, initial);
+    assert.equal(edits, 1, request);
+    assert.equal(s.qualityHistory, undefined);
+  }
+});
+
 test('文書の初稿で抜けた数値を補い、前の要点と検査を維持したときだけ採用します', async t => {
   const {r, s, events, chats} = await writing(t, [
     '5月8日の開催です。',

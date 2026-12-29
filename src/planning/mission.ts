@@ -55,6 +55,26 @@ export function requiredPhrases(mission: string) {
   return [...phrases];
 }
 
+// Short names that qualify a subject can be offered for review if the
+// outline and draft both retained them. They are never literal mandates.
+export function subjectNames(directive: string) {
+  const values = new Set<string>();
+  replaceQuotes(directive, (quote, start, end) => {
+    const name = quote.slice(1, -1);
+    if (
+      !quote.startsWith('\x60') &&
+      /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&
+      /[\p{L}]/u.test(name) &&
+      !/^[\d０-９]/.test(name) &&
+      /[\p{L}]\s*$/u.test(directive.slice(Math.max(0, start - 6), start)) &&
+      /^\s*の/.test(directive.slice(end))
+    )
+      values.add(name);
+    return '';
+  });
+  return [...values];
+}
+
 export const calculation =
   /(?:集計|計算|試算|算出|数え|分布を求め|統計を取|データを加工|シミュレーションして|シェルで(?:実行|処理|計算))|\b(?:calculate|compute|tabulate|count the|simulate)\b/i;
 export const prediction =

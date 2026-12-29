@@ -9,7 +9,7 @@ import type {
   Rating,
   Section
 } from '../../contracts/index.ts';
-import {missionParts, requiredPhrases} from '../../planning/mission.ts';
+import {missionParts, requiredPhrases, subjectNames} from '../../planning/mission.ts';
 import {answerMarkdown} from '../../workflows/writing.ts';
 import {comparisonFor, csvFor, summarizeTables} from '../computation/tabular.ts';
 import {outputChecks} from '../computation/result.ts';
@@ -17,7 +17,7 @@ import {finalRatings, headingRating, readingRating} from './experience.ts';
 
 // Measure only facts that the user supplied and the approved outline
 // selected. The public record contains point numbers, never source text.
-function coverage(files: Files, mission: string, attachments: Attachment[], answer: Answer) {
+function coverage(files: Files, mission: string, attachments: Attachment[], answer: Answer, draft: Section[]) {
   const {source, instruction, directive} = missionParts(mission);
   if (
     /原文のまま|除外|省略|含めな|伏せ|匿名|字以内|文字以内|字ぴったり|短く|簡潔|exclude|omit|verbatim|redact|briefly/i.test(
@@ -35,13 +35,33 @@ function coverage(files: Files, mission: string, attachments: Attachment[], answ
   const facts = new Set(
     [directive, source, ...attachments.filter(f => f.kind === 'text').map(f => f.text ?? '')].flatMap(numbers)
   );
-  const requested = /含め|明記|記載|言及|include|mention/i.test(instruction)
-    ? Array.from(directive.matchAll(/「([^「」\n]{1,48})」|“([^“”\n]{1,48})”|"([^"\n]{1,48})"/g), m =>
-        normalize(m[1] ?? m[2] ?? m[3])
-      )
-    : [];
+  // A restriction on a quoted name must also apply to the existing
+  // inclusion detector ("記載しない" contains "記載"). Do not conflate
+  // an independent restriction on external access with a redaction.
+  const allowNames = !instruction
+    .split(/[。、\n]/)
+    .some(
+      clause =>
+        !/^\s*(?:外部|Web|ウェブ)?検索(?:は|が)?(?:不要|禁止|しない)(?:です)?\s*$/i.test(clause) &&
+        /例え|たとえ|例示|一例|場合|ならば|禁止|不要|せず|隠|削除|マスク|省[きいく]|別名|仮名|変え|置き換|含めず|(?:出さ|記さ|書か|使わ|載せ)(?:ず|な)|しな|しません|\b(?:do not|without|example)\b/i.test(
+          clause
+        )
+    );
+  const requested =
+    allowNames && /含め|明記|記載|言及|include|mention/i.test(instruction)
+      ? Array.from(directive.matchAll(/「([^「」\n]{1,48})」|“([^“”\n]{1,48})”|"([^"\n]{1,48})"/g), m =>
+          normalize(m[1] ?? m[2] ?? m[3])
+        )
+      : [];
+  const original = normalize(draft.flatMap(s => [s.heading, s.body]).join('\n'));
+  for (const name of allowNames ? subjectNames(directive) : []) {
+    const value = normalize(name);
+    if (original.includes(value)) requested.push(value);
+  }
   const {points}: Findings = JSON.parse(files['spec.json']);
-  const text = normalize([answer.summary, ...answer.sections.flatMap(s => [s.heading, s.body])].join('\n'));
+  const text = normalize(
+    [answer.title, answer.summary, ...answer.sections.flatMap(s => [s.heading, s.body])].join('\n')
+  );
   const used = new Set(numbers(text));
   const targets = new Map<string, {point: number; present: boolean}>();
   for (const [index, point] of points.entries()) {
@@ -148,7 +168,7 @@ export function textChecks(
     ['general', 'document'].includes(kind) &&
     ['answer', 'summary', 'explain', 'compare', 'plan'].includes(delivery.purpose ?? '')
   ) {
-    const result = coverage(files, mission, attachments, answer);
+    const result = coverage(files, mission, attachments, answer, draft);
     if (result) checks.push({name: '原資料と設計の要点を回答と照合しました', target: 'T4', ok: true, coverage: result});
   }
   outputChecks(check, delivery, answer, files, attachments, mission);
