@@ -310,6 +310,13 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
   )
     return 'brief';
   if (intent('review') && !/(?:相互|技術|独立|追加の?|ux)(?:レビュー|査読)|reviewer/i.test(text)) return 'review';
+  const mentionsCode = intent('code');
+  const explanation =
+    (mentionsCode && /\b(?:who|where)\b/i.test(text)) ||
+    (intent('explain') && !/説明会|説明書/.test(text)) ||
+    /とは[?。]?$|知りたい|どのよう|どうやって|でしょうか|ですか|コツ|ポイント|[?]$|\b(?:how|what|why|when|which)\b/i.test(
+      text
+    );
   // Identifiers (商品コード, 文字コード) and questions about a language
   // are not requests for executable examples.
   const programming = text.replace(/(?:[\p{Script=Han}]{1,8}|バー|QR|ID)コード(?!例)/giu, '');
@@ -317,8 +324,20 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
     /(?:コード|プログラム|関数|クエリ|正規表現|sql)(?:を|が|の例を)?(?:書い|記述|生成|作成|実装|作って|示し|出力|ください|教えて|欲しい|ほしい)/i;
   const writingCode =
     /(?:python|javascript|typescript|rust|powershell|bash|sql).{0,24}(?:書い|記述|実装)|\b(?:write|generate|give|provide)\b.*\b(?:code|function|query|regex|python|sql|bash)\b/i;
+  // A script or snippet may be the subject of a question. Keep requests
+  // for an example, including polite questions, on the code path.
+  const exampleRequested =
+    /(?:サンプルコード|コード例|スクリプト|ソースコード)(?:を|が|の例を)?(?:書い|記述|生成|作成|実装|作って|示し|出力|ください|教えて|欲しい|ほしい)/.test(
+      text
+    ) ||
+    /\b(?:write|generate|provide|give|show|create|build|make|get|need|want|include|share)\s+(?:(?!(?:how|what|which|where|when|who|why|whether|of|to|about|on|for|from)\b)[\w.+-]+\s+){0,6}(?:script|snippet|code example)\b/i.test(
+      text
+    ) ||
+    /\bwhat (?:is|would be) (?:an? |one )?(?:code example|snippet) (?:of|for)\b/i.test(text);
   if (
-    (intent('code') && !/(?:脚本|台本)|\bscript for (?:a |an )?(?:film|play|podcast|video)\b/i.test(text)) ||
+    (mentionsCode &&
+      (!explanation || exampleRequested) &&
+      !/(?:脚本|台本)|\bscript for (?:a |an )?(?:film|play|podcast|video)\b/i.test(text)) ||
     codeObject.test(programming) ||
     writingCode.test(text)
   )
@@ -335,13 +354,7 @@ export function purposeOf(text: string, has: (key: string) => boolean) {
   )
     return 'ideas';
   if (intent('plan')) return 'plan';
-  if (
-    (intent('explain') && !/説明会|説明書/.test(text)) ||
-    /とは[?。]?$|知りたい|どのよう|どうやって|でしょうか|ですか|コツ|ポイント|[?]$|\b(?:how|what|why|when|which)\b/i.test(
-      text
-    )
-  )
-    return 'explain';
+  if (explanation) return 'explain';
   return 'answer';
 }
 
