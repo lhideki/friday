@@ -80,6 +80,25 @@ test('独立に検算できた列だけを数え、丸めの指定がない平�
   assert.deepEqual(data.check({columns, rows})?.columns, [2, 3, 6, 7]);
 });
 
+test('入力の桁数の上限を保ち、正負の合計で繰り上がった桁も十進で比較します', () => {
+  const mission = '添付表から班別の差分を集計してください。列は順に「班」「合計」「件数」とします。';
+  const columns = ['班', '合計', '件数'];
+  for (const sign of ['', '-']) {
+    for (const [value, total] of [
+      ['99999999999999999999', '199999999999999999998'],
+      ['99999999999999999999.999999', '199999999999999999999.999998']
+    ]) {
+      const data = request(mission, '班,差分\n青,' + sign + value + '\n青,' + sign + value + '\n');
+      const result = expectValue(data.check({columns, rows: [['青', sign + total, '2']]}));
+      assert.equal(result.problem, undefined);
+      const altered = sign + total.slice(0, -1) + '7';
+      assert.equal(data.check({columns, rows: [['青', altered, '2']]})?.problem, 'aggregate_sum');
+    }
+  }
+  const tooLong = request(mission, '班,差分\n青,100000000000000000000\n');
+  assert.equal(tooLong.check({columns, rows: [['青', '1', '1']]}), undefined);
+});
+
 test('指定された桁の数と、数値だけでは区別できない末尾のゼロを確認します', () => {
   const data = request(mission, source.replace('1.01', '1.00'));
   const result = structuredClone(rows);

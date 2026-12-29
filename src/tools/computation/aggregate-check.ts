@@ -5,11 +5,12 @@ import {missionParts} from '../../planning/mission.ts';
 // source-side contract we can identify without running the proposed program
 // or inferring a formula from the values in its result.
 const scale = 1000000n;
-function decimal(text: string) {
-  const value = text.trim();
-  if (!/^-?\d{1,20}(?:\.\d{1,6})?$/.test(value)) return;
-  const [whole, fraction = ''] = value.split('.');
-  return BigInt(whole + fraction.padEnd(6, '0'));
+// Each input has at most 20 whole digits. Summing an array can add up
+// to 10 more (its length is below 2^32), without changing the scale.
+function decimal(text: string, digits = 30) {
+  const parts = /^(-?)(\d{1,30})(?:\.(\d{1,6}))?$/.exec(text.trim());
+  if (!parts || parts[2].length > digits) return;
+  return BigInt(parts[1] + parts[2] + (parts[3] ?? '').padEnd(6, '0'));
 }
 
 function average(sum: bigint, count: number, digits: number) {
@@ -92,7 +93,7 @@ function groups(source: Table, key: number, value: number, id: number, skipBlank
       bucket.missing++;
       continue;
     }
-    const number = decimal(row[value]);
+    const number = decimal(row[value], 20);
     if (number === undefined) return;
     bucket.sum += number;
     bucket.count++;
