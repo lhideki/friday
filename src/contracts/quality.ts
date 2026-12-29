@@ -36,6 +36,7 @@ export interface Check {
   stepsPassed?: number;
   fuzzy?: Rating;
   objective?: Objective;
+  recalculation?: {groups: number; columns: number[]};
   insight?: string;
   opportunities?: {topic: string; role: string; reason: string}[];
   coverage?: {items: {point: number; present: boolean}[]; unsupported: number};

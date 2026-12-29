@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type {Table} from '../../src/contracts/index.ts';
+import {checkAggregate} from '../../src/tools/computation/aggregate-check.ts';
+import {computationInput} from '../../src/tools/computation/planning.ts';
+import {tableRequirements} from '../../src/tools/computation/result-table.ts';
+import {prepareAttachments} from '../../src/planning/attachments.ts';
+import {expectValue} from '../fixtures/assertions.ts';
+
+const source = '番号,班,差分\nA,青,1.01\nB,赤,-1.01\nC,青,\nC,青,5\nD,赤,0\nB,赤,9\nE,青,0\n';
+const mission =
+  '添付表から班別の差分を集計してください。番号の重複は最初の行だけ残し、次に差分の空欄を除外します。' +
+  '列は順に「班」「合計」「件数」「平均」「採用番号」「重複除外数」「欠損除外数」とします。' +
+  '平均は小数第3位を四捨五入し小数第2位まで、採用番号は採用した番号を | で区切って列挙します。';
+const columns = ['班', '合計', '件数', '平均', '採用番号', '重複除外数', '欠損除外数'];
+const rows = [
+  ['赤', '-1.01', '2', '-0.51', 'B|D', '1', '0'],
+  ['青', '1.0100', '2', '0.51', 'E | A', '1', '1']
+];
+function request(text = mission, csv = source) {
+  const attachments = prepareAttachments([{name: 'in.csv', data: Buffer.from(csv).toString('base64')}]);
+  const resultTable = expectValue(tableRequirements(text));
+  const data = computationInput(
+    {kind: 'calculation', format: 'text', name: '表', goal: '集計', dynamic: true, resultTable},
+    text,
+    attachments
+  );
+  return {data, check: (table: Table) => checkAggregate(data, table, text)};
+}
+
+test('丸めの境界を正負とも十進で扱い、先に重複、次に欠損を除いて採用行まで照合します', () => {
+  const data = request();
+  const result = expectValue(data.check({columns, rows}));
+  assert.equal(result.problem, undefined);
+  assert.deepEqual(result.columns, [2, 3, 4, 5, 6, 7]);
+  assert.equal(result.groups, 2);
+  assert.doesNotMatch(JSON.stringify(result), /青|赤|番号|差分|1\.01/);
+  for (const [i, bad, kind] of [
+    [0, '赤', 'groups'],
+    [1, '1.02', 'sum'],
+    [2, '3', 'count'],
+    [3, '0.50', 'mean'],
+    [4, 'A|C', 'members'],
+    [4, 'A|E|E', 'members'],
+    [5, '0', 'duplicates'],
+    [6, '0', 'missing']
+  ] as const) {
+    const altered = structuredClone(rows);
+    altered[1][i] = bad;
+    assert.equal(data.check({columns, rows: altered})?.problem, 'aggregate_' + kind);
+  }
+  assert.equal(data.check({columns, rows: rows.slice(0, 1)})?.problem, 'aggregate_groups');
+});
+
+test('除外条件が不明な依頼や複数の入力を、全行の独立検算に読み替えません', () => {
+  for (const data of [
+    request(mission.replace('最初の行だけ残し', '最後の行だけ残し')),
+    request(mission.replace('空欄を除外します', '空欄を除外しません')),
+    request(mission.replace('班別', '上位のみ班別')),
+    request(mission.replace('差分を集計', '差分を集計し、特定の期間に限定')),
+    request(mission.replace('差分を集計', '差分を集計し、10より大きい値を数えて')),
+    request(mission.replace('差分を集計', '差分を集計し、値が正の行に限って')),
+    request(mission.replace('班別', '担当班別')),
+    request(mission.replace('最初の行だけ残し', '最初の行だけ残すとは限らず')),
+    request(mission.replace('四捨五入し小数第2位まで', '四捨五入し小数第1位まで')),
+    request(mission.replace('最初の行だけ残し、次に', '最初の行だけ残し、')),
+    request(mission, source.replace('1.01', '未測定')),
+    request(mission, source.replace('C,青,5', 'C,赤,5')),
+    request(mission, source.replace('A,青,1.01', 'A,青,').replace('E,青,0', 'E,青,')),
+    request(mission + '対象を前年に限定してください。')
+  ])
+    assert.equal(data.check({columns, rows}), undefined);
+  const data = request();
+  data.data.input!.tables.push(data.data.input!.tables[0]);
+  assert.equal(data.check({columns, rows}), undefined);
+});
+
+test('独立に検算できた列だけを数え、丸めの指定がない平均は含めません', () => {
+  const data = request(mission.split('平均は')[0]);
+  assert.deepEqual(data.check({columns, rows})?.columns, [2, 3, 6, 7]);
+});
+
+test('指定された桁の数と、数値だけでは区別できない末尾のゼロを確認します', () => {
+  const data = request(mission, source.replace('1.01', '1.00'));
+  const result = structuredClone(rows);
+  result[1][1] = '1.0';
+  result[1][3] = '0.50';
+  assert.equal(data.check({columns, rows: result})?.problem, undefined);
+  result[1][3] = '0.5';
+  assert.equal(data.check({columns, rows: result})?.problem, 'aggregate_mean');
+});
