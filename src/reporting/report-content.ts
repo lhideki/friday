@@ -113,6 +113,19 @@ export function userBrief(
         (pending ? '結果未確認の呼び出しが ' + pending + ' 件あります。' : '')
     );
   }
+  const citations = observer.fixed.total && s.reports.find(c => c.citationReview)?.citationReview;
+  if (citations)
+    notes.push(
+      '照合対象の出典リンク ' +
+        citations.links +
+        ' 件のうち、調査要約と肯定・否定を比較できたのは ' +
+        citations.compared +
+        ' 件、逆の記述は ' +
+        citations.reversed +
+        ' 件です。' +
+        (citations.unlinked ? '出典が見当たらない単独の記述は ' + citations.unlinked + ' 件です。' : '') +
+        '原典の本文との照合や、全主張の裏付けの確認は行っていません。'
+    );
   if (!complete && manager.total) notes.push('作業中の成果は未確定です。検査に合格した版だけに成果物を掲載します。');
   const changes: string[] = [];
   if (complete) {

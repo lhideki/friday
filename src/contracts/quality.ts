@@ -39,6 +39,14 @@ export interface Check {
   insight?: string;
   opportunities?: {topic: string; role: string; reason: string}[];
   coverage?: {items: {point: number; present: boolean}[]; unsupported: number};
+  citationReview?: {
+    mapped: number;
+    named: boolean;
+    links: number;
+    compared: number;
+    reversed: number;
+    unlinked: number;
+  };
 }
 
 export interface Progress {
