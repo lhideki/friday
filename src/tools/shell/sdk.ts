@@ -1,5 +1,5 @@
 import {shellTool, type ShellAction} from '@openai/agents-core';
-import type {ModelReply, Plan, Quote, Requests, Run, Task} from '../../contracts/index.ts';
+import type {ModelReply, Plan, Quote, Requests, Run, ShellOutcome, Task} from '../../contracts/index.ts';
 import {record, text} from '../../models/schema.ts';
 import {isRecord} from '../../shared/guards.ts';
 import {runShell, shellDescription, toolProgram} from './sandbox.ts';
@@ -13,7 +13,7 @@ export const shellFunction = {
   name: 'shell',
   strict: true,
   description:
-    '担当作業の内部で必要な計算や確認を1回だけ行えます。' +
+    '担当作業の範囲で、手計算で誤りやすい処理や機械的な照合に必要なときだけ1回使えます。根拠が欠けているときは値を仮定して検証済みにしません。' +
     shellDescription +
     'input は JSON を文字列にします。単発の処理は command にスクリプトを、配布済みの処理は toolId に ID を指定し、もう一方は空文字にします。',
   parameters: record({command: text, toolId: text, input: text})
@@ -127,6 +127,11 @@ export class ShellSession {
   #output?: string;
   #executed = false;
   #sent = false;
+  #succeeded = false;
+  get outcome(): ShellOutcome {
+    if (!this.#pending) return 'unused';
+    return this.#sent && this.#succeeded ? 'returned' : 'failed';
+  }
   constructor(hooks: ShellHooks) {
     this.#hooks = hooks;
   }
@@ -151,6 +156,7 @@ export class ShellSession {
       if (!pending.invocation) throw Error('入力が不正です。');
       output = JSON.stringify({result: await this.#hooks.execute(pending.invocation)});
       if (Buffer.byteLength(output) > resultLimit) throw Error('出力が大きすぎます。');
+      this.#succeeded = true;
     } catch {
       exitCode = 1;
       output = JSON.stringify({error: '処理結果を確認できません。出力を根拠にしないでください。'});

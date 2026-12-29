@@ -18,6 +18,7 @@ import {canJoin, roleLabel} from '../shared/roles.ts';
 import {improvements, qualityRatings} from '../tools/verification/experience.ts';
 import {routerQuote} from './router.ts';
 import {verificationLimits} from './observer.ts';
+import {writingToolEvidence} from './tool-evidence.ts';
 import {nextOpportunity, unmet} from './improvements.ts';
 import {documentEvidence, parseDocument, type DocumentEvidence} from '../reporting/document-design.ts';
 import {attributed, factsFor} from '../reporting/measurement-evidence.ts';
@@ -35,6 +36,7 @@ interface OfficerContext {
   remainingUSD: number;
   issues?: string[];
   verification?: string;
+  shellActivity?: ReturnType<typeof writingToolEvidence>;
   verificationScope?: {
     limits: string[];
     polarity?: {links: number; compared: number; reversed: number};
@@ -310,6 +312,9 @@ export async function consultOfficer(runtime: Runtime, s: Run, role: string) {
     // context would exceed the existing reservation.
     if (limits.length && Buffer.byteLength(JSON.stringify({...context, verificationScope})) <= (job.contextBytes ?? 0))
       context.verificationScope = verificationScope;
+    const shellActivity = writingToolEvidence(s);
+    if (shellActivity && Buffer.byteLength(JSON.stringify({...context, shellActivity})) <= (job.contextBytes ?? 0))
+      context.shellActivity = shellActivity;
   }
   if (role === 'Reporter' && s.finalReview?.correction?.target === 'report')
     context.issues = [

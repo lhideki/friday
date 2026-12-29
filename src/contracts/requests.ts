@@ -49,7 +49,10 @@ export type ReservedCall = Quote &
     received?: Transfer[];
   };
 
+export type ShellOutcome = 'notOffered' | 'unused' | 'returned' | 'failed';
+
 export interface Requests {
+  shellOutcome?: ShellOutcome;
   toolRequest?: ToolRequest;
   toolDecline?: string;
   generation?: ReservedCall;
