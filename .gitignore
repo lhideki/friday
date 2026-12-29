@@ -3,6 +3,7 @@ dist/
 tmp/
 .friday/
 /data/
+/docs/images/reviews/
 output/
 .playwright-cli/
 .env
