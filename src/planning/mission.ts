@@ -55,6 +55,140 @@ export function requiredPhrases(mission: string) {
   return [...phrases];
 }
 
+// Apply an exclusion to the quoted term or an explicit reference to its
+// name. A restriction on a different action does not govern every term.
+const omitTerm =
+  /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠(?!さ(?:な|ず))|(?:削除|マスク)(?!し(?:な|ず|ません))|省[きいく]|別名|仮名|(?:変え|置き換え)(?!な|ず|ません)|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
+const nameLabel =
+  /(?:(?:正式|公式|正確|具体的|本来|実際|登録|フル)(?:な|の)?\s*)?(?:名称|名前|呼称|固有名詞|題名|タイトル|氏名|実名|本名|名(?=及び|並びに|$|[^\p{Script=Han}\p{Script=Katakana}ーa-z0-9]))/iu;
+// A coordinated object shares the instruction at the end of its list.
+// Do not treat "X と Y を含めて" as an instruction to hide X.
+function listInstruction(rest: string) {
+  if (!/^(?:と(?!いう|き)|や|・|[、，,]|及び|および|並びに|ならびに)/.test(rest)) return;
+  const clause = rest.split(/[。！？\n]/, 1)[0];
+  if (/禁止|不要|非公開|非開示|せず|しな|しません|出さな|含めな|伏せ|隠す|記載不可|公表不可/.test(clause)) return true;
+  return !/含め(?:て|る)|(?:明記|記載|掲載)(?:して|する)/.test(clause);
+}
+// Recovery is optional. When a separate instruction about the name
+// is unclear, do not suggest putting it back. Accept only a positive
+// request or a direction to keep the spelling unchanged.
+function withholdName(rest: string) {
+  const list = listInstruction(rest.trimStart());
+  if (list !== undefined) return list;
+  const clause = rest.trimStart().split(/[。！？、，,\n]/, 1)[0];
+  if (omitTerm.test(clause)) return true;
+  return !/^(?:[はをもの]|\s|必ず|そのまま|正確に){0,12}(?:含め(?:て|る|ます|$)|(?:記載|明記|掲載|表記|使用|表示|言及|記述|出力|挿入|保持|維持)(?:して|する|します|し?$)|(?:変え|置き換え|変更し|省略し|削除し)(?:ない|ず|ません)|使(?:い|う|って))/.test(
+    clause
+  );
+}
+
+function withholdQuote(after: string) {
+  const list = listInstruction(after);
+  if (list !== undefined) return list;
+  if (omitTerm.test(after) || /^(?:(?:is|must (?:stay|remain|be))\s+)?(?:secret|private|confidential)\b/i.test(after))
+    return true;
+  const object = after.replace(/^の\s*/, '');
+  const label = nameLabel.exec(object);
+  if (label?.index === 0) return withholdName(object.slice(label[0].length));
+  // A repeated object can carry its own disclosure rule without a
+  // label. "X の紹介" still introduces a subject, not a disclosure rule.
+  if (/^(?:[はをがも]|について|に関して|自体|そのもの|の(?:公表|公開|開示|掲載|記載|表示|言及|引用|使用))/.test(after))
+    return withholdName(after);
+  return false;
+}
+const nondisclosure =
+  /\b(?:(?:do not|don't|never)\s+(?:include|mention|use|write|print|show|reveal|disclose|publish|display|list)|without(?:\s+(?:including|mentioning|using|writing|printing|showing|revealing|disclosing|publishing|displaying|listing))?)\s+/i;
+
+// Keep only an adjacent, explicit subject. If a restriction has no
+// identifiable subject, err on the side of not suggesting a name.
+function nameSubject(prefix: string) {
+  return /([\p{Script=Han}\p{Script=Katakana}ーa-z0-9]+)\s*(?:の)?$/iu.exec(prefix.trimEnd())?.[1].toLowerCase();
+}
+
+export function coverageTerms(directive: string, instruction: string) {
+  const requested = /含め(?!ず|な|ません)|(?:明記|記載|言及)(?!しな|しません|せず|禁止|不要)|include|mention/i.test(
+    instruction.replace(new RegExp(nondisclosure, 'gi'), ' ')
+  );
+  if (!requested && /非公開|非公表|非開示|内密|機密|秘密|秘匿|\b(?:private|secret|confidential)\b/i.test(instruction))
+    return [];
+  const excluded = new Set<string>();
+  // Preserve offsets and the location of a quoted object without
+  // interpreting the content of a quote as another instruction.
+  const outside = replaceQuotes(directive, text => '\0'.repeat(text.length));
+  for (const ref of outside.matchAll(new RegExp(nameLabel, 'giu'))) {
+    if (!withholdName(outside.slice(ref.index + ref[0].length, ref.index + ref[0].length + 100))) continue;
+    const left = outside.slice(Math.max(0, ref.index - 100), ref.index);
+    if (/(?:他|ほか|別)の\s*$/.test(left)) continue;
+    if (/\0\s*(?:の)?\s*$/.test(left)) continue; // Bound to the quote below.
+    // Only the immediate owner of a possessive governs the name.
+    // Coordinated subjects, in contrast, share the restriction.
+    const owners = left
+      .trimEnd()
+      .replace(/の$/, '')
+      .split(/と|や|・|及び/)
+      .reverse();
+    for (const [i, owner] of owners.entries()) {
+      const target = nameSubject(owner);
+      if (!target) {
+        if (!i) return [];
+        break;
+      }
+      if (/^(?:本人|当該|上記|該当|自身)$/.test(target)) return [];
+      excluded.add(target);
+    }
+  }
+  // A request to preserve a name ("do not change the name") is not
+  // a request to withhold it. Check the action as well as the object.
+  for (const rest of instruction.split(nondisclosure).slice(1)) {
+    const ref = /^((?:(?:\w+)(?:['’]s)?\s+){0,6})(?:name|title)\b/i.exec(rest);
+    if (!ref) continue;
+    const owners = ref[1]
+      .toLowerCase()
+      .replace(/['’]s\b/g, '')
+      .split(/\s+/)
+      .filter(
+        word =>
+          word &&
+          !/^(?:the|a|any|its|their|our|your|his|her|full|real|actual|original|official|proper|exact|first|last)$/.test(
+            word
+          )
+      );
+    if (!owners.length) return [];
+    for (const owner of owners) excluded.add(owner);
+  }
+  const terms = new Map<string, boolean>();
+  const omitted = new Set<string>();
+  replaceQuotes(directive, (quote, start, end) => {
+    const name = quote.slice(1, -1);
+    if (quote.startsWith('\x60') || !name.trim() || name.length > 48 || /[\r\n]/.test(name)) return '';
+    const prefix = outside
+      .slice(Math.max(0, start - 100), start)
+      .split(/[。!?！？\n]/)
+      .at(-1)!;
+    const before = prefix.split(/[、，,]/).at(-1)!;
+    const after = outside.slice(end, end + 100).trimStart();
+    const subjectName = nameSubject(before);
+    if (
+      withholdQuote(after) ||
+      before.split(nondisclosure).slice(1).at(-1) === '' ||
+      (excluded.size &&
+        (!subjectName || [...excluded].some(target => subjectName.endsWith(target) || target.endsWith(subjectName))))
+    )
+      omitted.add(name.normalize('NFKC'));
+    else if (!/例え|たとえ|例示|一例|\bexample\b/i.test(prefix) && !/場合|ならば/.test(before)) {
+      const subject =
+        /^[\p{L}\p{N}][\p{L}\p{N} ー_-]{1,47}$/u.test(name) &&
+        /[\p{L}]/u.test(name) &&
+        !/^[\d０-９]/.test(name) &&
+        /[\p{L}]\s*$/u.test(before) &&
+        after.startsWith('の');
+      if (requested || subject) terms.set(name, requested);
+    }
+    return '';
+  });
+  return [...terms].filter(([name]) => !omitted.has(name.normalize('NFKC')));
+}
+
 export const calculation =
   /(?:集計|計算|試算|算出|数え|分布を求め|統計を取|データを加工|シミュレーションして|シェルで(?:実行|処理|計算))|\b(?:calculate|compute|tabulate|count the|simulate)\b/i;
 export const prediction =

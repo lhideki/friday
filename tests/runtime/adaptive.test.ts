@@ -5,6 +5,7 @@ import {fleetCheck} from '../../src/cli/fleet-check.ts';
 import type {MissionInput, Run, RunEvent, Runner} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
 import {plan} from '../../src/planning/planner.ts';
+import {coverageTerms, missionParts} from '../../src/planning/mission.ts';
 import {savedOptions} from '../../src/planning/scope.ts';
 import {exportSnapshot} from '../../src/reporting/report-files.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
@@ -314,6 +315,220 @@ async function writing(t: TestContext, versions: string[], options: MissionInput
   assert.doesNotMatch(JSON.stringify(chats.filter(c => c.task === 'T4')), /private-marker/);
   return {r, s, events, chats};
 }
+
+async function namedDetail(t: TestContext, mission: string, draft: string, initial = body('日時に変更はありません。')) {
+  const reference = '青空の輪';
+  const {provider, chats} = await fakeProvider(undefined, {
+    T1: {
+      title: 'お知らせ',
+      summary: '当日の予定です。',
+      points: [reference + 'の予定を確認します。'],
+      criteria: ['予定を伝えます。']
+    },
+    T2: {sections: body(draft).sections},
+    T3: {points: ['予定を確認しました。']},
+    T4: initial
+  });
+  const complete = provider.complete.bind(provider);
+  let edits = 0;
+  provider.complete = async req => {
+    const result = await complete(req);
+    if (req.task === 'T4' && edits++ > 0) result.text = JSON.stringify(body(reference + 'の日時に変更はありません。'));
+    return result;
+  };
+  const r = new Runtime({dir: ':memory:', provider});
+  t.after(() => r.close());
+  const s = await r.wait(r.start({budget, mission, strategy: 'hierarchical', languageRoles: true}));
+  const {events} = r.read(s.id);
+  assert.equal(s.status, 'completed', expectValue(events.at(-1)).text);
+  ledger(s, events);
+  assert.equal(chats.filter(c => c.task === 'T2').length, 1);
+  assert.doesNotMatch(JSON.stringify(chats.filter(c => c.task === 'OBSERVER')), /青空の輪/);
+  assert.doesNotMatch(JSON.stringify(s.reports), /青空の輪/);
+  return {edits, s, events, answer: r.textFiles(s.id, s.rev, s.iteration)['answer.json']};
+}
+
+test('依頼と設計と原稿のすべてにある名称が統合で落ちたときは、既存の改善枠で補います', async t => {
+  const {edits, s, events, answer} = await namedDetail(
+    t,
+    '企画「青空の輪」の参加者向けに短いお知らせを書いてください。外部検索は不要です。',
+    '青空の輪の日時に変更はありません。'
+  );
+  assert.equal(edits, 2);
+  assert.match(answer, /青空の輪/);
+  assert.deepEqual(
+    s.qualityHistory?.map(x => [x.proposal.actions, x.accepted]),
+    [[['point1'], true]]
+  );
+  assert.ok(
+    events.filter(e => e.iteration > 1 && e.type === 'start').every(e => ['T4', 'T5'].includes(expectValue(e.task)))
+  );
+  assert.equal(s.reports.find(c => c.coverage)?.coverage?.items[0].present, true);
+});
+
+test('名称を変えない指示と名称を出さない指示を区別します', async t => {
+  const request = 'Include "Blue Sky" in the notice. ';
+  for (const [instruction, expected] of [
+    ['Do not change the name.', true],
+    ['Never shorten the title.', true],
+    ['Do not mention the name.', false],
+    ['Never include the title.', false],
+    ['Write without disclosing the full name.', false],
+    ['Do not publish "Blue Sky".', false]
+  ] as const) {
+    const parts = missionParts(request + instruction);
+    assert.deepEqual(
+      coverageTerms(parts.directive, parts.instruction),
+      expected ? [['Blue Sky', true]] : [],
+      instruction
+    );
+  }
+  for (const rule of [
+    '名称は変えずに使ってください。',
+    '名前を変えないでください。',
+    '名称を置き換えないでください。'
+  ]) {
+    const {edits} = await namedDetail(
+      t,
+      '企画「青空の輪」の名称を含めてお知らせを書いてください。' + rule,
+      '青空の輪の日時に変更はありません。'
+    );
+    assert.equal(edits, 2, rule);
+  }
+});
+
+test('別の対象の名前を伏せる指示で記載を求められた名称を失いません', () => {
+  const both = '催事「緑の会」と会場「中央広場」の名称を含めてください。';
+  for (const [mission, expected] of [
+    [both + '会場の名称は書かないでください。', ['緑の会']],
+    [both + '催事名は出さないでください。', ['中央広場']],
+    [both + '名称は記載しないでください。', []],
+    [both + '「緑の会」の名前は出さないでください。', ['中央広場']],
+    [both + '「緑の会」は公表しないでください。', ['中央広場']],
+    [both + '「緑の会」はそのまま記載してください。', ['緑の会', '中央広場']],
+    ['「春風」を必ず明記。', ['春風']],
+    ['催事「ＡＢＣ」の紹介を明記してください。「ABC」は公表しないでください。', []],
+    ['Include "Blue Sky" in the notice. Keep "Blue Sky" confidential.', []],
+    [both + '「緑の会」の公表は避けてください。', ['中央広場']],
+    [both + '「緑の会」については内密にしてください。', ['中央広場']],
+    [both + '「緑の会」の正式名称は出さないでください。', ['中央広場']],
+    [both + '会場の正式名称は出さないでください。', ['緑の会']],
+    [both + '正式名称は出さないでください。', []],
+    [both + '催事と会場の名称を記載しないでください。', []],
+    [both + '催事の担当者の氏名は記載しないでください。', ['緑の会', '中央広場']],
+    [both + '会場の名称は非公開です。', ['緑の会']],
+    [both + '会場の責任者の名前は非公開です。', ['緑の会', '中央広場']],
+    [both + '催事の登録名称は書かないでください。', ['中央広場']],
+    [both + '運営者の氏名は記載しないでください。', ['緑の会', '中央広場']],
+    ['企画「青空の輪」を記載し、担当者「試験太郎」の氏名は書かないでください。', ['青空の輪']],
+    ['Include the project "Blue Sky". Do not mention the organizer name.', ['Blue Sky']],
+    ['Include the project "Blue Sky". Do not mention the project name.', []],
+    ['Include the project "Blue Sky". Do not disclose its official name.', []],
+    ['Include the project "Blue Sky". Never disclose the project’s full name.', []]
+  ] as const) {
+    const parts = missionParts(mission);
+    assert.deepEqual(
+      coverageTerms(parts.directive, parts.instruction).map(([term]) => term),
+      expected,
+      mission
+    );
+  }
+});
+
+test('列挙した非公開対象には短い名称ラベルや引用の直接指定も含めます', () => {
+  for (const request of [
+    '市民講座「春の集い」の紹介を書いてください。',
+    '市民講座「春の集い」の名称を含めてください。'
+  ]) {
+    for (const subject of ['市民講座名', '講座名', '市民講座の名称', '「春の集い」']) {
+      for (const list of ['', 'と所在地', 'や所在地', '・所在地', '、所在地', '及び所在地']) {
+        for (const rule of ['は公表しないでください。', 'は公開しないでください。', 'の記載は禁止です。']) {
+          const mission = request + subject + list + rule;
+          const parts = missionParts(mission);
+          assert.deepEqual(coverageTerms(parts.directive, parts.instruction), [], mission);
+        }
+      }
+    }
+  }
+});
+
+test('検索禁止と名称の不記載を分け、検索しない依頼でも記載対象の改善を妨げません', async t => {
+  const request = '企画「青空の輪」の名称を含めてお知らせを書いてください。';
+  const draft = '青空の輪の日時に変更はありません。';
+  for (const mission of [
+    request + '外部検索はしないでください。',
+    request + 'Web 検索を行わずに作成してください。',
+    request + 'ネット検索は使いません。',
+    request + '専門用語は使わないでください。',
+    request + '担当者の氏名は記載しないでください。',
+    request + '企画の担当者の氏名は記載しないでください。',
+    request + '発行元の名称は書かないでください。',
+    request + '発行元の正式名称は書かないでください。',
+    request + '他の氏名の仮名化を例示してください。',
+    '企画「青空の輪」の名称を含めて、雨の場合の対応も記載したお知らせを書いてください。',
+    '企画「青空の輪」の名称を含めて専門用語は使わないでください。',
+    '企画「青空の輪」の紹介を、住所は書かずに作成してください。',
+    request + 'Do not search the web.',
+    'ウェブ検索せずに' + request,
+    '外部検索は不要です。企画「青空の輪」の紹介を書いてください。'
+  ]) {
+    const {edits, s} = await namedDetail(t, mission, draft);
+    assert.equal(edits, 2, mission);
+    assert.equal(s.searchUsed, 0);
+  }
+  for (const restriction of [
+    '外部検索はしないで名称は記載しないでください。',
+    'Web検索をせず、企画名の掲載は不要です。',
+    '企画の名称は記載しないでください。',
+    '企画の名称は非公開にしてください。',
+    '雨の場合の対応を含め、名称の記載は不要です。',
+    '専門用語は使わずに名称を省いてください。',
+    '「青空の輪」は記載しないでください。',
+    'Do not search the web. Do not mention the name.'
+  ]) {
+    const {edits} = await namedDetail(t, request + restriction, draft);
+    assert.equal(edits, 1, restriction);
+  }
+});
+
+test('見出しに残った名称、例、伏せる指定、原稿にない語句で新たな編集は要求しません', async t => {
+  const mission = '企画「青空の輪」の紹介を書いてください。';
+  const draft = '青空の輪の日時に変更はありません。';
+  for (const [request, text, initial] of [
+    [mission, draft, {...body('予定に変更はありません。'), title: '青空の輪'}],
+    [mission, '日時に変更はありません。'],
+    ['例えば' + mission, draft],
+    ['例えば、' + mission, draft],
+    ['一例として、' + mission, draft],
+    ['企画「青空の輪」の名称を伏せて紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を出さずに紹介を書いてください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。企画の正式名称は出さないでください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。企画の名称は非公開にしてください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。企画名と所在地は公開しないでください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。「青空の輪」は公表しないでください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。「青空の輪」を外部に出さないでください。', draft],
+    ['企画「青空の輪」の名称を秘密にして紹介してください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。名称は非開示です。', draft],
+    ['企画「青空の輪」の紹介を書いてください。名称は公表しないでください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。名称は秘密扱いとします。', draft],
+    ['企画「青空の輪」の紹介を書いてください。正式な名称は記載しないでください。', draft],
+    ['企画「青空の輪」の名称を省いた紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を記載しないで紹介を書いてください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。名称は記載しません。', draft],
+    ['企画「青空の輪」の名称は使わないで案内を書いてください。', draft],
+    ['企画「青空の輪」の案内を書いてください。名称を削除してください。', draft],
+    ['企画「青空の輪」の名称をマスクして紹介を書いてください。', draft],
+    ['企画「青空の輪」の名前は書かないで紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称は不要です。紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称は記載不要です。紹介を書いてください。', draft],
+    ['企画「青空の輪」の名称を別の語に置き換えて紹介を書いてください。', draft],
+    ['企画の紹介を書いてください。\n原文：企画「青空の輪」の案内です。', draft]
+  ] as const) {
+    const {edits, s} = await namedDetail(t, request, text, initial);
+    assert.equal(edits, 1, request);
+    assert.equal(s.qualityHistory, undefined);
+  }
+});
 
 test('文書の初稿で抜けた数値を補い、前の要点と検査を維持したときだけ採用します', async t => {
   const {r, s, events, chats} = await writing(t, [
