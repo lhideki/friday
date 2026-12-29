@@ -404,10 +404,17 @@ test('別の対象の名前を伏せる指示で記載を求められた名称�
     [both + '催事名は出さないでください。', ['中央広場']],
     [both + '名称は記載しないでください。', []],
     [both + '「緑の会」の名前は出さないでください。', ['中央広場']],
+    [both + '「緑の会」の正式名称は出さないでください。', ['中央広場']],
+    [both + '会場の正式名称は出さないでください。', ['緑の会']],
+    [both + '正式名称は出さないでください。', []],
+    [both + '催事と会場の名称を記載しないでください。', []],
+    [both + '催事の登録名称は書かないでください。', ['中央広場']],
     [both + '運営者の氏名は記載しないでください。', ['緑の会', '中央広場']],
     ['企画「青空の輪」を記載し、担当者「試験太郎」の氏名は書かないでください。', ['青空の輪']],
     ['Include the project "Blue Sky". Do not mention the organizer name.', ['Blue Sky']],
-    ['Include the project "Blue Sky". Do not mention the project name.', []]
+    ['Include the project "Blue Sky". Do not mention the project name.', []],
+    ['Include the project "Blue Sky". Do not disclose its official name.', []],
+    ['Include the project "Blue Sky". Never disclose the project’s full name.', []]
   ] as const) {
     const parts = missionParts(mission);
     assert.deepEqual(
@@ -428,6 +435,7 @@ test('検索禁止と名称の不記載を分け、検索しない依頼でも�
     request + '専門用語は使わないでください。',
     request + '担当者の氏名は記載しないでください。',
     request + '発行元の名称は書かないでください。',
+    request + '発行元の正式名称は書かないでください。',
     request + '他の氏名の仮名化を例示してください。',
     '企画「青空の輪」の名称を含めて、雨の場合の対応も記載したお知らせを書いてください。',
     '企画「青空の輪」の名称を含めて専門用語は使わないでください。',
@@ -465,6 +473,8 @@ test('見出しに残った名称、例、伏せる指定、原稿にない語�
     ['一例として、' + mission, draft],
     ['企画「青空の輪」の名称を伏せて紹介を書いてください。', draft],
     ['企画「青空の輪」の名称を出さずに紹介を書いてください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。企画の正式名称は出さないでください。', draft],
+    ['企画「青空の輪」の紹介を書いてください。正式な名称は記載しないでください。', draft],
     ['企画「青空の輪」の名称を省いた紹介を書いてください。', draft],
     ['企画「青空の輪」の名称を記載しないで紹介を書いてください。', draft],
     ['企画「青空の輪」の紹介を書いてください。名称は記載しません。', draft],

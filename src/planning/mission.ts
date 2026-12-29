@@ -59,7 +59,8 @@ export function requiredPhrases(mission: string) {
 // name. A restriction on a different action does not govern every term.
 const omitTerm =
   /^(?:(?:[はがをもの]|自体|だけ|について|そのもの|一切|絶対に|必ず|明示|掲載|記載|明記|表記|表示|記述|使用|利用|言及|引用|出力|公開|開示|記入|挿入|別の(?:語|表現|もの)に)\s*){0,6}(?:禁止|不要|せず|隠(?!さ(?:な|ず))|(?:削除|マスク)(?!し(?:な|ず|ません))|省[きいく]|別名|仮名|(?:変え|置き換え)(?!な|ず|ません)|含めず|(?:出さ|記さ|書か|使わ|載せ|入れ)(?:ず|な)|しな|しません)/;
-const nameLabel = /名称|名前|呼称|固有名詞|題名|タイトル|氏名|名(?=[はがをもの])/;
+const nameLabel =
+  /(?:(?:正式|公式|正確|具体的|本来|実際|登録|フル)(?:な|の)?\s*)?(?:名称|名前|呼称|固有名詞|題名|タイトル|氏名|実名|本名|名(?=[はがをもの]))/;
 const nondisclosure =
   /\b(?:(?:do not|don't|never)\s+(?:include|mention|use|write|print|show|reveal|disclose|publish|display|list)|without(?:\s+(?:including|mentioning|using|writing|printing|showing|revealing|disclosing|publishing|displaying|listing))?)\s+/i;
 
@@ -80,20 +81,41 @@ export function coverageTerms(directive: string, instruction: string) {
     const left = outside.slice(Math.max(0, ref.index - 100), ref.index);
     if (/(?:他|ほか|別)の\s*$/.test(left)) continue;
     if (/\0\s*(?:の)?\s*$/.test(left)) continue; // Bound to the quote below.
-    const target = nameSubject(left);
-    if (!target) return [];
-    excluded.add(target);
+    // Include each plausible owner in a qualified or coordinated name.
+    // A modifier alone does not establish a different subject.
+    const owners = left
+      .trimEnd()
+      .replace(/の$/, '')
+      .split(/の|と|や|・|及び/)
+      .reverse();
+    for (const [i, owner] of owners.entries()) {
+      const target = nameSubject(owner);
+      if (!target) {
+        if (!i) return [];
+        break;
+      }
+      if (/^(?:本人|当該|上記|該当|自身)$/.test(target)) return [];
+      excluded.add(target);
+    }
   }
   // A request to preserve a name ("do not change the name") is not
   // a request to withhold it. Check the action as well as the object.
   for (const rest of instruction.split(nondisclosure).slice(1)) {
-    const ref =
-      /^(?:(?:the|a|any|its|their|our|your|his|her|full|real|actual|original|proper|exact|first|last)\s+)*(?:(\w+)(?:['’]s)?\s+)?(?:name|title)\b/i.exec(
-        rest
-      );
+    const ref = /^((?:(?:\w+)(?:['’]s)?\s+){0,6})(?:name|title)\b/i.exec(rest);
     if (!ref) continue;
-    if (!ref[1]) return [];
-    excluded.add(ref[1].toLowerCase());
+    const owners = ref[1]
+      .toLowerCase()
+      .replace(/['’]s\b/g, '')
+      .split(/\s+/)
+      .filter(
+        word =>
+          word &&
+          !/^(?:the|a|any|its|their|our|your|his|her|full|real|actual|original|official|proper|exact|first|last)$/.test(
+            word
+          )
+      );
+    if (!owners.length) return [];
+    for (const owner of owners) excluded.add(owner);
   }
   const terms = new Map<string, boolean>();
   const omitted = new Set<string>();
