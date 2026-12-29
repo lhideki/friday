@@ -330,3 +330,78 @@ test('追加観測が最後の再照合枠を消費しないようにします',
     assert.equal(receipt.limited, calls < 5 ? 2 : 6 - calls);
   }
 });
+
+test('途中で切れた結果だけでは前提を満たさず、読取完了にも変更にも進みません', async () => {
+  for (const edit of [false, true]) {
+    const {host, calls, state} = fixture(edit ? [next(read), next(write)] : [next(read)]);
+    host.plan = {reads: 1, changes: edit ? 1 : 0, required: ['inspect']};
+    const invoke = host.invoke;
+    host.invoke = async (...args) => {
+      const result = await invoke(...args);
+      return result.ok && calls.length === 1 ? {...result, truncated: true} : result;
+    };
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'incomplete');
+    assert.equal(receipt.reads, 0);
+    assert.deepEqual(calls, ['inspect']);
+    assert.equal(state.get('a'), false);
+  }
+});
+test('省略された結果の後で対象を絞った読取が成功すれば前提を満たします', async () => {
+  const {host, calls} = fixture([next(op('inspect')), next(read), next(write)]);
+  host.plan = {...plan, reads: 1, required: ['inspect', 'set']};
+  const invoke = host.invoke;
+  host.invoke = async (...args) => {
+    const result = await invoke(...args);
+    return result.ok && calls.length === 1 ? {...result, truncated: true} : result;
+  };
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.reads, 1);
+  assert.equal(receipt.calls, 5);
+});
+test('別の変更で必須操作の残り枠を使い切る提案は実行前に止めます', async () => {
+  const {host, calls, state} = fixture([next(write)]);
+  host.tools = [...host.tools, {name: 'publish', kind: 'change'}];
+  host.plan = {...plan, required: ['publish']};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.equal(receipt.changes, 0);
+  assert.deepEqual(calls, []);
+  assert.equal(state.get('a'), false);
+});
+test('同じ変更を別の対象で繰り返しても、未実施の必須操作の枠は使えません', async () => {
+  const {host, state} = fixture([next(write), next(op('set', {id: 'b', value: true}))]);
+  host.tools = [...host.tools, {name: 'publish', kind: 'change'}];
+  host.plan = {...plan, changes: 2, required: ['set', 'publish']};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.equal(receipt.changes, 1);
+  assert.equal(state.get('b'), false);
+});
+test('任意の読取に先んじて必須の読取と説明の枠を確保します', async () => {
+  const {host, calls} = fixture([next(op('optional'), read, op('detail')), next(write)]);
+  host.tools = [...host.tools, {name: 'optional', kind: 'read'}];
+  host.plan = {...plan, reads: 1, required: ['inspect', 'detail', 'set']};
+  host.limits = {calls: 5, changes: 1, turns: 3};
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.limited, 1);
+  assert.deepEqual(calls, ['inspect', 'detail', 'inspect', 'set', 'inspect']);
+});
+test('空の確認結果は状態の証拠にせず、変更の前でも後でも停止します', async () => {
+  for (const position of [1, 3]) {
+    const {host, calls} = fixture();
+    const approve = host.writer!.approve,
+      invoke = host.invoke;
+    host.writer!.approve = action => ({...approve(action)!, mode: 'perform', matches: () => true});
+    host.invoke = async (...args) => {
+      const result = await invoke(...args);
+      return calls.length === position ? {ok: true, data: '  ', truncated: false} : result;
+    };
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'unknown');
+    assert.equal(receipt.changes, position === 1 ? 0 : 1);
+    assert.equal(receipt.confirmed, 0);
+  }
+});

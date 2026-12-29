@@ -54,6 +54,8 @@ export interface OperationContext extends Activity {
   remaining: number;
   availableReads: number;
   pendingChanges: number;
+  pendingReads: number;
+  pendingRequired: string[];
   events: OperationEvent[];
 }
 export interface Confirmation {
