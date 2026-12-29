@@ -89,3 +89,20 @@ test('指定された桁の数と、数値だけでは区別できない末尾�
   result[1][3] = '0.5';
   assert.equal(data.check({columns, rows: result})?.problem, 'aggregate_mean');
 });
+
+test('変換後の集計や未対応の指示を、変換前の値を基準に差し戻しません', () => {
+  const base = '添付表から班別の差分を集計してください。';
+  const schema = '列は順に「班」「合計」「件数」とします。';
+  const csv = '班,差分\n青,-3\n青,2\n';
+  const table = {columns: ['班', '合計', '件数'], rows: [['青', '5', '2']]};
+  assert.equal(request(base + schema, csv).check(table)?.problem, 'aggregate_sum');
+  for (const text of [
+    '添付表から班別の差分を集計し、差分は絶対値にして合計してください。' + schema,
+    '添付表の値を二乗してから班別の差分を集計してください。' + schema,
+    '添付表から班別の差分を集計し、素数で割った余りを表示してください。' + schema,
+    base + schema + '差分は絶対値に変換します。',
+    base + schema + '正の値を対象としてください。',
+    base + schema + '値は新しい単位で表示してください。'
+  ])
+    assert.equal(request(text, csv).check(table), undefined, text);
+});

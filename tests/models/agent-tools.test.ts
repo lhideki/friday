@@ -382,6 +382,23 @@ test('独立検算に失敗した場合は元の訂正枠だけを使い、元�
   assert.ok(verifyTools(state.plan, changed, prepareAttachments(observations)).some(c => !c.ok && c.target === 'T2'));
 });
 
+test('絶対値にした正しい集計結果を採用し、独立に検算できなかったことを明記します', async t => {
+  const attachments = [{name: 'values.csv', data: Buffer.from('班,差分\n青,-3\n青,2\n').toString('base64')}];
+  const mission =
+    '添付表から班別の差分を集計し、差分は絶対値にして合計してください。列は順に「班」「合計」「件数」とします。';
+  const tool = command(
+    'rows=payload["tables"][0]["rows"]\n' +
+      'result=[[k,sum(abs(int(v)) for a,v in rows if a==k),sum(1 for a,v in rows if a==k)] for k in sorted(set(a for a,v in rows))]\n' +
+      'print(json.dumps({"columns":["班","合計","件数"],"rows":result}))'
+  );
+  const {state, files, chats} = await mock(t, tool, mission, {attachments, iterations: 1});
+  assert.equal(state.status, 'completed');
+  assert.equal(chats.filter(c => c.task === 'T2').length, 1);
+  assert.match(files['result.csv'], /"青","5","2"/);
+  assert.ok(state.reports.every(c => !c.recalculation));
+  assert.match(markdown(expectValue(state.report), files), /独立検算は行っていません/);
+});
+
 test('明示した列と異なる診断表を採用せず、指定された指標だけを全行から作図します', async t => {
   const fixed = script(
     'jq \'{columns:["区分","長さ(cm)","件数"],rows:[.tables[0].rows[] | [.[0],.[1],1]]}\' input.json'

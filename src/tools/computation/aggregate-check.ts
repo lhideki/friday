@@ -1,4 +1,4 @@
-import type {Calculation, Table} from '../../contracts/index.ts';
+import type {Calculation, Table, TableRequirements} from '../../contracts/index.ts';
 import {missionParts} from '../../planning/mission.ts';
 
 // A replay can faithfully reproduce a wrong calculation. Only accept a
@@ -103,6 +103,49 @@ function groups(source: Table, key: number, value: number, id: number, skipBlank
   return result;
 }
 
+// Consume a positive operation, then allow only known bookkeeping and
+// presentation clauses. An unrecognized instruction anywhere (including
+// after the column declaration) makes the whole calculation ineligible.
+function understood(text: string, schema: TableRequirements, key: string, value: string, id?: string) {
+  const request = text.replace(
+    /^添付(?:の)?(?:入力|合成|サンプル|テスト)?(?:表|データ|ファイル|CSV|TSV|JSONL?)?(?:だけ|のみ)?(?:を使って|を使い|から|で|の|を)?/i,
+    ''
+  );
+  const operation = ['別の', 'ごとの'].map(by => key + by + value + 'を集計').find(s => request.startsWith(s));
+  if (!operation) return false;
+  let rest = request
+    .slice(operation.length)
+    .replace(value + 'の空欄を除外', '')
+    .replace(roundingRule, '')
+    .replace(key + 'ごとに1行', '')
+    .replace(key + '別に1行', '');
+  if (id) {
+    rest = rest.replace(id + 'の重複は最初の行だけ残', '');
+    for (const column of schema.columns) rest = rest.replace(column.normalize('NFKC') + 'は採用した' + id + 'を', '');
+  }
+  if (schema.chart?.label === key) {
+    const measure = schema.chart.measure.normalize('NFKC');
+    const unit = measure.match(/\(([^()]+)\)$/)?.[1];
+    rest = rest.replace(key + '別の' + measure.replace(/\([^()]+\)$/, ''), '');
+    if (unit) rest = rest.replace(unit + '単位で', '');
+  }
+  const declaration = /(?:出力|結果|CSV)?の?列(?:名)?は順に(?:とします|にします|です|としてください)?/gi;
+  const inclusion =
+    /(?:ゼロ|0|負数|負の値|負額)(?:[とも]?(?:ゼロ|0|負数|負の値|負額))?[はもを]含め(?:ます|てください)/g;
+  const separators = /[|;/]で区切(?:って|り)(?:列挙|記載)/g;
+  const outputs =
+    /CSV|TSV|JSONL?|棒グラフ|グラフ|比較|比べる|示す|報告書|レポート|作成|出力|結果|処理|基準|手順|方法|根拠/gi;
+  const coordination =
+    /計算|集計|検算|分担|担当|各?数値|原資料|入力表|たどれる|追跡できる|ように|(?:外部|Web)?検索は不要です/gi;
+  return !rest
+    .replace(declaration, '')
+    .replace(inclusion, '')
+    .replace(separators, '')
+    .replace(outputs, '')
+    .replace(coordination, '')
+    .replace(/次に|してください|します|して|する|[しでをのはもとやに。、]/g, '');
+}
+
 export function checkAggregate(data: Calculation, table: Table, mission: string) {
   const {input, spec} = data;
   if (!spec.resultTable || !input || input.tables.length !== 1 || input.texts.length) return;
@@ -111,7 +154,7 @@ export function checkAggregate(data: Calculation, table: Table, mission: string)
   const instruction = input.instruction
     .normalize('NFKC')
     .replace(/\s/g, '')
-    .replace(/「[^」]*」/g, '');
+    .replace(/「[^」]*」(?:、?「[^」]*」)*/g, '');
   const names = source.columns;
   if (names.some(name => name !== name.normalize('NFKC') || !/^[\p{L}\p{N}_]+$/u.test(name))) return;
   const pairs = names.flatMap(key =>
@@ -120,10 +163,7 @@ export function checkAggregate(data: Calculation, table: Table, mission: string)
         value =>
           key !== value &&
           required.columns.includes(key) &&
-          ['別の', 'ごとの'].some(by => {
-            const at = instruction.indexOf(key + by + value + 'を集計');
-            return at === 0 || (at > 0 && /[、。をのでらてはに]/.test(instruction[at - 1]));
-          })
+          ['別の', 'ごとの'].some(by => instruction.includes(key + by + value + 'を集計'))
       )
       .map(value => ({key, value}))
   );
@@ -135,26 +175,11 @@ export function checkAggregate(data: Calculation, table: Table, mission: string)
   const blank = value + 'の空欄を除外';
   const skipBlanks = instruction.includes(blank);
   if (id && skipBlanks && !instruction.includes('最初の行だけ残し、次に' + blank)) return;
-  // Explicit transformations, filters and policies we cannot reconstruct
-  // must not cause false failures or be credited as independent checks.
-  // A source passage cannot add a grouping or authorize tools. If it
-  // contains a possible restriction omitted by the bounded handoff, abstain.
+  // An omitted tail can prevent a check but never supply the grouping
+  // operation, policy or expected value.
   const {source: material} = missionParts(mission).material;
   const tail = material?.startsWith(required.extra) ? material.slice(required.extra.length) : material;
-  if (tail && /[\d０-９]|対象|指定|行|列|範囲|[<=>%]/.test(tail)) return;
-  const rest =
-    instruction
-      .replace(id ? id + 'の重複は最初の行だけ残' : '', '')
-      .replace(blank, '')
-      .replace(/添付[^。、]{0,16}?(?:だけ|のみ)(?=を使|で|から)/, '')
-      .replace(roundingRule, '')
-      .replace(/(?:別|ごと)に1行(?!\d)/, '') + (tail ?? '');
-  if (
-    /重複|欠損|空欄|除外|除く|除き|限[定りっら]|のみ|だけ|条件|場合|例え|以[上下外]|未満|超え|絞|補正|換算|加重|上位|下位|切り|四捨五入|フィルタ|期間|ない|ません|含めず|省き|合計行|小計|[\d<=>%]/.test(
-      rest
-    )
-  )
-    return;
+  if (!understood(instruction + (tail ?? '').replace(/\s/g, ''), required, key, value, id)) return;
   const checks = fields(required.columns, key, value, instruction, id);
   if (!checks.length) return;
   const expected = groups(source, names.indexOf(key), names.indexOf(value), names.indexOf(id), skipBlanks);
