@@ -22,7 +22,8 @@ function preceding(text: string, start: number) {
     .trim();
   if (line.length > 360) return '';
   return line
-    .replace(/(?:\[[^\][\n]{0,100}\]\(|[<(\x60*~_]+)$/, '')
+    .replace(/^(?:[-+*•]|\d{1,9}[.)])\s+/, '')
+    .replace(/(?:\[[^\][\n]*\]\(|[<(\x60*~_]+)$/, '')
     .trim()
     .replace(/(?:出典|参照元|引用元|source)\s*[:：]?\s*$/i, '')
     .trim();
@@ -35,6 +36,21 @@ function following(text: string, end: number) {
   const match = /^[」』”）)>]? *(?:によると|によれば|によりますと|では|には|[:：\t]) *[、,]? *(.+)$/u.exec(rest);
   const claim = match?.[1].trim() ?? '';
   return claim.length <= 360 && /^[\p{L}\p{N}]{2}/u.test(claim) ? claim : '';
+}
+
+// A short title can be a word or even a single character. Require a
+// boundary and an attribution or a delimited reference, never a substring.
+function namedSource(text: string, titles: Set<string>) {
+  for (const title of titles) {
+    for (let start = text.indexOf(title); start >= 0; start = text.indexOf(title, start + title.length)) {
+      if (start && /[\p{L}\p{N}_]$/u.test(text.slice(Math.max(0, start - 2), start))) continue;
+      const end = start + title.length;
+      if (following(text, end)) return true;
+      if (!/^[\p{L}\p{N}_]/u.test(text.slice(end, end + 2)) && /[\p{L}\p{N}]{2}/u.test(preceding(text, start)))
+        return true;
+    }
+  }
+  return false;
 }
 
 function polarity(sentence: string) {
@@ -70,10 +86,8 @@ export function citationReview(reports: Research[], text: string, links: Link[],
   const titles = new Set<string>();
   for (const report of reports) {
     for (const citation of report.citations) {
-      if (citation.title?.length >= 4) {
-        titles.add(citation.title);
-        titles.add(sourceTitle(citation.title));
-      }
+      for (const title of [citation.title, sourceTitle(citation.title ?? '')])
+        if (title?.trim()) titles.add(title.trim());
       const claim = polarity(annotated(report, citation));
       if (!claim) continue;
       assertions.add(claim.key);
@@ -110,21 +124,20 @@ export function citationReview(reports: Research[], text: string, links: Link[],
   }
   // A request to identify sources need not require URLs. A named source
   // supplies a reference, but cannot count as a polarity comparison.
-  const named =
-    !links.length &&
-    [...titles].some(title => {
-      for (let start = text.indexOf(title); start >= 0; start = text.indexOf(title, start + title.length)) {
-        if (/[\p{L}\p{N}]{2}/u.test(preceding(text, start))) return true;
-        if (following(text, start + title.length)) return true;
-      }
-      return false;
-    });
+  const named = !links.length && namedSource(text, titles);
   // Only flag an isolated, recognizable assertion. A multi-sentence
   // section or cross-reference cannot be resolved by this local check.
   const unlinked = sections.filter(({heading, body}) => {
     if (body.length > 360 || /[\r\n\[\]]|https?:\/\//i.test(heading + body)) return false;
     const claim = polarity(body);
-    return claim && assertions.has(claim.key) && ![...titles].some(title => (heading + body).includes(title));
+    const source = heading.trim().replace(/^(?:出典|参照元|引用元|source)\s*[:：]\s*/i, '');
+    return (
+      claim &&
+      assertions.has(claim.key) &&
+      !titles.has(source) &&
+      !namedSource(heading, titles) &&
+      !namedSource(body, titles)
+    );
   }).length;
   return {mapped, named, links: links.length, compared, reversed, unlinked};
 }

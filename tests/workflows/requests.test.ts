@@ -374,6 +374,10 @@ test('同じ URL でも調査要約の同じ条件で必要と不要が逆なら
     [supported + ' (検証用資料)', true, 0],
     ['検証用資料によると、' + supported, true, 0],
     ['[検証用資料](' + url + ')によると、' + supported, true, 1],
+    ['- [検証用資料](' + url + ')によると、' + supported, true, 1],
+    ['1. [検証用資料](' + url + ')によると、' + reverse, false, 1],
+    ['2) [検証用資料](' + url + ')：' + supported, true, 1],
+    ['12. [資料](' + url + ')', false, 0],
     ['[検証用資料](' + url + ')によれば、' + reverse, false, 1],
     ['[参照先](' + url + ')：' + supported, true, 1],
     ['[資料](' + url + ')', false, 0],
@@ -432,6 +436,39 @@ test('同じ URL でも調査要約の同じ条件で必要と不要が逆なら
   const prior = r.read(s.id).events.find(e => e.type === 'finish' && e.task === 'T5');
   assert.equal(prior?.reports?.find(c => !c.ok)?.citationReview?.unlinked, 1);
   assert.equal(s.reports.find(c => c.citationReview)?.citationReview?.unlinked, 0);
+});
+
+test('短い出典名も明示した出典として扱い、別の名前への部分一致は数えません', async t => {
+  const claim = '申請時に確認書が必要です。';
+  for (const [title, body, ok] of [
+    ['総務省', '総務省によると、' + claim, true],
+    ['総務省', '総務省\n' + claim, false],
+    ['WHO', '1. WHOによれば、' + claim, true],
+    ['WHO', claim + ' (WHO)', true],
+    ['WHO', '出典：WHO', false],
+    ['WHO', '先行する文章です。WHOLEによれば、' + claim, false],
+    ['WHO', 'NEWWHOによれば、' + claim, false],
+    ['省', '総務省によると、' + claim, false],
+    ['国', claim + ' 国内の話です。', false]
+  ] as const) {
+    const search = () => {
+      const result = searchResponse();
+      result.output[1].content![0].annotations[0].title = title;
+      return result;
+    };
+    const {provider} = await fakeProvider(search, documentReply(body));
+    const r = runtime(t, provider);
+    const s = await r.wait(
+      r.start({
+        strategy: 'hierarchical',
+        budget: 1000000,
+        iterations: 1,
+        mission: 'Web検索して比較し、各主張に出典を添えてください。'
+      })
+    );
+    assert.equal(s.status === 'completed', ok, body);
+    assert.equal(s.reports.find(c => c.citationReview)?.citationReview?.compared, 0);
+  }
 });
 
 test('長い出典名は執筆担当に渡した文字数で照合し、別の題名や題名だけの行を認めません', async t => {
