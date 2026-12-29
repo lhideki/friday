@@ -214,6 +214,31 @@ function conditionEnd(outside: string, sep: number) {
   return end;
 }
 
+// Accept a trailing row of similarly labelled quantities only after an
+// explicit forward reference. Keep it out of capability selection, just
+// like a row pasted after a newline. Offsets refer to the original text.
+function inlineQuantities(outside: string) {
+  if (!/[,，、]/.test(outside)) return -1;
+  const row = outside.trimEnd().replace(/[。.．]$/, '');
+  let start = -1;
+  for (const end of row.matchAll(/[?!？！。]|[.．](?=[ \t])/g)) start = end.index + 1;
+  if (start < 0 || !/\bthe following\b|以下の?|下記の?|次の/i.test(outside.slice(0, start))) return -1;
+  const numbers = row
+    .slice(start)
+    .normalize('NFKC')
+    .split(/, +|、/);
+  if (numbers.length < 3) return -1;
+  let pattern: string | undefined;
+  for (const cell of numbers) {
+    const value = cell.trim();
+    if (!/^[+−-]?\d/.test(value)) return -1;
+    const label = value.replace(/[+−-]?\d+(?:\.\d+)?/g, '0');
+    pattern ??= label;
+    if (label !== pattern) return -1;
+  }
+  return start;
+}
+
 export function missionParts(mission: string) {
   let directive = mission.trim(),
     source = '';
@@ -235,9 +260,10 @@ export function missionParts(mission: string) {
     source = directive.slice(0, suffix.index).trim();
     directive = directive.slice(-suffix[1].length);
   } else {
-    const sep = outside.search(
+    let sep = outside.search(
       /[:：](?!\/\/|[0-9０-９]{2}\b)|\n|(?<=ください。|下さい。|お願いします。|して。|せよ。|要約。|翻訳。|まとめて。)(?=\S)/
     );
+    if (sep < 0) sep = inlineQuantities(outside);
     if (
       sep > 0 &&
       takesInput(outside.slice(0, sep)) &&
