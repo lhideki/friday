@@ -92,6 +92,11 @@ tasks:
     cmds:
       - npm run demo -- {{.CLI_ARGS}}
 
+  demo:local:
+    desc: 一時設定の読取、変更、実行記録と状態の照合を模擬 (推論なし)
+    cmds:
+      - node scripts/demo-local.ts {{.CLI_ARGS}}
+
   demo:live:
     desc: 実モデルでアプリを生成・検証 (有料・1実行)
     cmds:
