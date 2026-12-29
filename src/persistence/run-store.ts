@@ -1,11 +1,11 @@
 import {existsSync, mkdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {artifactName} from '../workflows/artifact.ts';
 import type {Artifacts, Attachment, Files, Run, RunEvent, RunSummary, Snapshot} from '../contracts/index.ts';
-import {reportAtSequence} from '../reporting/report-files.ts';
-import {syncQuestions} from '../runtime/consultations.ts';
+import {artifactName} from '../shared/artifact-name.ts';
+import {reportAtSequence} from './report-checkpoint.ts';
+import {syncQuestions} from './consultation-ledger.ts';
 import {artifactBody, readJson, transaction} from './sqlite.ts';
-import {initToolLibrary, removeToolHistory} from '../tools/maker/library.ts';
+import {initToolLibrary, removeToolHistory} from './tool-history.ts';
 
 export const terminal = ['completed', 'cancelled', 'blocked', 'failed', 'limit'];
 
