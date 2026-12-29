@@ -1,6 +1,6 @@
 import {artifactEnvelope, artifactFormat, artifactPrompt, parseArtifact} from './artifact.ts';
 import type {ArtifactPart, Delivery, Prose, ResponseFormat, Task} from '../contracts/index.ts';
-import {choice, list, record, text as string, type Fields, type Rule} from '../models/schema.ts';
+import {boundedList, boundedText, choice, record, ResponseProblem, type Fields, type Rule} from '../models/schema.ts';
 import {clean} from '../planning/attachments.ts';
 import {isWriting} from '../planning/deliverables.ts';
 import {isRecord} from '../shared/guards.ts';
@@ -74,22 +74,27 @@ export function adjustmentFormat(actions: string[], id = 'T2') {
 export function parseAdjustment(input: unknown, actions: string[]) {
   return validate(input, adjustmentFormat(actions).json_schema.schema) as Record<string, string>;
 }
-const sections = list(record({heading: string, body: string}));
+// Keep provider limits and local validation in sync. Delivery-specific checks
+// (for example, a shorter answer or a file) may further narrow these ceilings.
+const heading = boundedText(48);
+const summary = boundedText(300);
+const points = boundedList(boundedText(240), 8);
+const sections = boundedList(record({heading, body: boundedText(2300)}), 12);
 const supportRole: Record<string, string[]> = {
   T1: ['Advisor'],
   T2: ['Reviewer', 'UserReviewer'],
   T3: ['Reviewer', 'UserReviewer']
 };
 const prose: Record<string, Fields> = {
-  T1: {title: string, summary: string, points: list(string)},
+  T1: {title: heading, summary, points},
   T2: {sections},
-  T3: {points: list(string)},
-  T4: {title: string, summary: string, sections}
+  T3: {points},
+  T4: {title: heading, summary, sections}
 };
 const delegation = record({
   flow: choice('independent', 'analysisFirst', 'draftFirst'),
-  production: string,
-  analysis: string
+  production: boundedText(160),
+  analysis: boundedText(160)
 });
 
 // Preserve the contracts of files, counted lists, partial deliveries and previews.
@@ -109,7 +114,10 @@ export function supportsAnswerLead(delivery: Delivery) {
 export function workflowFormat(kind: string, id: string, allowJoins = true, answerLead = false) {
   if (kind === 'artifact')
     return artifactFormat(id, allowJoins && supportRole[id] ? {support: choice('none', ...supportRole[id])} : {});
-  const properties = id === 'T1' && kind !== 'analysis' ? {...prose.T1, criteria: list(string), delegation} : prose[id];
+  const properties =
+    id === 'T1' && kind !== 'analysis'
+      ? {...prose.T1, criteria: boundedList(boundedText(120), 4), delegation}
+      : prose[id];
   if (!isWriting(kind) || !properties) throw Error('作業または成果物の種類が未登録です。');
   const lead: Fields =
     answerLead && id === 'T4' && ['general', 'document'].includes(kind) ? {lead: choice('answer', 'discussion')} : {};
@@ -225,25 +233,35 @@ export function workflowPrompt(task: Task, format: ResponseFormat, delivery: Del
 // All model responses are validated locally. Only descriptive
 // data reach trusted renderers. No model response can grant extra capabilities.
 function validate(value: unknown, schema: Rule, key = ''): unknown {
-  function invalid(): never {
-    throw Error('成果物の応答が形式に一致しません。');
+  // Only field names authored here may appear in an event or a retry. In
+  // particular, never echo unexpected keys or data from the model.
+  function invalid(detail: string): never {
+    throw new ResponseProblem('応答形式を確認してください。' + detail);
   }
   if (schema.type === 'object') {
-    if (!isRecord(value) || Object.keys(value).some(k => !Object.hasOwn(schema.properties, k))) invalid();
+    if (!isRecord(value) || Object.keys(value).some(k => !Object.hasOwn(schema.properties, k)))
+      invalid('定義された項目だけを JSON オブジェクトで返してください。');
     return Object.fromEntries(Object.entries(schema.properties).map(([k, item]) => [k, validate(value[k], item, k)]));
   }
   if (schema.type === 'array') {
-    if (!Array.isArray(value) || value.length > 12) invalid();
-    return value.map(item => validate(item, schema.items));
+    const min = schema.minItems ?? 0,
+      max = schema.maxItems ?? 12;
+    if (!Array.isArray(value) || value.length < min || value.length > max)
+      invalid(key + ' は ' + min + '～' + max + ' 件の配列で返してください。');
+    return value.map(item => validate(item, schema.items, key));
   }
-  if (
-    typeof value !== 'string' ||
-    value.length > (key === 'body' ? 2300 : 700) ||
-    !value.trim() ||
-    (schema.enum && !schema.enum.includes(value))
-  )
-    invalid();
-  return clean(value.trim()).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
+  if (schema.enum) {
+    if (typeof value !== 'string' || !schema.enum.includes(value))
+      invalid('選択式の項目には定義にある候補をそのまま指定してください。');
+    return value;
+  }
+  // Preserve the historical raw-string guard as well as the cleaned limit.
+  const limit = schema.maxLength ?? 700;
+  const hint = key + ' は空にせず、' + limit + ' 文字以内で返してください。';
+  if (typeof value !== 'string' || value.length > (key === 'body' ? 2300 : 700) || !value.trim()) invalid(hint);
+  const result = clean(value.trim()).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
+  if (result.length > limit) invalid(hint);
+  return result;
 }
 
 export function parseWorkflow(kind: string, id: string, input: unknown, answerLead = false): Prose | ArtifactPart {
@@ -260,29 +278,21 @@ export function parseWorkflow(kind: string, id: string, input: unknown, answerLe
           ...input
         }
       : input;
-  const result = validate(value, workflowFormat(kind, id, true, answerLead).json_schema.schema) as Prose;
+  const schema = workflowFormat(kind, id, true, answerLead).json_schema.schema;
+  // Old replies can omit criteria entirely. Do not accept an explicit
+  // empty array in a new reply or alter the schema offered to the model.
+  if (criteria && isRecord(input) && !Object.hasOwn(input, 'criteria')) {
+    const rule = schema.properties.criteria;
+    if (rule.type === 'array') schema.properties.criteria = {...rule, minItems: 0};
+  }
+  const result = validate(value, schema) as Prose;
   if (legacy) delete result.delegation;
   if (result.support === 'none') delete result.support;
-  function invalid(): never {
-    throw Error('成果物の値が仕様に一致しません。');
-  }
-  if ((result.title?.length ?? 0) > 48 || (result.summary?.length ?? 0) > 300) invalid();
-  if (result.points && (!result.points.length || result.points.length > 8 || result.points.some(p => p.length > 240)))
-    invalid();
-  if (result.delegation && [result.delegation.production, result.delegation.analysis].some(s => s.length > 160))
-    invalid();
-  if (
-    result.criteria &&
-    (result.criteria.length > 4 ||
-      result.criteria.some(c => c.length > 120) ||
-      (!result.criteria.length && isRecord(input) && Object.hasOwn(input, 'criteria')))
-  )
-    invalid();
-  if (result.sections && (!result.sections.length || result.sections.some(s => s.heading.length > 48))) invalid();
   // Bound the combined T1/T2/T3 payload before it is accepted. T4 has a
   // 24 KiB envelope including the serialization of the aggregate sample.
   const limits: Record<string, number> = {T1: 10500, T2: 8400, T3: 4700};
   const sizeLimit = limits[id];
-  if (sizeLimit && Buffer.byteLength(JSON.stringify(result)) > sizeLimit) invalid();
+  if (sizeLimit && Buffer.byteLength(JSON.stringify(result)) > sizeLimit)
+    throw new ResponseProblem('応答全体を ' + sizeLimit + ' バイト以内に短縮し、必須項目を残してください。');
   return result;
 }
