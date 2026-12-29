@@ -217,11 +217,18 @@ function knownLinks(text: string, urls: Set<string>) {
       if (text[end] === ')' && depth) depth--;
     }
     const link = text.slice(match.index, end);
-    const target = URL.parse(link);
+    // Match the opening run instead of stripping punctuation from the URL.
+    // A bare path may itself end with a star, underscore or period.
+    let start = match.index;
+    if (before && '`*_~'.includes(before)) while (start > 0 && text[start - 1] === before) start--;
+    const marker = text.slice(start, match.index);
+    const bare = link.replace(/[,.]+$/, '');
+    const wrapped = marker && text[start - 1] !== '\\' && bare.endsWith(marker);
+    const target = URL.parse(wrapped ? bare.slice(0, -marker.length) : link);
     if (!target || !urls.has(target.href)) {
-      if (before === '(' || before === '<') return false;
-      const bare = URL.parse(link.replace(/[,.]+$/, ''));
-      if (!bare || !urls.has(bare.href)) return false;
+      if (wrapped || before === '(' || before === '<') return false;
+      const plain = URL.parse(bare);
+      if (!plain || !urls.has(plain.href)) return false;
     }
     found = true;
     scheme.lastIndex = end;

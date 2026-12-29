@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import type {TestContext} from 'node:test';
 import test from 'node:test';
-import {evidenceBytes, evidenceNote, findings, parseResearch, searchFee} from '../../src/tools/web-search.ts';
+import {
+  checkResearch,
+  evidenceBytes,
+  evidenceNote,
+  findings,
+  parseResearch,
+  searchFee
+} from '../../src/tools/web-search.ts';
 import type {Provider, RuntimeOptions} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
 import {plan} from '../../src/planning/planner.ts';
@@ -334,6 +341,34 @@ test('調査要約の長さを UTF-8 で制限し、範囲、完全な URL、省
     assert.ok(data.sources.every(s => urls.includes(s.url)));
     assert.ok(data.omitted > 0);
     assert.equal(data.omitted + data.sources.length, urls.length);
+  }
+});
+
+test('Markdown 出典の対になった装飾だけを除き、リンク先の記号や未確認の URL は残します', async () => {
+  const {provider} = await fakeProvider();
+  const mission = 'Web検索して比較報告書を作成し、出典のURLを明記してください。';
+  const {tasks} = plan({mission, strategy: 'hierarchical', budget: 2e6}, taxonomy.agents, provider.catalog);
+  const base = 'https://example.com/source';
+  for (const [body, url, ok] of [
+    ['`' + base + '`', base, true],
+    ['**' + base + '**.', base, true],
+    ['__' + base + '___。', base + '_', true],
+    ['``' + base + '.*``', base + '.*', true],
+    [base + '**', base + '**', true],
+    ['**' + base + '**', base + '**', false],
+    ['`' + base + '.`', base, false],
+    ['**' + base + '*', base, false],
+    [base + '**', base, false],
+    ['**' + base + '** と `https://example.org/other`', base, false]
+  ] as const) {
+    const files = Object.fromEntries(
+      tasks
+        .filter(t => t.webSearch)
+        .map(t => [t.files[0], JSON.stringify({text: '資料', citations: [{url, start: 0, end: 2}]})])
+    );
+    files['answer.json'] = JSON.stringify({title: '比較', summary: '概要', sections: [{heading: '資料', body}]});
+    const checks = checkResearch(tasks, files, true, mission);
+    assert.equal(checks.find(c => c.target === 'T4')?.ok, ok, body);
   }
 });
 
