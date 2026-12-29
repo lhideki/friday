@@ -198,6 +198,57 @@ test('引用した用語や時刻の指定を設計と執筆で保持し、資�
   assert.ok(expectValue(chats.findLast(c => c.task === 'T2')).prompt.includes(inline));
 });
 
+test('引用を伏せた担当には転送時の省略と明示し、表のキーや値自体を追加で渡しません', async t => {
+  const mission = '条件を読み、予定が重なるかを説明してください。条件は {"試験用キー":["青の部","緑の部"]} です。';
+  for (const strategy of ['single', 'hierarchical']) {
+    const {provider, chats, searches, decisions} = await fakeProvider(undefined, documentReply('予定は重なりません。'));
+    const r = runtime(t, provider);
+    const s = await r.wait(r.start({mission, strategy, iterations: 1, budget: 1000000}));
+    assert.equal(s.status, 'completed');
+    const prompt = (task: string) => expectValue(chats.find(c => c.task === task)).prompt;
+    for (const id of ['T1', 'T2']) {
+      assert.match(prompt(id), /試験用キー/);
+      assert.doesNotMatch(prompt(id), /missionView/);
+    }
+    for (const id of ['T3', 'T4']) {
+      const text = prompt(id);
+      assert.doesNotMatch(text, /試験用キー|青の部|緑の部/);
+      assert.match(text, /"missionView":\{[^}]*引用部分を空白/);
+      assert.match(text, /転送時の省略/);
+      assert.doesNotMatch(text, /原文は転送/);
+    }
+    assert.doesNotMatch(JSON.stringify(decisions), /試験用キー|青の部|緑の部/);
+    assert.equal(searches.length, 0);
+  }
+});
+
+test('転送しない原文と空白化した引用を区別し、全角文字や元の空欄だけでは注記しません', () => {
+  for (const [mission, quotes, source] of [
+    ['ＡＢＣ  の紹介を書いてください。', false, false],
+    ['以下を要約してください。\n対象外の資料です。', false, true],
+    ['「対象外の資料です。」', false, true],
+    ['「匿名の用語」を置き換えて要約してください。\n対象外の資料です。', true, true]
+  ] as const) {
+    const p = plan({mission, strategy: 'hierarchical', budget: 1000000}, taxonomy.agents, {
+      live: true,
+      source: 'fixture',
+      models: openAIModels
+    });
+    const task = expectValue(p.tasks.find(t => t.id === 'T4'));
+    const quote = requestsFor(task, p, undefined, []);
+    const request = expectValue(quote.generation);
+    const text = expectValue(request.prompt);
+    assert.equal(text.includes('missionView'), quotes || source, mission);
+    assert.equal(text.includes('引用部分を空白'), quotes, mission);
+    assert.equal(text.includes('原文は転送'), source, mission);
+    assert.doesNotMatch(text, /匿名の用語|対象外の資料/);
+    const context = {title: '構成', summary: '要約', points: ['予定']};
+    const withDraft = requestsFor(task, p, context, []);
+    assert.equal(quote.ceiling, withDraft.ceiling);
+    assert.ok(expectValue(request.upperInput) >= Buffer.byteLength(text));
+  }
+});
+
 test('形式や検索についての質問と、その形式での出力や検索の依頼を分けます', async t => {
   const {provider, chats, searches} = await fakeProvider();
   const r = runtime(t, provider);
