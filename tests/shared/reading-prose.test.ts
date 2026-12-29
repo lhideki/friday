@@ -49,3 +49,16 @@ test('表の長さを本文一行として評価せず、セルが短い表だ�
   assert.equal(readingRating(policy, [section]).score, 100);
   assert.equal(finalRatings(policy, [section])[1].action, undefined);
 });
+
+test('直接の答えを変えるだけの改行は提案せず、後続の説明は調整できます', () => {
+  const policy = taxonomy.roles.UserReviewer.fuzzy;
+  const value = 'North station, West station, Central station, South station, Harbor station';
+  const first = {heading: 'Locations', body: value};
+  const next = {heading: 'Notes', body: prose.repeat(2).replaceAll('。', '、')};
+  assert.equal(finalRatings(policy, [first])[1].action, 'reading');
+  assert.equal(finalRatings(policy, [first], value)[1].action, undefined);
+  assert.equal(finalRatings(policy, [first, next], value)[1].action, 'reading');
+  const result = layoutSections([first, next], {reading: 'paragraph'}, value);
+  assert.deepEqual(result[0], first);
+  assert.notEqual(result[1].body, next.body);
+});

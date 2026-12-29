@@ -172,7 +172,7 @@ export async function controlRatings(page: Page, policy: FuzzyPolicy, checks: Ch
     });
 }
 
-export function layoutSections(sections: Section[], presets: Record<string, string>) {
+export function layoutSections(sections: Section[], presets: Record<string, string>, finalAnswer?: string) {
   const split = (line: string) => {
     if (Array.from(line).length <= 35 || /https?:\/\/|\x60|^\s{4}/i.test(line)) return line;
     const chunks = line.split(/(?<=[、，；：])|(?<=[,;:])(?=\s)/u);
@@ -190,14 +190,17 @@ export function layoutSections(sections: Section[], presets: Record<string, stri
     heading: presets.headings
       ? (presets.headings === 'section' ? '第' + (i + 1) + '節　' : i + 1 + '. ') + heading
       : heading,
-    body: presets.reading
-      ? editDocumentProse(body, value =>
-          value
-            .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/)
-            .map(split)
-            .join('')
-        )
-      : body,
+    // The requested value can be whitespace-sensitive. Use the same
+    // projection when forecasting and applying a readability adjustment.
+    body:
+      presets.reading && !(i === 0 && finalAnswer === body)
+        ? editDocumentProse(body, value =>
+            value
+              .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/)
+              .map(split)
+              .join('')
+          )
+        : body,
     ...metadata
   }));
 }
@@ -242,9 +245,9 @@ export function headingRating(policy: FuzzyPolicy, sections: Section[]) {
   );
 }
 
-export function finalRatings(policy: FuzzyPolicy, sections: Section[]) {
+export function finalRatings(policy: FuzzyPolicy, sections: Section[], finalAnswer?: string) {
   const reading = readingRating(policy, sections);
-  const adjusted = layoutSections(sections, {reading: 'line'});
+  const adjusted = layoutSections(sections, {reading: 'line'}, finalAnswer);
   if (readingRating(policy, adjusted).score > reading.score)
     Object.assign(reading, {action: 'reading', proposal: improvements.reading});
   return [headingRating(policy, sections), reading];
