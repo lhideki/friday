@@ -10,14 +10,15 @@ import type {
 } from '../contracts/index.ts';
 import {costChart, fundingLabel, ratingChart, roleChart, testChart} from '../shared/charts.ts';
 import {documentProse} from '../shared/document-prose.ts';
-import {escapeMarkdown} from '../shared/markup.ts';
+import {escapeMarkdown, escapeMarkup} from '../shared/markup.ts';
 import {apiNames, ratingRows, money as usd} from '../shared/metrics.ts';
 import {roleLabel} from '../shared/roles.ts';
 import {answerLayout, authoredDocument, reportLayout, type ReportPart} from '../shared/report-layout.ts';
 import {briefFor} from './report-content.ts';
 
 type TextBlock = {kind: 'text'; value: string; style: string};
-type Figure = {kind: 'figure'; caption: string; src: string; style: string};
+type Bar = {label: string; amount: string; ratio: number; peak: boolean};
+type Figure = {kind: 'figure'; caption: string; src: string; style: string; bars?: Bar[]};
 export type ReportBlock =
   | TextBlock
   | Figure
@@ -92,31 +93,33 @@ function comparisonChart({title, items, scale}: Comparison, style = 'comparison'
   const height = items.length * 41 + 24;
   // Labels can come from user-supplied CSV. Only text nodes contain labels,
   // all coordinates are local numeric values and the palette is fixed.
-  const label = (value: string) =>
-    Array.from(value)
-      .slice(0, 12)
-      .join('')
-      .replace(/[\x00-\x1f]/g, ' ')
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;') + (Array.from(value).length > 12 ? '…' : '');
-  const bars = items
-    .map(({name, value}, i) => {
-      const fill = value === max ? '#08766B' : '#4D7696';
+  const bars = items.map(({name, value}) => ({
+    label:
+      Array.from(name)
+        .slice(0, 12)
+        .join('')
+        .replace(/[\x00-\x1f]/g, ' ') + (Array.from(name).length > 12 ? '…' : ''),
+    amount: value.toLocaleString('ja-JP', {maximumFractionDigits: 6}),
+    ratio: value / range,
+    peak: value === max
+  }));
+  const shapes = bars
+    .map(({label, amount, ratio, peak}, i) => {
+      const fill = peak ? '#08766B' : '#4D7696';
       return (
         '<g transform="translate(16,' +
         (i * 41 + 12) +
         ')"><text y="25">' +
-        label(name) +
+        escapeMarkup(label) +
         '</text>' +
         '<rect x="249" y="8" height="20" rx="3" width="455" fill="#E2EBF1"/>' +
         '<rect x="249" y="8" height="20" rx="3" width="' +
-        (455 * value) / range +
+        455 * ratio +
         '" fill="' +
         fill +
         '"/>' +
         '<text x="924" y="25" text-anchor="end">' +
-        value.toLocaleString('ja-JP', {maximumFractionDigits: 6}) +
+        escapeMarkup(amount) +
         '</text></g>'
       );
     })
@@ -131,10 +134,10 @@ function comparisonChart({title, items, scale}: Comparison, style = 'comparison'
       '<rect width="960" height="' +
       height +
       '" fill="#F4F8FA" rx="8"/><g fill="#203a51" font-size="18" font-family="sans-serif">' +
-      bars +
+      shapes +
       '</g></svg>'
   );
-  return figure(title, image, style);
+  return {...figure(title, image, style), bars};
 }
 
 function previewImage(bytes: unknown) {

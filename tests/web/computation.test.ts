@@ -7,6 +7,58 @@ import {useLocalData} from '../fixtures/local-data.ts';
 
 useLocalData();
 
+test('添付表の指定列から作った棒グラフと保存する CSV が全行で一致します', async t => {
+  const {provider} = await fakeProvider(undefined, {
+    T1: {technical: '単位を確認します。', user: '表示を確認します。'},
+    T2: {
+      name: '集計表',
+      hypothesis: '列を選びます。',
+      command: 'jq \'{columns:["分類","回数","時間(分)"],rows:[.tables[0].rows[] | [.[0],1,.[1]]]}\' input.json'
+    },
+    T4: {note: '原表を確認してください。'}
+  });
+  const {base, page} = await dashboard(t, {provider, pace: 0});
+  await page.goto(base);
+  await page.locator('#plan:enabled').waitFor();
+  await page.fill(
+    '#mission',
+    '添付表を集計し、分類別の時間を比べる棒グラフを作成してください。列は順に「分類」「回数」「時間(分)」です。'
+  );
+  await page.setInputFiles('#files', {
+    name: 'sample.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('group,minutes\n甲,0\n乙,13\n丙,4\n')
+  });
+  await page
+    .locator('#attachments')
+    .getByText(/sample\.csv/)
+    .first()
+    .waitFor();
+  await page.fill('#budget', '1');
+  await estimate(page);
+  await page.click('#start');
+  await page.click('#confirmRun');
+  await page.locator('#result .answer-table').waitFor({timeout: 20000});
+  await page.click('#reportSummary');
+  const content = page.locator('#reportContent');
+  const chart = content.locator('.comparison');
+  assert.equal(await chart.locator('figcaption').innerText(), '分類別の時間(分)');
+  assert.deepEqual(
+    await chart
+      .locator('meter')
+      .evaluateAll(items => items.map(meter => [meter.getAttribute('aria-label'), meter.getAttribute('value')])),
+    [
+      ['甲', '0'],
+      ['乙', '13'],
+      ['丙', '4']
+    ]
+  );
+  const download = page.waitForEvent('download');
+  await content.locator('a[download="result.csv"]').click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  assert.equal(csv.trim(), '"分類","回数","時間(分)"\r\n"甲","1","0"\r\n"乙","1","13"\r\n"丙","1","4"');
+});
+
 test('予算0のローカル計算は API キーがあっても課金せず、レポートから実測値と予測ファイルを確認できます', async t => {
   const {provider, chats, decisions, searches} = await fakeProvider();
   const {base, page, runtime} = await dashboard(t, {provider, pace: 0});

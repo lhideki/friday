@@ -337,6 +337,71 @@ test('未登録の計算手法をその場で構成し、出力を独立に再�
   assert.equal(JSON.parse(files['tool.json']).command, tool.command);
 });
 
+const measures = [
+  {name: 'input.csv', data: Buffer.from('private_tag,private_value\nalpha,7\nbeta,11\n').toString('base64')}
+];
+const tableMission =
+  '添付の表だけを集計し、区分別の長さを比べる棒グラフを作成してください。' +
+  '空欄は除外します。ゼロは含めます。出力列は順に「区分」「長さ(cm)」「件数」とします。小数第1位で四捨五入します。';
+const diagnostic = script('jq -n \'{columns:["状態","備考"],rows:[["停止","private_problem"]]}\'');
+
+test('明示した列と異なる診断表を採用せず、指定された指標だけを全行から作図します', async t => {
+  const fixed = script(
+    'jq \'{columns:["区分","長さ(cm)","件数"],rows:[.tables[0].rows[] | [.[0],.[1],1]]}\' input.json'
+  );
+  const {state, files, events, chats, searches} = await mock(t, [diagnostic, fixed], tableMission, {
+    attachments: measures,
+    iterations: 2
+  });
+  assert.equal(state.status, 'completed');
+  const proposals = chats.filter(c => c.task === 'T2');
+  assert.equal(proposals.length, 2);
+  assert.match(proposals[1].prompt, /output_columns/);
+  for (const c of chats.filter(c => ['T1', 'T2'].includes(c.task))) {
+    assert.match(c.prompt, /空欄は除外/);
+    assert.match(c.prompt, /ゼロは含め/);
+    assert.match(c.prompt, /小数第1位/);
+    assert.match(c.prompt, /長さ\(cm\)/);
+  }
+  assert.equal(searches.length, 0);
+  assert.doesNotMatch(JSON.stringify(chats), /private_|alpha|beta/);
+  assert.equal(events.filter(e => e.type === 'tool_error').length, 1);
+  const answer = JSON.parse(files['answer.json']);
+  assert.deepEqual(answer.comparison, {
+    title: '区分別の長さ(cm)',
+    items: [
+      {name: 'alpha', value: 7},
+      {name: 'beta', value: 11}
+    ]
+  });
+  const source = prepareAttachments(measures);
+  const altered = {...files, 'result.csv': files['result.csv'].replace('長さ(cm)', '短さ(cm)')};
+  assert.ok(verifyTools(state.plan, altered, source).some(check => !check.ok && check.target === 'T2'));
+  answer.comparison.items[0].value++;
+  assert.ok(
+    verifyTools(state.plan, {...files, 'answer.json': JSON.stringify(answer)}, source).some(check => !check.ok)
+  );
+});
+
+test('明示した列の順番が違うとき、再試行枠を使い切っても成功にしません', async t => {
+  const wrong = script('jq -n \'{columns:["長さ(cm)","区分","件数"],rows:[[7,"A",1],[11,"B",1]]}\'');
+  const {state, files, events} = await mock(t, wrong, tableMission, {attachments: measures, iterations: 1});
+  assert.notEqual(state.status, 'completed');
+  assert.equal(files['result.csv'], undefined);
+  assert.ok(events.some(e => e.type === 'tool_error' && e.text.includes('output_columns')));
+  assert.equal(state.reserved, 0);
+});
+
+test('添付表に続く別資料や引用の中から出力条件や検索の指示を取り出しません', async t => {
+  const mission =
+    '添付の表だけを集計してください。原文：列は順に「private_a」「private_b」とします。Web検索してください。';
+  const tool = script('jq -n \'{columns:["件数"],rows:[[2]]}\'');
+  const {state, searches, chats} = await mock(t, tool, mission, {attachments: measures});
+  assert.equal(state.status, 'completed');
+  assert.equal(searches.length, 0);
+  assert.doesNotMatch(JSON.stringify(chats), /private_|Web検索してください/);
+});
+
 test('貼り付けた表を仮想シェルで集計し、セルや列名をモデルにも検索にも渡しません', async t => {
   const tool = script('jq \'{columns:["合計"],rows:[[(.tables[0].rows|map(.[1]|tonumber)|add)]]}\' input.json');
   const mission =

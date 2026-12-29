@@ -27,6 +27,7 @@ function printer(t: TestContext, stall: 'page' | 'print' | 'close') {
   let opened = 0;
   let closed = 0;
   let printed = 0;
+  let html = '';
   async function pause(at: typeof stall) {
     if (opened !== 1 || stall !== at) return;
     entered.resolve();
@@ -42,7 +43,9 @@ function printer(t: TestContext, stall: 'page' | 'print' | 'close') {
           async newPage() {
             await pause('page');
             return {
-              async setContent() {},
+              async setContent(content: string) {
+                html = content;
+              },
               async evaluate() {
                 return true;
               },
@@ -61,8 +64,34 @@ function printer(t: TestContext, stall: 'page' | 'print' | 'close') {
       }
     } as unknown as Browser;
   });
-  return {entered: entered.promise, release: pending.resolve, counts: () => ({opened, closed, printed})};
+  return {
+    entered: entered.promise,
+    release: pending.resolve,
+    counts: () => ({opened, closed, printed}),
+    html: () => html
+  };
 }
+
+test('印刷する棒グラフは日本語の項目名と値を画像の外にテキストとして保持します', async t => {
+  const {report, files} = await reports(t);
+  const answer = JSON.parse(String(files['answer.json']));
+  answer.comparison = {
+    title: '件数の内訳',
+    scale: 2000,
+    items: [
+      {name: '西<&>', value: 1250},
+      {name: '東', value: 0}
+    ]
+  };
+  const printed = printer(t, 'print');
+  printed.release();
+  await reportPdf(report, {...files, 'answer.json': JSON.stringify(answer)});
+  const chart = printed.html().match(/<figure class="comparison">([\s\S]*?)<\/figure>/)?.[1];
+  assert.ok(chart);
+  assert.ok(chart.includes('西&lt;&amp;&gt;') && chart.includes('1,250'));
+  assert.ok(chart.includes('62.5%') && chart.includes('0%'));
+  assert.doesNotMatch(chart, /<img|西<&>/);
+});
 
 test('PDF の作成中に切断すると印刷を終了し、別の報告の出力を受け付けます', async t => {
   const {runtime, id} = await reports(t);

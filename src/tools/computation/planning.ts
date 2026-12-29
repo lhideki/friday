@@ -15,6 +15,7 @@ import {hasBinaryLabels, resolveTables, sourceFor} from './data-sources.ts';
 import {goalLabel, hasBinaryTarget, metricGoal, metricNames, metricRequest, predictionData} from './prediction/data.ts';
 import {partition} from './prediction/experiment.ts';
 import {isTable, readTable, tableInputs} from './tabular.ts';
+import {tableRequirements} from './result-table.ts';
 
 // Each tool is registered once with its input type, output contract and
 // prerequisites. Reading an artifact cannot grant permission to write it.
@@ -79,7 +80,7 @@ export function computationRequest(
     !resource &&
     !matches.includes('cap.predict') &&
     (predict || matches.includes('cap.profile') || calculation.test(instruction) || tableCalculation.test(instruction));
-  return {instruction, source, files, eligible, metric, predict, resource, missing, matches, attachments};
+  return {mission, instruction, source, files, eligible, metric, predict, resource, missing, matches, attachments};
 }
 
 export type ComputationRequest = ReturnType<typeof computationRequest>;
@@ -117,10 +118,12 @@ export function dynamicDelivery(initial: Delivery, input: ComputationRequest): D
         {file: 'candidates.json', label: '生成した手法と検証履歴'}
       ]
     };
+  const resultTable = attachments.some(isTable) ? tableRequirements(input.mission) : undefined;
   return {
     kind: 'computation',
     format: 'text',
     dynamic: true,
+    ...(resultTable ? {resultTable} : {}),
     name: '計算結果',
     goals: ['result.csv'],
     ...(resource ? {resource} : {}),
@@ -261,9 +264,10 @@ export function computationInput(
     if (source && !tables.length && !texts.length) texts.push(source);
     const spec = {
       inputs: tables.length + texts.length,
+      ...(delivery.resultTable ? {resultTable: delivery.resultTable} : {}),
       shape: tables.map(t => ({columns: t.columns.length, rows: t.rows.length}))
     };
-    return {spec, input: {instruction, tables, texts}};
+    return {spec, input: {instruction: instruction + (delivery.resultTable?.extra ?? ''), tables, texts}};
   }
   const work = resolveWork(delivery.goals ?? [], operations);
   if (work.every(op => op.input === 'text')) {

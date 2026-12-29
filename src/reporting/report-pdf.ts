@@ -50,19 +50,30 @@ function renderBlock(item: ReportBlock) {
   switch (item.kind) {
     case 'table':
       return printTable(item.columns, item.rows);
-    case 'figure':
+    case 'figure': {
+      // Chromium can map a glyph in an embedded SVG to a different
+      // Unicode character when copying text from a PDF. Keep chart text
+      // in the document, using the same values and scale as the SVG.
+      let content: string;
+      if (item.bars) {
+        const rows = item.bars.map(
+          ({label, amount, ratio, peak}) =>
+            '<div><span>' +
+            esc(label) +
+            '</span><i aria-hidden="true"><b class="' +
+            (peak ? 'peak' : '') +
+            '" style="width:' +
+            100 * ratio +
+            '%"></b></i><span>' +
+            esc(amount) +
+            '</span></div>'
+        );
+        content = '<div class="bars">' + rows.join('') + '</div>';
+      } else content = '<img alt="' + esc(item.caption) + '" src="' + item.src + '">';
       return (
-        '<figure class="' +
-        item.style +
-        '"><img alt="' +
-        esc(item.caption) +
-        '" src="' +
-        item.src +
-        '">' +
-        '<figcaption>' +
-        esc(item.caption) +
-        '</figcaption></figure>'
+        '<figure class="' + item.style + '">' + content + '<figcaption>' + esc(item.caption) + '</figcaption></figure>'
       );
+    }
     case 'flow':
       return '<ol class="report-flow">' + item.items.map(value => '<li>' + esc(value) + '</li>').join('') + '</ol>';
     case 'list':
