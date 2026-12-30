@@ -172,7 +172,10 @@ test('OpenAI の HTTP 通信をローカルで模擬し並列実行・使用量�
   assert.doesNotMatch(JSON.stringify(r.read(s.id)), /local-test/);
 });
 
-test('管制画面から実行、介入、再生、再接続、監査、生成アプリの起動', {timeout: 60000}, async t => {
+// Two isolated checks can each need a 15 s launch and an 18 s preview.
+// Reserve 30 s more for the dashboard, replay and offline download in
+// this test only. Each browser action keeps its own deadline.
+test('管制画面から実行、介入、再生、再接続、監査、生成アプリの起動', {timeout: 96000}, async t => {
   const provider = await providerWithMissingDueDate();
   // Pause while the first design is still being generated. Otherwise the
   // viewport and click timing can consume the deliberately broken T2 reply
