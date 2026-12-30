@@ -24,11 +24,28 @@ export type Choice =
   | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
   | {kind: 'ready'; focus?: ReadingRequest[]}
   | {kind: 'review'; focus: ReadingRequest[]}
+  | {kind: 'more'; index: number; from: number}
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
 export type Shortfall =
   | {kind: 'tool' | 'permission' | 'readback' | 'plan'}
   | {kind: 'calls' | 'turns' | 'changes'; required: number; available: number};
 export type Observation = {ok: false} | {ok: true; data: string; truncated: boolean};
+// Only an ordinary authorized read may offer a fixed-size, immutable
+// snapshot. The session supplies its identifier. Only the host sees it.
+export interface ReadSnapshot {
+  snapshot: string;
+  length: number;
+}
+export interface PageRequest extends ReadSnapshot {
+  call: Operation;
+  from: number;
+}
+export interface FirstPage {
+  ok: true;
+  truncated: true;
+  data: string;
+  page: ReadSnapshot;
+}
 export type ToolKind = 'read' | 'change' | 'describe';
 export type Outcome =
   | 'observed'
@@ -66,6 +83,8 @@ export interface OperationReceipt extends Activity {
   unavailable?: {truncated: number; empty: number; failed: number};
   revisions?: number;
   reviews?: number;
+  pageCalls?: number;
+  pagedReads?: number;
   requiredChanges: number;
   requiredReads: number;
 }
@@ -74,6 +93,7 @@ export interface OperationEvent {
   call: Operation;
   result: Observation;
   focus?: number;
+  more?: {from: number; length: number; pages: number};
 }
 export interface OperationContext extends Activity {
   goal?: OperationPlan;
@@ -123,5 +143,13 @@ export interface LocalProgram {
   plan?: OperationPlan;
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;
   writer?: Writer;
-  invoke: (action: Operation, signal: AbortSignal, ticket?: string) => Promise<Observation>;
+  invoke: (
+    action: Operation,
+    signal: AbortSignal,
+    ticket?: string,
+    snapshot?: string
+  ) => Promise<Observation | FirstPage>;
+  // Serve only the next page of the original result. Do not reissue
+  // the operation or fetch new data. Offsets count Unicode code points.
+  readPage?: (request: PageRequest, signal: AbortSignal) => Promise<(PageRequest & {data: string}) | undefined>;
 }

@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import {continuation, firstPage} from './pages.ts';
 import {collectReadings, positions} from './readings.ts';
 import {minimumFor, requirements, shortage, type Routes} from './plan.ts';
 import type {
@@ -54,6 +55,7 @@ const choice = z.union([
   }),
   z.strictObject({kind: z.literal('ready'), focus: focus.optional()}),
   z.strictObject({kind: z.literal('review'), focus}),
+  z.strictObject({kind: z.literal('more'), index: nonnegative.min(1).max(16), from: nonnegative.min(1).max(16000)}),
   z.strictObject({
     kind: z.literal('next'),
     plan: plan.optional(),
@@ -147,6 +149,13 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   };
   const events: OperationEvent[] = [];
   let goal: OperationPlan | undefined;
+  const pages = new Map<OperationEvent, NonNullable<ReturnType<typeof continuation>>>();
+  let pageCalls = 0,
+    pagedReads = 0;
+  function discardPages() {
+    for (const event of pages.keys()) delete event.more;
+    pages.clear();
+  }
   let revisions = 0;
   let openingFailure: OperationReceipt['openingFailure'];
   let review: ReadingPosition[] | undefined;
@@ -157,6 +166,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     shortfall?: Shortfall,
     decision?: OperationReceipt['decision']
   ): OperationResult => {
+    discardPages();
     const {unavailable} = collectReadings(events);
     return {
       receipt: {
@@ -168,6 +178,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(failedCheck ? {failedCheck} : {}),
         ...(Object.values(unavailable).some(n => n > 0) ? {unavailable: Object.freeze(unavailable)} : {}),
         ...(revisions ? {revisions} : {}),
+        ...(pageCalls ? {pageCalls, pagedReads} : {}),
         ...(reviewed.size ? {reviews: reviewed.size} : {}),
         requiredChanges: goal?.changes ?? 0,
         requiredReads: goal?.reads ?? 0
@@ -181,7 +192,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const max = scope.data;
   const allowed = new Map(catalog.data.map(t => [t.name, t.kind]));
   if (allowed.size !== catalog.data.length) return finish('invalid');
-  const {choose, invoke} = host;
+  const {choose, invoke, readPage} = host;
   const writer = host.writer && {...host.writer};
   let routes: Routes | undefined;
   if (writer?.readbacks !== undefined) {
@@ -250,17 +261,32 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (activity.calls >= max.calls || allowed.get(call.name) !== kind) throw Error('許可された操作条件を超えました。');
     activity.calls++;
     if (kind === 'change') activity.changes++;
-    let result: Observation = {ok: false};
+    const event: OperationEvent = {kind, call, result: {ok: false}};
     try {
-      const response = reply.safeParse(await invoke({...call}, signal, ticket));
-      if (response.success) result = response.data;
+      const snapshot = readPage && kind === 'read' && !checks.length ? randomUUID() : undefined;
+      const raw = snapshot
+        ? await invoke({...call}, signal, undefined, snapshot)
+        : await invoke({...call}, signal, ticket);
+      const response = reply.safeParse(raw);
+      if (response.success) event.result = response.data;
+      else if (snapshot) {
+        const start = firstPage.safeParse(raw);
+        if (start.success && start.data.page.snapshot === snapshot) {
+          const {page, ...value} = start.data;
+          event.result = value;
+          const next = continuation(event, page);
+          if (next) pages.set(event, next);
+          else event.result = {ok: false};
+        }
+      }
     } catch {
       // An operation may have taken effect despite a lost reply. Never repeat it.
     }
     signal.throwIfAborted();
+    const {result} = event;
     if (!result.ok) activity.failures++;
     else if (kind === 'change') activity.accepted++;
-    events.push({kind, call, result});
+    events.push(event);
     return result;
   }
   async function test(rule: Confirmation) {
@@ -282,6 +308,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (!probe || allowed.get(probe.name) !== 'read' || (routes && !routes.get(call.name)?.has(probe.name)))
       return 'denied';
     const rule = {...raw, read: probe};
+    discardPages();
     changes.add(key(call));
     checks.push(rule);
     const before = await test(rule);
@@ -356,6 +383,56 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       // Check only a newly declared plan against the actual host limits.
       if (step.plan) goal = step.plan;
       return finish('blocked', step.plan ? checkPlan(true) : undefined, step.decision);
+    }
+    if (step.kind === 'more') {
+      const event = events[step.index - 1];
+      const cursor = pages.get(event);
+      if (!goal || !readPage || !cursor || !event.more || event.more.from !== step.from) return finish('denied');
+      // A complete snapshot can fulfill only one information prerequisite.
+      // Reserve its entire tail and all outstanding checks before fetching.
+      const count = event.more.pages;
+      const rest = minimumFor(goal.changes, pending(), neededReads(event.call.name) + remaining('describe'), false);
+      const issue = shortage(
+        {calls: count + rest.calls, turns: Math.ceil(count / 3) + rest.turns, changes: pending()},
+        {
+          calls: max.calls - activity.calls,
+          turns: max.turns - activity.turns + 1,
+          changes: max.changes - activity.changes
+        }
+      );
+      if (issue) return finish('infeasible', issue);
+      for (let i = 0; i < Math.min(count, 3); i++) {
+        signal.throwIfAborted();
+        activity.calls++;
+        pageCalls++;
+        let ok = false;
+        try {
+          ok = cursor.accept(await readPage(cursor.request(), signal));
+        } catch {
+          // Never repeat a failed page, even if the host lost its reply.
+        }
+        signal.throwIfAborted();
+        if (!ok) {
+          activity.failures++;
+          pages.delete(event);
+          delete event.more;
+          break;
+        }
+        if (event.result.ok && !event.result.truncated) {
+          pages.delete(event);
+          if (event.result.data.trim()) {
+            used.add(event.call.name);
+            activity.reads++;
+            pagedReads++;
+          }
+        }
+      }
+      if (event.result.ok && event.result.data.trim())
+        review = [{index: step.index, offset: Array.from(event.result.data).length - 1}];
+      const after = checkPlan();
+      if (after) return finish('infeasible', after);
+      stagnant = 0;
+      continue;
     }
     if (step.kind === 'review') {
       if (!goal) return finish('invalid');
