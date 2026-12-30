@@ -337,3 +337,52 @@ for (const strategy of ['single', 'hierarchical']) {
     assert.doesNotMatch(JSON.stringify(runtime.read(id)), /以前の記録|HIDDEN_ARG|HIDDEN_FRAGMENT/);
   });
 }
+
+for (const strategy of ['single', 'hierarchical']) {
+  test(strategy + ' で長い日本語の別々のページを照合し、選択した箇所を最終回答に使えます', async t => {
+    const mission = '二つの記録にある新しい表示を順に教えてください。';
+    const pages = ['水色', '藤色'].map(
+      value => '記録🗂️'.repeat(1700) + '改訂後【' + value + '】' + '記録'.repeat(1800)
+    );
+    const {provider, chats} = await fakeProvider(undefined, replies);
+    const complete = provider.complete!.bind(provider);
+    provider.complete = async call => {
+      const response = await complete(call);
+      if (call.task !== 'T2' && call.task !== 'T4') return response;
+      // The mock can only copy the visible fields from the current request.
+      const values = Array.from((call.prompt ?? '').matchAll(/【([^】]+)】/gu), m => m[1]);
+      const body = values.length === 2 ? '【' + values.join('】【') + '】' : '不足';
+      const sections = [{heading: '表示', body}];
+      return {
+        ...response,
+        text: JSON.stringify(call.task === 'T2' ? {sections} : {title, summary, lead: 'answer', sections})
+      };
+    };
+    const r = new Runtime({dir: ':memory:', provider});
+    t.after(() => r.close());
+    const id = r.startLocal(
+      {mission, strategy, languageRoles: true, agentTools: true, budget: 1500000},
+      {
+        mission,
+        discloseReads: true,
+        open: () => ({
+          tools: [{name: 'read', kind: 'read'}],
+          limits: {calls: 2, turns: 2, changes: 0},
+          plan: {reads: 2, changes: 0, required: ['read']},
+          choose: async ({turns}) =>
+            turns === 1
+              ? {kind: 'next', actions: pages.map((_, i) => ({name: 'read', argumentsJson: JSON.stringify({i})}))}
+              : {kind: 'ready', focus: pages.map((_, i) => ({index: i + 1, find: '改訂後', from: 0}))},
+          invoke: async ({argumentsJson}) => ({ok: true, truncated: false, data: pages[JSON.parse(argumentsJson).i]})
+        })
+      }
+    );
+    const state = await r.wait(id);
+    assert.equal(state.status, 'completed');
+    assert.equal(state.localOperations?.receipt?.calls, 2);
+    const answer = JSON.parse(r.textFiles(id, state.rev, state.iteration)['answer.json']);
+    assert.equal(answer.finalAnswer, '【水色】【藤色】');
+    assert.ok(chats.filter(c => c.prompt.includes('改訂後')).every(c => c.task === 'T2'));
+    assert.doesNotMatch(JSON.stringify(r.read(id)), /改訂後|記録🗂️/);
+  });
+}

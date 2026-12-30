@@ -165,6 +165,7 @@ function readingRows(question: ActionQuestion) {
     data?: string;
     truncated: boolean;
     omitted: boolean;
+    window?: 'not_found' | 'no_room' | {start: number; end: number; data: string; excerpt: boolean};
   }[];
 }
 
@@ -325,5 +326,142 @@ test('権限がない場合と読取専用の固定計画は判断時にも明�
     await run();
     assert.equal(state.calls, 0);
     assert.equal(JSON.parse(questions[0].prompt.split('\n').at(-1)!).canWrite, false);
+  }
+});
+
+function focusOn(index: number, find = '', from = 0) {
+  return {index, find, from};
+}
+const review = {...finish, outcome: 'review', focus: [focusOn(1, '開示欄')]};
+const beginReading = {...start, plan: readOnly};
+
+test('入力にない複数の箇所を操作の再送なしで再表示し、原文で確認できた位置だけを渡します', async () => {
+  const actions = [1, 2, 3].map(id => ({...read, argumentsJson: JSON.stringify({id})}));
+  const pages = actions.map((_, i) => '開示欄(旧)' + '📎記録\u0001'.repeat(1450) + '開示欄' + i + '追記'.repeat(120));
+  const focus = [focusOn(1, '開示欄', 1), focusOn(2, '開示欄1'), focusOn(3, '', 5810)];
+  const {host, questions, run} = testHost([
+    {...beginReading, actions, plan: {...readOnly, reads: 3}},
+    {...review, focus},
+    {...finish, focus}
+  ]);
+  host.limits = {calls: 3, turns: 3, changes: 0};
+  let index = 0;
+  host.invoke = async () => ({ok: true, truncated: false, data: pages[index++]});
+  const {receipt, events} = await run();
+  assert.equal(receipt.outcome, 'observed');
+  assert.deepEqual([receipt.turns, receipt.calls, receipt.reads, receipt.reviews], [3, 3, 3, 1]);
+  assert.ok(readingRows(questions[1]).every(r => r.omitted && !r.truncated));
+  assert.equal(questions[1].format.json_schema.schema.required.includes('focus'), true);
+  for (const [i, row] of readingRows(questions[2]).entries()) {
+    assert.equal(row.omitted, true);
+    assert.equal(row.argumentsJson, actions[i].argumentsJson);
+    assert.equal(row.data, undefined);
+    const part = row.window;
+    assert.ok(part && typeof part === 'object' && part.excerpt);
+    assert.equal(part.data, Array.from(pages[i]).slice(part.start, part.end).join(''));
+    assert.ok(part.data.includes('開示欄' + i));
+    assert.ok(part.data.isWellFormed());
+    assert.ok(part.start <= events[i].focus! && events[i].focus! < part.end);
+  }
+  assert.doesNotMatch(JSON.stringify(receipt), /開示欄|記録|find/);
+});
+
+test('取得時に切れた部分は手がかりに限り、見つからない値を捏造せず別の完全な読取で補います', async () => {
+  const narrow = {...read, argumentsJson: '{"id":5}'};
+  const miss = {...review, focus: [focusOn(1, 'PRIVATE_MISSING')]};
+  const {host, run, questions} = testHost([
+    beginReading,
+    miss,
+    review,
+    {...start, plan: undefined, actions: [narrow]},
+    {...finish, focus: [focusOn(2)]}
+  ]);
+  host.limits = {calls: 2, turns: 5, changes: 0};
+  host.invoke = async a =>
+    a.argumentsJson === read.argumentsJson
+      ? {ok: true, truncated: true, data: '明細'.repeat(3100) + '開示欄 5'}
+      : {ok: true, truncated: false, data: '明細 5 完全'};
+  const {receipt, events} = await run();
+  assert.equal(receipt.outcome, 'observed');
+  assert.deepEqual([receipt.calls, receipt.reads, receipt.reviews], [2, 1, 2]);
+  assert.equal(readingRows(questions[2])[0].window, 'not_found');
+  assert.doesNotMatch(JSON.stringify({questions, events, receipt}), /PRIVATE_MISSING/);
+  const [row] = readingRows(questions[3]);
+  assert.equal(row.truncated, true);
+  assert.ok(row.window && typeof row.window === 'object' && row.window.data.includes('開示欄'));
+  assert.equal(JSON.parse(questions[3].prompt.split('\n').at(-1)!).status.pendingReads, 1);
+  assert.equal(events[0].focus, undefined);
+});
+
+test('再表示で権限や実績を増やさず、最後の判断と未実行の変更に必要な枠を守ります', async () => {
+  for (const extra of [
+    {...review, actions: [change]},
+    {...review, inspection: [inspection]},
+    {...review, extension: [{reads: 1, required: []}]},
+    {...review, focus: []},
+    {...review, focus: [focusOn(1), focusOn(1)]},
+    {...review, focus: [focusOn(2)]},
+    {...review, focus: [focusOn(1, '', -1)]},
+    {...act, focus: [focusOn(1)]}
+  ]) {
+    const {run, state} = testHost([start, extra, act, finish]);
+    assert.ok(['invalid', 'blocked'].includes((await run()).receipt.outcome));
+    assert.equal(state.calls, 1);
+    assert.equal(state.active, false);
+  }
+  const {run, host, state} = testHost([start, review, act, finish]);
+  host.limits.turns = 3;
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'infeasible');
+  assert.deepEqual(receipt.shortfall, {kind: 'turns', required: 2, available: 1});
+  assert.equal(state.calls, 1);
+  const stalled = testHost([beginReading, review, review, finish]);
+  assert.equal((await stalled.run()).receipt.outcome, 'stalled');
+  assert.equal(stalled.state.calls, 1);
+});
+
+test('途中切れ、変更の受付、存在しない箇所を回答の根拠として選べません', async () => {
+  for (const situation of ['truncated', 'ack', 'missing']) {
+    const focus = [focusOn(situation === 'ack' ? 3 : 1, situation === 'missing' ? 'unknown' : '')];
+    const {host, run} = testHost([start, act, {...finish, focus}]);
+    if (situation === 'truncated') {
+      const invoke = host.invoke;
+      let count = 0;
+      host.invoke = async (...args) =>
+        ++count === 1 ? {ok: true, truncated: true, data: 'fragment'} : invoke(...args);
+      // A separate complete read fulfills the plan; the partial one is still ineligible.
+      const select = host.select;
+      host.select = async (...args) => {
+        const next = JSON.parse((await select(...args))!);
+        if (next.plan) next.actions.push({...read, argumentsJson: '{"id":5}'});
+        return JSON.stringify(next);
+      };
+    }
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'incomplete');
+    assert.equal(receipt.confirmed, 1);
+  }
+});
+
+test('再表示で引数が大きすぎれば対象と抜粋を切り離さず、短い結果の内容は保持します', async () => {
+  const long = {...read, argumentsJson: JSON.stringify({id: '長'.repeat(2200)})};
+  const actions = [long, read, {...read, argumentsJson: '{"id":9}'}];
+  const focus = actions.map((_, i) => focusOn(i + 1));
+  const {host, run, questions} = testHost([{...beginReading, actions}, {...review, focus}, finish]);
+  host.invoke = async a => ({
+    ok: true,
+    truncated: false,
+    data: a.argumentsJson === long.argumentsJson ? 'NO_RESULT_ALONE' : a.argumentsJson
+  });
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'observed');
+  const [one, ...others] = readingRows(questions[2]);
+  assert.equal(one.window, 'no_room');
+  assert.equal(one.omitted, true);
+  assert.doesNotMatch(questions[2].prompt, /NO_RESULT_ALONE/);
+  for (const row of others) {
+    assert.equal(row.omitted, false);
+    assert.ok(row.window && typeof row.window === 'object' && !row.window.excerpt);
+    assert.equal(row.window.data, row.argumentsJson);
   }
 });
