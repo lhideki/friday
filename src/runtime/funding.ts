@@ -269,6 +269,10 @@ export function fundBatch(
       );
     }
   }
+  // Once every affordable reassignment has failed, independently quote
+  // the pending report as well. Do not tighten the dispatch condition.
+  if (result.audit.decision === 'adjust' && result.audit.buffer < officerReserve(s))
+    result.audit = auditEstimate(s, result.manager, ready, officerReserve(s));
   s.watching = result.audit.decision === 'watch';
   if (['adjust', 'invalid'].includes(result.audit.decision)) {
     const invalid = result.audit.decision === 'invalid';

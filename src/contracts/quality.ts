@@ -98,7 +98,26 @@ export interface ReviewInput {
   enhancement?: string;
 }
 
+// Evidence for an Owner decision only. No token, control action or change
+// to the current run's authorization accompanies this recommendation.
+export interface ResourceProposal {
+  role: 'Manager';
+  reason: 'repair' | 'dispatch' | 'time';
+  budget: number;
+  spent: number;
+  seconds: number;
+  elapsedMs: number;
+  completed: number;
+  jobs: number;
+  work: number;
+  oversight: number;
+  extraBudget: number;
+  extraSeconds: number;
+  text: string;
+}
+
 export interface Advice {
+  resources?: ResourceProposal;
   phase: 'verification' | 'format' | 'execution' | 'dispatch';
   decision: string;
   stop?: string;

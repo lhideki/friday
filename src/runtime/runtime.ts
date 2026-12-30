@@ -1,3 +1,4 @@
+import {reviewResources, timeReview} from './resources.ts';
 import {consultRouter} from '../agents/router.ts';
 import {officerPending} from '../agents/officers.ts';
 import {randomUUID} from 'node:crypto';
@@ -6,6 +7,7 @@ import {observe} from '../agents/observer.ts';
 import type {
   Artifacts,
   Attachment,
+  BudgetAudit,
   EventDetail,
   Instruction,
   MissionInput,
@@ -422,8 +424,15 @@ export class Runtime {
     });
   }
 
-  advise(s: Run, input: ReviewInput) {
+  advise(s: Run, input: ReviewInput, audit?: BudgetAudit) {
     const advice = observe(s, input);
+    if (audit) {
+      const request = reviewResources(s, advice, audit);
+      if (request) {
+        advice.resources = request;
+        advice.text += ' · ' + request.text;
+      }
+    }
     if (advice.progress) {
       // A transient schema failure must not erase the best verified version.
       if (s.repairProgress?.rev !== s.rev) s.repairProgress = {rev: s.rev};
@@ -504,9 +513,14 @@ export class Runtime {
     releaseUnsent(s);
     if (!s.plan.catalog.live) s.reserved = 0;
     if (this.retainVerified(s, '追加の改善中に時間上限に達しました。')) return;
-    this.advise(s, {phase: 'execution', stop: 'time'});
+    const review = timeReview(this, s);
+    const advice = this.advise(
+      s,
+      {phase: 'execution', stop: 'time', work: review?.work, buffer: review?.audit.buffer},
+      review?.audit
+    );
     s.status = 'limit';
-    this.record(s, 'limit', reason);
+    this.record(s, 'limit', advice.resources ? reason + ' · ' + advice.resources.text : reason);
   }
   // Additional programs stay within the original task's tool permissions.
   // The manager quotes the entire remaining path. The observer protects the
