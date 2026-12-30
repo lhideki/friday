@@ -85,7 +85,8 @@ const researchReply = z.union([reply, readFailure]);
 
 export interface OperationResult {
   receipt: OperationReceipt;
-  // Local only. A caller must not put this in the event journal.
+  // Local only. A caller must not put these in the event journal.
+  referenceTime?: string;
   events: OperationEvent[];
 }
 export function fulfilled({outcome}: OperationReceipt) {
@@ -109,6 +110,14 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     failures: 0
   };
   const events: OperationEvent[] = [];
+  const requestedTime = host.referenceTime;
+  const referenceTime =
+    typeof requestedTime === 'string' &&
+    requestedTime.length === 24 &&
+    Number.isFinite(Date.parse(requestedTime)) &&
+    new Date(requestedTime).toISOString() === requestedTime
+      ? requestedTime
+      : undefined;
   let goal: OperationPlan | undefined;
   const pages = new Map<OperationEvent, NonNullable<ReturnType<typeof continuation>>>();
   let pageCalls = 0,
@@ -175,9 +184,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         requiredChanges: goal?.changes ?? 0,
         requiredReads: goal?.reads ?? 0
       },
+      ...(referenceTime ? {referenceTime} : {}),
       events
     };
   };
+  if (requestedTime !== undefined && !referenceTime) return finish('invalid');
   const scope = limits.safeParse(host.limits),
     catalog = tools.safeParse(host.tools);
   if (!scope.success || !catalog.success) return finish('invalid');
@@ -520,6 +531,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       : await choose(
           {
             ...activity,
+            ...(referenceTime ? {referenceTime} : {}),
             ...(review ? {review: structuredClone(review)} : {}),
             ...(openingFailure ? {openingFailure} : {}),
             ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),

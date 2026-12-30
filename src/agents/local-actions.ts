@@ -613,6 +613,7 @@ export function localActions(host: LocalActions): LocalProgram {
   return {
     tools,
     limits: {...limits},
+    referenceTime: host.referenceTime,
     plan: fixed,
     invoke: host.invoke.bind(host),
     autoPage: host.autoPage,
@@ -695,6 +696,9 @@ export function localActions(host: LocalActions): LocalProgram {
         (!routes || routes.some(r => r.reads.length > 0));
       const prompt =
         (compact ? openingGuide : final ? closingGuide : readOnly ? researchGuide : guide) +
+        (status.referenceTime
+          ? 'status.referenceTime は依頼の相対日時を解釈する環境の基準時刻 (UTC) です。依頼の時差を照合し、各記録の時点や操作の証明と区別します。'
+          : '') +
         (explicit ? sourceGuide : '') +
         (explicit && !final ? retainGuide : '') +
         (aligned

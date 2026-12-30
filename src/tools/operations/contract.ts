@@ -122,6 +122,8 @@ export interface OperationEvent {
   more?: {from: number; length: number; pages: number; shortfall?: Shortfall};
 }
 export interface OperationContext extends Activity {
+  // Fixed UTC reference for interpreting the request, never a deadline.
+  referenceTime?: string;
   goal?: OperationPlan;
   openingFailure?: OpeningFailure;
   review?: ReadingPosition[];
@@ -172,6 +174,9 @@ export interface Writer {
   lookup: (ticket: string) => OperationProof | undefined;
 }
 export interface LocalProgram {
+  // Optional trusted environment reference. Canonical UTC with milliseconds.
+  // This does not attest to freshness, authorization or a journal event.
+  referenceTime?: string;
   tools: ReadonlyArray<{name: string; kind: ToolKind}>;
   limits: {calls: number; changes: number; turns: number};
   // A fixed plan or the first choice declares the lower bounds. Neither
