@@ -108,7 +108,8 @@ export function explainOperations(receipt?: OperationReceipt): string {
     );
   if (failedCheck)
     parts.push(
-      {before: '変更前の確認', after: '変更後の確認', final: '最後の再照合'}[failedCheck] + 'で停止しました。'
+      {prepare: '変更案の事前照合', before: '変更前の確認', after: '変更後の確認', final: '最後の再照合'}[failedCheck] +
+        'で停止しました。'
     );
   if (shortfall) parts.push(shortageText(shortfall));
   else if (!decision) parts.push(labels[receipt.outcome]);
