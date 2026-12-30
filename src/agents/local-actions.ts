@@ -100,7 +100,7 @@ function observations(events: OperationEvent[], review: ReadingPosition[] = []) 
     name: call.name,
     ok: result.ok,
     truncated: result.ok && result.truncated,
-    length: result.ok ? Array.from(result.data).length : undefined,
+    length: undefined as number | undefined,
     window: undefined as ReturnType<typeof excerpt> | 'not_found' | 'no_room' | undefined,
     argumentsJson: undefined as string | undefined,
     data: undefined as string | undefined,
@@ -121,11 +121,13 @@ function observations(events: OperationEvent[], review: ReadingPosition[] = []) 
     row.argumentsJson = call.argumentsJson;
     const chars = Array.from(result.data);
     const length = chars.length;
+    row.omitted = false; // Reserve the longer serialized boolean.
     row.window = {start: length, end: length, length, excerpt: false, data: ''};
     const part = excerpt(chars, offset, share - (before - remaining()));
     if (!part.data) {
       row.argumentsJson = undefined;
       row.window = 'no_room';
+      row.omitted = true;
     } else {
       row.window = part;
       row.omitted = part.excerpt;
@@ -163,6 +165,15 @@ function observations(events: OperationEvent[], review: ReadingPosition[] = []) 
       row.argumentsJson = undefined;
       row.omitted = true;
     }
+  }
+  // Size hints help locate the end of a long read, but must not displace
+  // a complete observation or the arguments needed to identify it.
+  for (const i of newest) {
+    const row = rows[i];
+    const {result} = events[i];
+    if (!row.omitted || row.kind !== 'read' || !result.ok || typeof row.window === 'object') continue;
+    row.length = Array.from(result.data).length;
+    if (remaining() < 0) row.length = undefined;
   }
   return rows;
 }
