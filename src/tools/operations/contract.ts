@@ -74,7 +74,17 @@ export interface Activity {
   limited: number;
   failures: number;
 }
+export interface CallDemand {
+  information: number;
+  changes: number;
+  stateChecks: number;
+  rechecks: number;
+  preparation: number;
+  pages: number;
+}
 export interface OperationReceipt extends Activity {
+  // Remaining requirements at the stop, never counts of completed actions.
+  demand?: CallDemand & {hostLimit: number; sessionLimit: number};
   outcome: Outcome;
   shortfall?: Shortfall;
   decision?: DecisionFailure;

@@ -64,6 +64,7 @@ test('両編成で模擬操作の枠不足と実行者不一致を区別し、�
     assert.equal(short.value, short.initial);
     assert.match(short.explanation, /操作枠.*必要 3.*残り 2/);
     assert.match(short.explanation, /変更の試行 0/);
+    assert.match(short.explanation, /変更 1、事前照合 0、前後検査 2.*ホスト設定 2、実行機能の上限 16/);
     const outside = await run('--external');
     assert.match(outside.explanation, /実行者.*変更の試行 1.*照合済み 0.*再送/);
     for (const calls of ['0', '2.5', '4', '-2', ' 2', '1e0']) await assert.rejects(run('--calls=' + calls));

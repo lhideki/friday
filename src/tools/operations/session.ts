@@ -12,9 +12,10 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {continuation, firstPage} from './pages.ts';
 import {collectReadings, positions} from './readings.ts';
-import {minimumFor, requirements, shortage, type Routes} from './plan.ts';
+import {demandFor, sessionLimits, minimumFor, requirements, shortage, type Routes} from './plan.ts';
 import type {
   Activity,
+  CallDemand,
   Choice,
   Confirmation,
   LocalProgram,
@@ -32,9 +33,9 @@ import type {
 
 const nonnegative = z.number().int().nonnegative();
 const limits = z.strictObject({
-  calls: nonnegative.min(1).max(16),
-  changes: nonnegative.max(6),
-  turns: nonnegative.min(1).max(8)
+  calls: nonnegative.min(1).max(sessionLimits.calls),
+  changes: nonnegative.max(sessionLimits.changes),
+  turns: nonnegative.min(1).max(sessionLimits.turns)
 });
 const tools = z
   .array(z.strictObject({name, kind: z.enum(['read', 'change', 'describe'])}))
@@ -120,15 +121,26 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const finish = (
     outcome: Outcome,
     shortfall?: Shortfall,
-    decision?: OperationReceipt['decision']
+    decision?: OperationReceipt['decision'],
+    requested?: CallDemand
   ): OperationResult => {
     discardPages();
     const {unavailable} = collectReadings(events);
+    const demand =
+      shortfall?.kind === 'calls' && goal
+        ? {
+            ...(requested ??
+              demandFor(goal.changes, pending(), neededReads() + remaining('describe'), checkedAt === activity.calls)),
+            hostLimit: max.calls,
+            sessionLimit: sessionLimits.calls
+          }
+        : undefined;
     return {
       receipt: {
         ...activity,
         outcome,
         ...(shortfall ? {shortfall: Object.freeze(shortfall)} : {}),
+        ...(demand ? {demand: Object.freeze(demand)} : {}),
         ...(decision ? {decision} : {}),
         ...(openingFailure ? {openingFailure} : {}),
         ...(failedCheck ? {failedCheck} : {}),
@@ -303,7 +315,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     }
     const required = minimum().calls + probes.size;
     const available = max.calls - activity.calls;
-    if (required > available) return finish('infeasible', {kind: 'calls', required, available});
+    if (required > available)
+      return finish('infeasible', {kind: 'calls', required, available}, undefined, {
+        ...demandFor(goal!.changes, pending(), 0, false),
+        preparation: probes.size
+      });
     for (const [id, rule] of probes) {
       preparationReads++;
       known.set(id, await perform(rule.read, 'read'));
@@ -398,7 +414,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           changes: max.changes - activity.changes
         }
       );
-      if (issue) return finish('infeasible', issue);
+      if (issue)
+        return finish('infeasible', issue, undefined, {
+          ...demandFor(goal.changes, pending(), neededReads(event.call.name) + remaining('describe'), false),
+          pages: count
+        });
       for (let i = 0; i < Math.min(count, 3); i++) {
         signal.throwIfAborted();
         activity.calls++;
@@ -499,6 +519,18 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const batch = step.actions.map(normalize);
     if (batch.some(x => !x || !allowed.has(x.name))) return finish('denied');
     if (batch.length > 1 && batch.some(x => x && allowed.get(x.name) === 'change')) return finish('denied');
+    if (step.plan && !batch.some(x => x && allowed.get(x.name) === 'change')) {
+      // The opening can be shorter than a full batch. Count only the
+      // information this actual choice could supply, even if all calls work.
+      const candidates = batch.filter((x): x is Operation => !!x);
+      const names = new Set(candidates.map(x => x.name));
+      const reads = new Set(candidates.filter(x => allowed.get(x.name) === 'read').map(key));
+      const left = (kind: ToolKind) => missing().filter(id => allowed.get(id) === kind && !names.has(id)).length;
+      const information = Math.max(goal.reads - reads.size, left('read')) + left('describe');
+      const required = 1 + minimumFor(goal.changes, pending(), information, false).turns;
+      const available = max.turns - activity.turns + 1;
+      if (required > available) return finish('infeasible', {kind: 'turns', required, available});
+    }
     for (const request of batch) {
       if (!request) return finish('invalid');
       const kind = allowed.get(request.name)!;

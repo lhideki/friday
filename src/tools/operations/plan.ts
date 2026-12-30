@@ -1,5 +1,6 @@
-import type {LocalProgram, OperationPlan, Shortfall, ToolKind, Writer} from './contract.ts';
+import type {CallDemand, LocalProgram, OperationPlan, Shortfall, ToolKind, Writer} from './contract.ts';
 
+export const sessionLimits = Object.freeze({calls: 16, changes: 6, turns: 8});
 type Limits = LocalProgram['limits'];
 export type Routes = ReadonlyMap<string, ReadonlySet<string>>;
 
@@ -30,11 +31,38 @@ export function requirements(
   return undefined;
 }
 
-export function minimumFor(changes: number, pending: number, information: number, latestChecked: boolean) {
+export function demandFor(changes: number, pending: number, information: number, latestChecked: boolean): CallDemand {
   // Each write requires a before/after inspection. Recheck all earlier
   // targets; if a later observation intervened, also recheck the last.
   const finalReads = Math.max(0, changes - Number(pending > 0 || (latestChecked && !information)));
-  return {calls: information + pending * 3 + finalReads, turns: Math.ceil(information / 3) + pending + 1};
+  return {information, changes: pending, stateChecks: 2 * pending, rechecks: finalReads, preparation: 0, pages: 0};
+}
+
+export function minimumFor(changes: number, pending: number, information: number, latestChecked: boolean) {
+  const demand = demandFor(changes, pending, information, latestChecked);
+  return {
+    calls: Object.values(demand).reduce((sum, count) => sum + count, 0),
+    turns: Math.ceil(information / 3) + pending + 1
+  };
+}
+
+// Upper bounds for the compact opening. One first read (or a plan),
+// subsequent batches of at most three, one decision per proposal and a
+// final decision. Unknown arguments may require extra preparation later.
+export function openingCapacity(calls: number, turns: number, changes: number, prepare: boolean) {
+  const capacity = [];
+  for (let n = 0; n <= Math.min(changes, sessionLimits.changes); n++) {
+    const cost = minimumFor(n, n, 0, false).calls;
+    const more = turns - n - 2;
+    const free = Math.min(calls - cost, 1 + 3 * more);
+    capacity.push({
+      changes: n,
+      protectedCalls: cost,
+      extraChecks: prepare ? Math.max(0, n - 1) : 0,
+      maxInformation: more < 0 || free < (n === 0 ? 1 : 0) ? null : free
+    });
+  }
+  return capacity;
 }
 
 export function shortage(needed: Limits, remaining: Limits): Shortfall | undefined {

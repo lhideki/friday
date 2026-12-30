@@ -111,8 +111,16 @@ export function explainOperations(receipt?: OperationReceipt): string {
       {prepare: '変更案の事前照合', before: '変更前の確認', after: '変更後の確認', final: '最後の再照合'}[failedCheck] +
         'で停止しました。'
     );
-  if (shortfall) parts.push(shortageText(shortfall));
-  else if (!decision) parts.push(labels[receipt.outcome]);
+  if (shortfall) {
+    parts.push(shortageText(shortfall));
+    if (shortfall.kind === 'calls' && receipt.demand) {
+      const d = receipt.demand;
+      parts.push(
+        `残りの情報取得・説明 ${d.information}、追加ページ ${d.pages}、変更 ${d.changes}、事前照合 ${d.preparation}、前後検査 ${d.stateChecks}、最終再照合 ${d.rechecks}。`,
+        `ホスト設定 ${d.hostLimit}、実行機能の上限 ${d.sessionLimit}。`
+      );
+    }
+  } else if (!decision) parts.push(labels[receipt.outcome]);
   if (unavailable)
     parts.push(`読取の途中切れ ${unavailable.truncated}、空 ${unavailable.empty}、失敗 ${unavailable.failed}。`);
   parts.push(`変更の試行 ${changes}、照合済み ${confirmed}、変更不要 ${already}。`);

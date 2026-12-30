@@ -263,3 +263,21 @@ test('長い日本語の原文を同じ引数で複数ページ取得し、入�
   assert.doesNotMatch(packet, /argumentsJson/);
   assert.ok(views.length >= 3);
 });
+
+test('続きが枠に収まらないとき、追加ページを新しい情報取得と二重に数えません', async () => {
+  const {host, run} = fixture([next(read), more(3)]);
+  host.limits.calls = 2;
+  const {receipt} = await run();
+  assert.deepEqual(receipt.shortfall, {kind: 'calls', required: 2, available: 1});
+  assert.deepEqual(receipt.demand, {
+    hostLimit: 2,
+    sessionLimit: 16,
+    information: 0,
+    changes: 0,
+    stateChecks: 0,
+    rechecks: 0,
+    preparation: 0,
+    pages: 2
+  });
+  assert.equal(receipt.calls, 1);
+});
