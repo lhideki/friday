@@ -483,10 +483,17 @@ test('キーだけで候補を取得し、命題だけで管制画面から担�
   assert.equal(noConfirm.status, 400);
   assert.equal(calls.length, 0);
   await page.click('#start');
+  // The run itself verifies the app twice in separate browsers. Wait for
+  // that work before timing the display of the completed result.
+  const launch = page.waitForResponse(res => res.url() === base + '/api/runs' && res.request().method() === 'POST');
   await page.click('#confirmRun');
-  await page.locator('#result a').first().waitFor();
+  const accepted = await launch;
+  assert.equal(accepted.status(), 201);
+  const {id} = await accepted.json();
   assert.equal(r.list().length, 1);
-  const state = r.state(r.list()[0].id);
+  assert.equal(r.list()[0].id, id);
+  const state = await r.wait(id);
+  await page.locator('#result a').first().waitFor();
   assert.equal(state.plan.config.budgetMode, 'auto');
   assert.equal(state.plan.config.budget, Math.round(Number(await page.locator('#budget').inputValue()) * 1e6));
   const started = r.read(state.id).events.filter(e => e.type === 'start');
