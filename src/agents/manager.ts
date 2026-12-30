@@ -9,6 +9,7 @@ import type {
   Task,
   WorkEstimate
 } from '../contracts/index.ts';
+import {readyBatch} from '../fleet/scaling.ts';
 import {limitOutputEffort} from '../models/agent-models.ts';
 import {requestsFor} from '../models/request.ts';
 import {assignModels} from '../models/selection.ts';
@@ -73,6 +74,39 @@ export function estimateWork(
     expected: work.reduce((sum, item) => sum + item.expected, 0),
     ceiling: work.reduce((sum, item) => sum + item.ceiling, 0)
   };
+}
+
+// Compare one actual dispatch at a time with the approved budget. In-flight
+// jobs keep their full reservations. Model future settlements at expected
+// cost and price every later batch at its ceiling when it becomes ready.
+// This forecast cannot authorize work, remove a check or release a hold.
+export function fundingOutlook(s: Run, estimate: WorkEstimate, ready: Task[], buffer: number) {
+  const queue = new Map(estimate.work.map(item => [item.task, item]));
+  const stage = {...s, done: [...s.done, ...(s.running ?? [])], running: [], dispatch: undefined};
+  const quote = s.plan.budgetEstimate;
+  const retry = s.iteration === 1 && !s.feedback.length && s.plan.config.iterations !== 1 ? (quote?.retry ?? 0) : 0;
+  // Reserve any oversight that has not already been charged. Calculate
+  // the initial cost once, then replace just the active wave by its cap.
+  const expected = s.cost + s.reserved + buffer + estimate.expected;
+  let peak = expected,
+    batches = 0,
+    batch = ready;
+  while (queue.size) {
+    if (!batch.length) return;
+    let amount = expected;
+    for (const task of batch) {
+      const item = queue.get(task.id);
+      if (!item) return;
+      amount += Math.max(0, item.ceiling - item.expected);
+      queue.delete(task.id);
+      stage.done.push(task.id);
+    }
+    batches++;
+    peak = Math.max(peak, amount);
+    if (queue.size) batch = readyBatch(stage);
+  }
+  if (batches && Number.isSafeInteger(peak + retry) && retry >= 0) return {peak, retry, batches};
+  return;
 }
 
 // Never change a pinned model, a comparison condition or a search contract.

@@ -1,5 +1,5 @@
 import {auditEstimate} from '../agents/audit.ts';
-import {cheaperAssignments, compactManager, estimateWork} from '../agents/manager.ts';
+import {cheaperAssignments, compactManager, estimateWork, fundingOutlook} from '../agents/manager.ts';
 import {officerReserve} from '../agents/officers.ts';
 import type {Attachment, BudgetAudit, Intervention, Run, Task, WorkEstimate} from '../contracts/index.ts';
 import {idleTask} from '../fleet/dispatch.ts';
@@ -167,17 +167,21 @@ export function fundBatch(
   // Charges for active jobs are already reserved. Let them settle before
   // considering a downgrade or a stop that may turn out to be unnecessary.
   if (s.reserved && s.running?.length && result.audit.decision === 'adjust') return {...result, wait: true, ready: []};
+  // A peak over the sum of every ceiling is a warning. Preserve a
+  // feasible first pass and its recovery allowance until real charges
+  // require a new quote. Never override an actual funding shortfall.
+  const outlook = () => {
+    if (result.audit.decision !== 'watch') return;
+    const forecast = fundingOutlook(s, result.manager, ready, officerReserve(s));
+    if (forecast && forecast.peak + forecast.retry <= result.audit.budget) return forecast;
+    return;
+  };
   if (['adjust', 'watch'].includes(result.audit.decision)) {
-    const before = result.audit;
-    const changes = cheaperAssignments(
-      s,
-      result.manager,
-      attachments,
-      spec,
-      runtime.observations.history(s.plan.catalog)
-    );
+    const changes = outlook()
+      ? []
+      : cheaperAssignments(s, result.manager, attachments, spec, runtime.observations.history(s.plan.catalog));
     for (const {previous, task, saving} of changes) {
-      if (result.audit.decision === 'approve') break;
+      if (result.audit.decision === 'approve' || outlook()) break;
       const current = s.plan.tasks.find(t => t.id === task.id);
       if (!current) throw Error('見積もりに対応する作業が見つかりません。');
       const previousEffort = current.effort;
@@ -244,15 +248,26 @@ export function fundBatch(
         );
       }
     }
-    if (before === result.audit && before.decision === 'watch' && !s.watching)
+    if (result.audit.decision === 'watch' && !s.watching) {
+      const plan = outlook();
       intervene(
         runtime,
         s,
         'watch',
-        before,
+        result.audit,
         null,
-        '全作業の予約額は最大 ' + usd(before.peak) + ' です。追加の委譲を抑え、精算のたびに予算を確認します。'
+        plan
+          ? '各回の予約と残作業を含む見込みは最大 ' +
+              usd(plan.peak) +
+              '、修正の予備費は ' +
+              usd(plan.retry) +
+              ' です。担当を維持し、精算後に再計算します。'
+          : '全作業の予約額は最大 ' +
+              usd(result.audit.peak) +
+              ' です。追加の委譲を抑え、精算のたびに予算を確認します。',
+        plan ? {outlook: plan} : {}
       );
+    }
   }
   s.watching = result.audit.decision === 'watch';
   if (['adjust', 'invalid'].includes(result.audit.decision)) {
