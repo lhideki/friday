@@ -234,3 +234,22 @@ test('3件以上の提案を無進捗とみなさず、必要な追加照合を�
     }
   }
 });
+
+test('追加照合の予約は既に実行した検査や通常の変更枠と区別します', async () => {
+  const {run, host, order} = example();
+  host.limits.calls = 7;
+  const {receipt} = await run();
+  assert.deepEqual(receipt.demand, {
+    hostLimit: 7,
+    sessionLimit: 16,
+    information: 0,
+    changes: 2,
+    stateChecks: 4,
+    rechecks: 1,
+    preparation: 1,
+    pages: 0
+  });
+  assert.equal(receipt.preparationReads, 0);
+  assert.deepEqual(order, []);
+  assert.match(explainOperations(receipt), /事前照合 1、前後検査 4、最終再照合 1.*ホスト設定 7、実行機能の上限 16/);
+});

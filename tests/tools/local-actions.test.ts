@@ -657,3 +657,80 @@ test('精算未確定の例外や中止では新たな判断を求めません',
     assert.equal(state.calls, 0);
   }
 });
+
+test('初回は最終判断と検査を確保してから、残りの情報取得枠を変更数別に示します', async () => {
+  const {host, run, questions} = testHost(['{', onlyRead, finish]);
+  host.opening = 'compact';
+  host.limits = {calls: 16, changes: 6, turns: 5};
+  host.writer!.preflight = 'all';
+  host.writer!.inspection = 'existing-fields';
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'observed');
+  const [a, b, c] = questions.map(q => JSON.parse(q.prompt.split('\n').at(-1)!));
+  assert.deepEqual(a.capacity[0], {changes: 0, protectedCalls: 0, extraChecks: 0, maxInformation: 10});
+  assert.deepEqual(a.capacity[2], {changes: 2, protectedCalls: 7, extraChecks: 1, maxInformation: 4});
+  assert.equal(a.capacity[3].maxInformation, 1);
+  assert.equal(a.capacity[4].maxInformation, null);
+  assert.equal(a.capacity[5].protectedCalls, 19);
+  assert.equal(a.capacity[5].maxInformation, null);
+  assert.equal(b.capacity[2].maxInformation, 1);
+  assert.equal(b.capacity[3].maxInformation, null);
+  assert.equal(c.capacity, undefined);
+  assert.match(questions[0].prompt, /既存の対象/);
+  assert.doesNotMatch(questions[2].prompt, /既存の対象/);
+});
+
+test('初回の情報取得が少ないとき、残りの判断で必須分が揃わなければ送信しません', async () => {
+  for (const first of [read, {name: 'details', argumentsJson: '{}'}]) {
+    const {host, state, run} = testHost([
+      {...onlyRead, actions: [first], plan: {...onlyRead.plan, reads: first === read ? 2 : 1}},
+      finish
+    ]);
+    host.opening = 'compact';
+    host.limits.turns = 2;
+    host.tools = [...host.tools, {name: 'details', kind: 'describe', signature: ''}];
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'infeasible');
+    assert.deepEqual(receipt.shortfall, {kind: 'turns', required: 3, available: 2});
+    assert.equal(state.calls, 0);
+  }
+});
+
+test('読取専用の場で変更案の余地を表示せず、実行権限も追加しません', async () => {
+  const {host, questions, state, run} = testHost([prepare, act, finish]);
+  host.opening = 'compact';
+  delete host.writer;
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'infeasible');
+  assert.deepEqual(receipt.shortfall, {kind: 'permission'});
+  const first = JSON.parse(questions[0].prompt.split('\n').at(-1)!);
+  assert.equal(first.canWrite, false);
+  assert.deepEqual(
+    first.capacity.map((row: {changes: number}) => row.changes),
+    [0]
+  );
+  assert.equal(state.calls, 0);
+});
+
+test('操作枠の不足時は提示された情報取得と変更・検査分を分けて計上します', async () => {
+  for (const reads of [0, 7]) {
+    const {host, run, state} = testHost([{...prepare, plan: {...prepare.plan, changes: 5, reads}, outcome: 'blocked'}]);
+    host.opening = 'compact';
+    host.limits = {calls: 16, changes: 6, turns: 8};
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'blocked');
+    assert.deepEqual(receipt.shortfall, {kind: 'calls', required: 19 + reads, available: 16});
+    assert.deepEqual(receipt.demand, {
+      hostLimit: 16,
+      sessionLimit: 16,
+      information: reads,
+      changes: 5,
+      stateChecks: 10,
+      rechecks: 4,
+      preparation: 0,
+      pages: 0
+    });
+    assert.ok(Object.isFrozen(receipt.demand));
+    assert.equal(state.calls, 0);
+  }
+});
