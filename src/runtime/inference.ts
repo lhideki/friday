@@ -1,3 +1,4 @@
+import {prepareLocal} from './local-operations.ts';
 import {assessmentEnabled, readFit} from '../agents/fleet-review.ts';
 import {parseResearch} from '../tools/web-search.ts';
 import {readToolDecline, readToolRequest, requestEnabled, requestIntent} from '../tools/maker/contract.ts';
@@ -76,6 +77,10 @@ export async function infer(
           return {task, kind, event_id: s.results[task], ...(message ? {message} : {})};
         });
       if ((unsent[task.id] ?? -1) < cap + (allowance?.follow ?? 0)) throw Error('呼び出しの予約額が不足しています。');
+    }
+    if (!first && s.localOperations) {
+      await prepareLocal(runtime, s, task, call, signal);
+      signal.throwIfAborted();
     }
     const beforeSend = () => {
       if (catalog.live) unsent[task.id] -= cap;

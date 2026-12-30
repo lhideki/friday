@@ -39,10 +39,12 @@ import {finishRefinement} from './refinement.ts';
 import {applyChanges, checkSteeredRoles, checkToolChange, offerResearch, resumeReview} from './replan.ts';
 import {advance, recoverUnsent} from './scheduler.ts';
 import {LiveTraceBuffer} from './live-trace.ts';
+import {bindLocal, type LocalGrant} from './local-operations.ts';
 import {createRun} from './state.ts';
 
 export class Runtime {
   readonly store: RunStore;
+  readonly #ephemeral: boolean;
   readonly active = new Map<string, Run>();
   readonly aborters = new Map<string, AbortController>();
   // A question can span several batches or be sent while the run is paused.
@@ -69,6 +71,7 @@ export class Runtime {
     metrics,
     recover = true
   }: RuntimeOptions = {}) {
+    this.#ephemeral = dir === ':memory:' && (!metrics || metrics === ':memory:');
     this.store = new RunStore(dir, this.active);
     this.provider = provider;
     this.observations = new Observations(metrics ?? (dir === ':memory:' ? dir : dir + '/observations.sqlite'));
@@ -223,9 +226,18 @@ export class Runtime {
     return compareStrategies(selected, build, attachments, cancelled);
   }
   start(config: MissionInput = {}): string {
+    return this.#start(config);
+  }
+  startLocal(config: MissionInput, grant: LocalGrant): string {
+    if (!this.#ephemeral || this.liveTrace || !grant)
+      throw Error('ローカル操作には記録の転送を伴わない一時環境が必要です。');
+    return this.#start(config, grant);
+  }
+  #start(config: MissionInput, grant?: LocalGrant): string {
     const attachments = prepareAttachments(config.attachments);
     const p = this.preview(config, attachments);
     const s = createRun(p, randomUUID(), Date.now());
+    if (grant) bindLocal(s, grant);
     const prior = p.config.planning;
     if (prior) {
       if (prior.spent > p.config.budget) throw Error('この下書きの推定費が設定した上限を超えています。');
@@ -276,6 +288,7 @@ export class Runtime {
   control(id: string, action: string, message = '', target = 'fleet', approval?: Partial<ResumeReview>) {
     const s = this.active.get(id) || this.state(id);
     if (terminal.includes(s.status)) throw Error('終了済みです');
+    if (s.localOperations && action !== 'cancel') throw Error('ローカル操作の実行条件は変更できません。');
     if (['resume', 'declineResearch'].includes(action) && s.status === 'paused' && !this.active.has(id)) {
       if (s.plan.delivery?.format === 'app' && s.plan.delivery.kind !== 'artifact')
         throw Error('旧方式のアプリは再開できません。履歴を残したまま、新しい実行を開始してください。');
@@ -452,7 +465,7 @@ export class Runtime {
         await consultRouter(this, s, attachments);
         continue;
       }
-      if (offerResearch(this, s, attachments)) return;
+      if (!s.localOperations && offerResearch(this, s, attachments)) return;
       if (s.done.includes('T5')) {
         await evaluate(this, s, attachments);
         continue;

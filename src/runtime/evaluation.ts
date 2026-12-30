@@ -1,3 +1,4 @@
+import {operationCheck} from './local-operations.ts';
 import {auditEstimate} from '../agents/audit.ts';
 import {unmet} from '../agents/improvements.ts';
 import {estimateWork} from '../agents/manager.ts';
@@ -105,7 +106,27 @@ export async function evaluate(
     await consultOfficer(runtime, s, 'Observer');
     if (s.status !== 'running') return;
   }
-  if (!s.finalReview && !invalid && reports.length && !failed.length && startRefinement(runtime, s, attachments))
+  const local = operationCheck(s);
+  if (local && !local.ok && ((!invalid && !designIssues) || s.localOperations?.receipt)) {
+    const advice = runtime.advise(s, {
+      phase,
+      reports: reports.some(r => r.name === local.name) ? reports : [...reports, local],
+      userChecks,
+      work: [],
+      stop: 'operations'
+    });
+    s.status = 'failed';
+    runtime.record(s, 'error', advice.text);
+    return;
+  }
+  if (
+    !local &&
+    !s.finalReview &&
+    !invalid &&
+    reports.length &&
+    !failed.length &&
+    startRefinement(runtime, s, attachments)
+  )
     return;
   let finding: Check | undefined;
   if (s.plan.config.finalReview && !invalid && !designIssues && reports.length && !failed.length) {
