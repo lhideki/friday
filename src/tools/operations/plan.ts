@@ -1,4 +1,4 @@
-import type {CallDemand, LocalProgram, OperationPlan, Shortfall, ToolKind, Writer} from './contract.ts';
+import type {CallDemand, LimitShortfall, LocalProgram, OperationPlan, Shortfall, ToolKind, Writer} from './contract.ts';
 
 export const sessionLimits = Object.freeze({calls: 16, changes: 6, turns: 8});
 type Limits = LocalProgram['limits'];
@@ -84,11 +84,16 @@ export function openingCapacity(calls: number, turns: number, changes: number, p
   return capacity;
 }
 
-export function shortage(needed: Limits, remaining: Limits): Shortfall | undefined {
+export function shortages(needed: Limits, remaining: Limits): LimitShortfall[] {
+  const issues: LimitShortfall[] = [];
   for (const kind of ['changes', 'calls', 'turns'] as const) {
     const required = needed[kind],
       available = remaining[kind];
-    if (required > available) return {kind, required, available};
+    if (required > available) issues.push({kind, required, available});
   }
-  return undefined;
+  return issues;
+}
+
+export function shortage(needed: Limits, remaining: Limits): Shortfall | undefined {
+  return shortages(needed, remaining)[0];
 }
