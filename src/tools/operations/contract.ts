@@ -97,6 +97,8 @@ export interface OperationReceipt extends Activity {
   reviews?: number;
   pageCalls?: number;
   pagedReads?: number;
+  // Included in turns. The session advances the cursor without another selection.
+  automaticPageTurns?: number;
   requiredChanges: number;
   requiredReads: number;
 }
@@ -166,6 +168,9 @@ export interface LocalProgram {
     ticket?: string,
     snapshot?: string
   ) => Promise<Observation | FirstPage>;
+  // Host opt-in. Finish at most one fresh, needed snapshot per read
+  // batch. This never authorizes another invocation of the original tool.
+  autoPage?: 'required';
   // Serve only the next page of the original result. Do not reissue
   // the operation or fetch new data. Offsets count Unicode code points.
   readPage?: (request: PageRequest, signal: AbortSignal) => Promise<(PageRequest & {data: string}) | undefined>;

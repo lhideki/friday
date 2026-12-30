@@ -307,6 +307,7 @@ export function localActions(host: LocalActions): LocalProgram {
     limits: {...limits},
     plan: fixed,
     invoke: host.invoke.bind(host),
+    autoPage: host.autoPage,
     readPage: host.readPage?.bind(host),
     writer: writer && {
       principal: writer.principal,
