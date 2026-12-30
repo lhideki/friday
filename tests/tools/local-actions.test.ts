@@ -466,6 +466,27 @@ test('再表示で引数が大きすぎれば対象と抜粋を切り離さず�
   }
 });
 
+test('文字数表示のために対象と本文をちょうど収納できる読取を落としません', async () => {
+  const base = {
+    index: 1,
+    kind: 'read',
+    name: read.name,
+    ok: true,
+    truncated: false,
+    argumentsJson: read.argumentsJson,
+    data: '',
+    omitted: false
+  };
+  const n = 12600 - Buffer.byteLength(JSON.stringify([base]));
+  const {host, run, questions} = testHost([beginReading, finish]);
+  host.invoke = async () => ({ok: true, data: 'r'.repeat(n), truncated: false});
+  await run();
+  const [entry] = readingRows(questions[1]);
+  assert.equal(entry.omitted, false);
+  assert.equal(entry.argumentsJson, read.argumentsJson);
+  assert.equal(entry.data?.length, n);
+});
+
 test('不正な応答や判断の欠落と、判断担当が続行を見送った場合を区別します', async () => {
   for (const [input, expected] of [
     [undefined, 'unavailable'],
