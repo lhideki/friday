@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {dashboard, estimate} from '../fixtures/dashboard.ts';
+import {confirmOnlyRun, dashboard, estimate} from '../fixtures/dashboard.ts';
 import {fakeProvider} from '../fixtures/research-fixture.ts';
 import {useLocalData} from '../fixtures/local-data.ts';
 
@@ -238,7 +238,7 @@ test('計算の所見は費用確認後に並列で依頼し、連携の記録�
     await new Promise(resolve => setTimeout(resolve, 25));
     return complete(req);
   };
-  const {base, page} = await dashboard(t, {provider, pace: 0});
+  const {base, page, runtime} = await dashboard(t, {provider, pace: 0});
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(base);
@@ -256,7 +256,8 @@ test('計算の所見は費用確認後に並列で依頼し、連携の記録�
     chats.map(c => c.task),
     ['ESTIMATE', 'ESTIMATE']
   );
-  await page.click('#confirmRun');
+  const state = await confirmOnlyRun(page, base, runtime);
+  assert.equal(state.status, 'completed');
   await page.locator('#result .answer-table').waitFor({timeout: 15000});
   assert.match(await page.innerText('#result'), /追加のデータ/);
   assert.match(await page.innerText('#result'), /分割ごとの安定性/);

@@ -13,6 +13,20 @@ export async function estimate(page: Page) {
   await page.locator('#showBudget:enabled').waitFor();
   assert.equal(await page.getAttribute('.setup', 'aria-busy'), 'false');
 }
+// Wait for the confirmed run itself before measuring how long the browser
+// takes to render its final state. Use only with a fresh dashboard.
+export async function confirmOnlyRun(page: Page, base: string, runtime: Runtime) {
+  const launch = page.waitForResponse(res => res.url() === base + '/api/runs' && res.request().method() === 'POST');
+  await page.click('#confirmRun');
+  const accepted = await launch;
+  assert.equal(accepted.status(), 201);
+  const {id} = await accepted.json();
+  assert.deepEqual(
+    runtime.list().map(run => run.id),
+    [id]
+  );
+  return runtime.wait(id);
+}
 export async function dashboard(t: TestContext, options: RuntimeOptions = {}) {
   const runtime = new Runtime({dir: ':memory:', runner, pace: 30, ...options});
   t.after(() => runtime.close());

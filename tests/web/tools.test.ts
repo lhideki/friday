@@ -123,6 +123,9 @@ test(
     await page.locator('#interventionNotice').filter({hasText: 'Manager'}).waitFor();
     await page.click('#resume');
     await page.locator('#node-toolMaker1').waitFor();
+    // The independent check replays the ToolMaker's program in two
+    // isolated workers. Only time the result display once it has finished.
+    await runtime.wait(id);
     await page.locator('#result').waitFor();
     const {state, events} = runtime.read(id);
     assert.equal(state.status, 'completed');
