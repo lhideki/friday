@@ -489,7 +489,9 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       if (!review) return finish('invalid');
       // One decision, no new evidence or permission. Do not keep the
       // search terms in any event or receipt.
-      const fingerprint = JSON.stringify(step.focus.toSorted((a, b) => a.index - b.index));
+      const fingerprint = JSON.stringify(
+        review.map(({index, offset}, i) => JSON.stringify([index, offset ?? step.focus[i]])).sort()
+      );
       if (reviewed.has(fingerprint)) return finish('stalled');
       reviewed.add(fingerprint);
       continue;
@@ -514,7 +516,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           return finish(valid === false ? 'different' : 'unknown');
         }
       }
-      for (const {index, offset} of selected) events[index - 1].focus = offset!;
+      for (const {index, offset} of selected) {
+        const entry = events[index - 1];
+        if (entry.focus === undefined) entry.focus = offset!;
+        else (entry.additionalFocus ??= []).push(offset!);
+      }
       return finish(!goal.changes ? 'observed' : activity.confirmed ? 'confirmed' : 'already');
     }
     if (step.kind !== 'next' || (goal && step.plan)) return finish('invalid');

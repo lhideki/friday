@@ -107,6 +107,7 @@ export interface OperationEvent {
   call: Operation;
   result: Observation;
   focus?: number;
+  additionalFocus?: number[];
   more?: {from: number; length: number; pages: number};
 }
 export interface OperationContext extends Activity {
