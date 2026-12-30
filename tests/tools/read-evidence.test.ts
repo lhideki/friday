@@ -181,3 +181,60 @@ test('十分な表示枠では関連するほかの完全な記録も保持し�
   );
   assert.equal(packet.unavailable.truncated, 1);
 });
+
+test('近接した3箇所は個別の抜粋が収まらなくても同じ原文でつないで渡します', () => {
+  const events: OperationEvent[] = [
+    {
+      kind: 'read',
+      call: read('near'),
+      result: {ok: true, data: 'x'.repeat(10000), truncated: false},
+      selection: [100, 110, 120].map(start => ({start, end: start + 1}))
+    }
+  ];
+  const packet = handoff(events, 1000);
+  assert.ok(packet);
+  assert.equal(packet.entries.length, 1);
+  const [entry] = packet.entries;
+  assert.ok(entry.start <= 100 && entry.end >= 121);
+  assert.equal(entry.data, 'x'.repeat(entry.end - entry.start));
+  assert.equal(packet.omitted, true);
+  assert.deepEqual(packet.sources, [1]);
+});
+
+test('同じ観測の近い抜粋だけを結合し、異なる観測や離れた箇所は分けて渡します', () => {
+  const text = '📝'.repeat(4000);
+  const events: OperationEvent[] = [
+    {
+      kind: 'read',
+      call: read('a'),
+      result: {ok: true, data: text, truncated: false},
+      selection: [1900, 100, 110].map(start => ({start, end: start + 1}))
+    },
+    {
+      kind: 'read',
+      call: read('b'),
+      result: {ok: true, data: '📝'.repeat(3), truncated: false},
+      selection: [{start: 0, end: 3}]
+    }
+  ];
+  const entries = [
+    [1, 100, 111, 4000],
+    [1, 1900, 1901, 4000],
+    [2, 0, 3, 3]
+  ].map(([index, start, end, length]) => ({
+    index,
+    tool: 'inspect',
+    start,
+    end,
+    length,
+    excerpt: start !== 0 || end !== length,
+    data: '📝'.repeat(end - start)
+  }));
+  // Count the wire bytes of the exact packet, including the common header.
+  const sample = readingNotice(collectReadings(events), '', 2500);
+  const prefix = sample.slice(0, sample.lastIndexOf('\n') + 1);
+  const packet = JSON.parse(sample.slice(prefix.length));
+  const size = Buffer.byteLength(prefix + JSON.stringify({...packet, entries}));
+  assert.deepEqual(handoff(events, size)?.entries, entries);
+  assert.equal(handoff(events, size - 1), undefined);
+});

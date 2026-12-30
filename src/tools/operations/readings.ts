@@ -229,16 +229,31 @@ function selectedNotice({pages, unavailable, lastChange}: ReturnType<typeof coll
         if (prev && prev.end >= start) prev.end = Math.max(prev.end, end);
         else intervals.push({start, end});
       }
-      for (const {start, end} of intervals)
-        entries.push({
-          index,
-          tool,
-          start,
-          end,
-          length,
-          excerpt: start !== 0 || end !== length,
-          data: chars.slice(start, end).join('')
-        });
+      const slice = (start: number, end: number) => ({
+        index,
+        tool,
+        start,
+        end,
+        length,
+        excerpt: start !== 0 || end !== length,
+        data: chars.slice(start, end).join('')
+      });
+      if (intervals.length === 1) {
+        entries.push(slice(intervals[0].start, intervals[0].end));
+        continue;
+      }
+      // A gap can cost fewer wire bytes than another entry. Minimize the
+      // encoding of each prefix (at most three anchors), within this one
+      // observation. This also makes the radius-zero fit test reliable.
+      const best = [{size: 0, pieces: [] as typeof full}];
+      for (const [i, {end}] of intervals.entries()) {
+        for (let j = i; j >= 0; j--) {
+          const piece = slice(intervals[j].start, end);
+          const size = best[j].size + bytes(piece) + 1; // Include a separator.
+          if (!best[i + 1] || size < best[i + 1].size) best[i + 1] = {size, pieces: [...best[j].pieces, piece]};
+        }
+      }
+      entries.push(...best[intervals.length].pieces);
     }
     return encode(entries, true);
   }
