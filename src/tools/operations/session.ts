@@ -131,7 +131,13 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       shortfall?.kind === 'calls' && goal
         ? {
             ...(requested ??
-              demandFor(goal.changes, pending(), neededReads() + remaining('describe'), checkedAt === activity.calls)),
+              demandFor(
+                goal.changes,
+                pending(),
+                neededReads() + remaining('describe'),
+                checkedAt === activity.calls,
+                shared
+              )),
             hostLimit: max.calls,
             sessionLimit: sessionLimits.calls
           }
@@ -165,6 +171,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   if (allowed.size !== catalog.data.length) return finish('invalid');
   const {choose, invoke, readPage, autoPage} = host;
   const writer = host.writer && {...host.writer};
+  if (writer?.preflight !== undefined && !['all', 'shared'].includes(writer.preflight)) return finish('invalid');
+  const shared = writer?.preflight === 'shared';
   let routes: Routes | undefined;
   if (writer?.readbacks !== undefined) {
     const parsed = readbacks.safeParse(writer.readbacks);
@@ -193,8 +201,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   // Once all changes are done, another observation invalidates the
   // freshness of the last check as well. Hold its read *before* acting.
   let checkedAt = 0;
-  const rechecks = () => Math.max(0, (goal?.changes ?? 0) - (pending() ? 1 : 0));
-  const available = () => max.calls - activity.calls - 3 * pending() - rechecks();
+  const available = () =>
+    max.calls - activity.calls - minimumFor(goal?.changes ?? 0, pending(), 0, false, shared).calls;
   const missing = () => goal?.required.filter(id => !used.has(id) && !drafts.some(d => d.call.name === id)) ?? [];
   const remaining = (kind: ToolKind, proposed?: string) =>
     missing().filter(id => id !== proposed && allowed.get(id) === kind).length;
@@ -211,7 +219,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       goal?.changes ?? 0,
       pending(),
       neededReads() + remaining('describe'),
-      checkedAt === activity.calls
+      checkedAt === activity.calls,
+      shared
     );
     return {...rest, turns: rest.turns - drafts.length};
   };
@@ -269,14 +278,34 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     events.push(event);
     return result;
   }
-  async function test(rule: Confirmation) {
-    return matches(rule, await perform(rule.read, 'read'));
+  // The host, not the selector, resolves each target independently. A
+  // complete result is usable only through its own approved predicates.
+  function verifyAll(rules: Confirmation[], observation: Observation) {
+    for (const rule of rules) {
+      const state = matches(rule, observation);
+      if (state !== true) return state === false ? 'different' : 'unknown';
+    }
+    return;
   }
   async function change({call, rule}: Change, grant: Writer): Promise<Outcome | undefined> {
     discardPages();
     changes.add(key(call));
     checks.push(rule);
-    const before = await test(rule);
+    const initial = await perform(rule.read, 'read');
+    if (shared && drafts.length > 1) {
+      // The first live check also probes every later target. At no point
+      // can that observation substitute for a later precondition.
+      if (drafts.slice(checks.length).some(d => typeof matches(d.rule, initial) !== 'boolean')) {
+        failedCheck = 'prepare';
+        return 'unknown';
+      }
+      const prior = verifyAll(checks.slice(0, -1), initial);
+      if (prior) {
+        failedCheck = 'before';
+        return prior;
+      }
+    }
+    const before = matches(rule, initial);
     if (before === true && rule.mode === 'ensure') {
       activity.already++;
       return;
@@ -292,17 +321,25 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const found = proven(grant, ticket, rule.target, call, from, to);
     if (found) activity.attributed++;
     reads.clear();
-    const after = await test(rule);
+    const updated = await perform(rule.read, 'read');
+    const after = matches(rule, updated);
     if (!result.ok || !found || after !== true) failedCheck = 'after';
     if (!result.ok) return 'unknown';
     if (!found) return 'unattributed';
     if (after !== true) return after === false ? 'different' : 'unknown';
     activity.confirmed++;
+    if (shared && checks.length > 1) {
+      const prior = verifyAll(checks.slice(0, -1), updated);
+      if (prior) {
+        failedCheck = 'after';
+        return prior;
+      }
+    }
     return;
   }
   // Probe later targets before the first mutation. An earlier exact read
   // can establish feasibility, never freshness at the time of a change.
-  async function commit(grant: Writer) {
+  async function prepareReads() {
     const probes = new Map<string, Confirmation>();
     const known = new Map<string, Observation>();
     for (const event of events) if (event.kind === 'read') known.set(key(event.call), event.result);
@@ -330,6 +367,17 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         return finish('unknown');
       }
     }
+    return;
+  }
+  async function commit(grant: Writer) {
+    if (shared) {
+      const targets = new Set(drafts.map(d => d.rule.target.trim()));
+      const read = key(drafts[0].rule.read);
+      if (targets.size !== drafts.length || drafts.some(d => key(d.rule.read) !== read)) return finish('denied');
+    } else {
+      const stopped = await prepareReads();
+      if (stopped) return stopped;
+    }
     for (const {call, rule: prior} of drafts) {
       const rule = resolveCheck(call, grant, allowed, routes, 'execute');
       if (!rule || prior.target !== rule.target || prior.mode !== rule.mode || key(prior.read) !== key(rule.read))
@@ -347,7 +395,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   function pageBudget(event: OperationEvent, turns: number, preparation = 0) {
     const count = event.more!.pages;
     const information = neededReads(event.call.name) + remaining('describe');
-    const rest = minimumFor(goal!.changes, pending(), information, false);
+    const rest = minimumFor(goal!.changes, pending(), information, false, shared);
     const issue = shortage(
       {calls: count + rest.calls + preparation, turns: Math.ceil(count / 3) + rest.turns, changes: pending()},
       {calls: max.calls - activity.calls, turns, changes: max.changes - activity.changes}
@@ -464,7 +512,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const {count, information, issue} = pageBudget(event, max.turns - activity.turns + 1);
       if (issue)
         return finish('infeasible', issue, undefined, {
-          ...demandFor(goal.changes, pending(), information, false),
+          ...demandFor(goal.changes, pending(), information, false, shared),
           pages: count
         });
       for (let i = 0; i < Math.min(count, 3); i++) {
@@ -539,11 +587,12 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       )
         return finish('incomplete');
       const stale = checkedAt === activity.calls ? checks.slice(0, -1) : checks;
-      for (const rule of stale) {
-        const valid = await test(rule);
-        if (valid !== true) {
+      const groups = shared && checks.length > 1 ? [checks] : stale.map(rule => [rule]);
+      for (const group of groups) {
+        const invalid = verifyAll(group, await perform(group[0].read, 'read'));
+        if (invalid) {
           failedCheck = 'final';
-          return finish(valid === false ? 'different' : 'unknown');
+          return finish(invalid);
         }
       }
       for (const {index, offset} of selected) {
@@ -592,7 +641,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const reads = new Set(candidates.filter(x => allowed.get(x.name) === 'read').map(key));
       const left = (kind: ToolKind) => missing().filter(id => allowed.get(id) === kind && !names.has(id)).length;
       const information = Math.max(goal.reads - reads.size, left('read')) + left('describe');
-      const required = 1 + minimumFor(goal.changes, pending(), information, false).turns;
+      const required = 1 + minimumFor(goal.changes, pending(), information, false, shared).turns;
       const available = max.turns - activity.turns + 1;
       if (required > available) return finish('infeasible', {kind: 'turns', required, available});
     }
@@ -614,7 +663,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           return finish('incomplete');
         if (room() < 0 || activity.changes >= max.changes || unproposed() > max.turns - activity.turns)
           return finish('limit');
-        const stage = writer.preflight === 'all' && goal.changes > 1;
+        const stage = !!writer.preflight && goal.changes > 1;
         const rule = resolveCheck(request, writer, allowed, routes, stage ? 'prepare' : undefined);
         if (!rule) return finish('denied');
         if (stage) {

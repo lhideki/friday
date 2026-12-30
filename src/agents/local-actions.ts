@@ -133,6 +133,11 @@ const preparationGuide =
   'prepared は提案済みで未実行です。pendingChanges は未提案の残数です。提出済みの変更を繰り返しません。' +
   '最初の対象以外は同じ引数の完全な読取がなければ事前照合に各1操作使います。実行前後の状態確認は省略しません。';
 
+const sharedGuide =
+  '複数の変更では、全対象を一度に独立に判定できる同じ読取を検査に指定します。対象の重複や読取の名前・引数の違いは許可されません。' +
+  '必要な情報取得後、実行順に1判断1件ずつ変更と検査を提案します。prepared は提案済みで未実行、pendingChanges は未提案の残数です。' +
+  '実行ごとに新しい前後検査を行い、最後に1操作で全対象を再照合します。';
+
 const pageGuide =
   '取得時に切れた読取に more がある場合だけ、同じ時点の続きが残っています。必要なら outcome を more とし、' +
   'focus にその index と more.from、空の find を1件だけ指定し、他の配列を空にします。' +
@@ -388,7 +393,11 @@ export function localActions(host: LocalActions): LocalProgram {
         (events.some(e => e.kind === 'read' && e.result.ok && e.result.truncated && (!e.more || e.more.shortfall))
           ? '途中で切れて続きが取得できない読取は、確認できた識別情報と許可した引数で対象や期間を絞るか、同じ対象を詳しく取得できる読取を選びます。readHelp はその操作の引数説明です。部分結果は手がかりに限ります。'
           : '') +
-        (writer?.preflight === 'all' && (goal?.changes ?? limits.changes) > 1 ? preparationGuide : '') +
+        (writer?.preflight && (goal?.changes ?? limits.changes) > 1
+          ? writer.preflight === 'shared'
+            ? sharedGuide
+            : preparationGuide
+          : '') +
         (compact && status.openingFailure
           ? '直前の出力は破棄しました。操作は未実行です。短い JSON を一度だけ作り直します。'
           : '') +
@@ -399,7 +408,13 @@ export function localActions(host: LocalActions): LocalProgram {
           limits,
           canWrite,
           capacity: compact
-            ? openingCapacity(status.remaining, turns, canWrite ? limits.changes : 0, writer?.preflight === 'all')
+            ? openingCapacity(
+                status.remaining,
+                turns,
+                canWrite ? limits.changes : 0,
+                writer?.preflight === 'all',
+                writer?.preflight === 'shared'
+              )
             : undefined,
           readbacks,
           plan: goal ?? fixed,
