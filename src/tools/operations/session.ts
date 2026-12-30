@@ -11,7 +11,7 @@ import {
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {continuation, firstPage} from './pages.ts';
-import {collectReadings, positions} from './readings.ts';
+import {collectReadings, positions, selectedRanges} from './readings.ts';
 import {demandFor, sessionLimits, minimumFor, requirements, shortage, type Routes} from './plan.ts';
 import type {
   Activity,
@@ -62,7 +62,11 @@ const choice = z.union([
     decision: z.enum(['unavailable', 'invalid', 'declined']).optional(),
     plan: plan.optional()
   }),
-  z.strictObject({kind: z.literal('ready'), focus: focus.optional()}),
+  z.strictObject({
+    kind: z.literal('ready'),
+    focus: focus.optional(),
+    sources: z.array(nonnegative.min(1).max(16)).min(1).max(16).optional()
+  }),
   z.strictObject({kind: z.literal('review'), focus}),
   z.strictObject({kind: z.literal('more'), index: nonnegative.min(1).max(16), from: nonnegative.min(1).max(16000)}),
   z.strictObject({
@@ -127,6 +131,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   ): OperationResult => {
     discardPages();
     const {unavailable} = collectReadings(events);
+    const selectedReads = events.filter(e => e.selection).length;
     const demand =
       shortfall?.kind === 'calls' && goal
         ? {
@@ -155,6 +160,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(Object.values(unavailable).some(n => n > 0) ? {unavailable: Object.freeze(unavailable)} : {}),
         ...(revisions ? {revisions} : {}),
         ...(pageCalls ? {pageCalls, pagedReads} : {}),
+        ...(selectedReads ? {selectedReads} : {}),
         ...(automaticPageTurns ? {automaticPageTurns} : {}),
         ...(reviewed.size ? {reviews: reviewed.size} : {}),
         requiredChanges: goal?.changes ?? 0,
@@ -577,6 +583,13 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (step.kind === 'ready') {
       if (!goal || pending() || activity.reads < goal.reads || goal.required.some(id => !used.has(id)))
         return finish('incomplete');
+      if (step.sources) {
+        if (goal.changes) return finish('invalid');
+        const references = selectedRanges(events, step.sources, step.focus ?? []);
+        if (!references) return finish('incomplete');
+        for (const [index, selection] of references) events[index - 1].selection = selection;
+        return finish('observed');
+      }
       const selected = positions(events, step.focus ?? []);
       if (
         !selected ||
