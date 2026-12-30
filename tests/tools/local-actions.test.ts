@@ -282,3 +282,48 @@ test('同じ条件の読取は新しい結果を優先し、失敗した要求�
     [true, false, false]
   );
 });
+
+test('実行担当は許可された確認手段と残りの最低所要枠を見て必要な読取を追加できます', async () => {
+  const later = {...read, argumentsJson: '{"id":7}'};
+  const step = {outcome: 'next', actions: [later], inspection: [], extension: [{reads: 1, required: []}]};
+  const {run, host, questions, state} = testHost([start, step, act, finish]);
+  host.writer!.readbacks = [{change: 'activate', reads: ['inspect']}];
+  host.limits = {calls: 5, turns: 4, changes: 1};
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.revisions, 1);
+  assert.equal(state.calls, 5);
+  const views = questions.map(q => JSON.parse(q.prompt.split('\n').at(-1)!));
+  assert.equal(views[0].canWrite, true);
+  assert.deepEqual(views[0].readbacks, [{changes: ['activate'], reads: ['inspect']}]);
+  assert.equal(views[2].plan.reads, 2);
+  assert.deepEqual(views[2].status.minimum, {calls: 3, turns: 2});
+  for (const [i, q] of questions.entries()) {
+    const schema = q.format.json_schema.schema;
+    assert.equal(schema.required.includes('extension'), i !== 0);
+    assert.deepEqual(schema.required, Object.keys(schema.properties));
+  }
+  assert.doesNotMatch(JSON.stringify(questions), /actor-private|key-private|ticket/);
+});
+test('確認候補の登録だけでは変更を許可せず、未登録の操作は計画の段階で除外します', async () => {
+  for (const missing of [true, false]) {
+    const {host, state, run} = testHost([start, act, finish]);
+    host.writer!.readbacks = missing ? [] : [{change: 'activate', reads: ['inspect']}];
+    host.writer!.approve = () => undefined;
+    const {receipt} = await run();
+    assert.equal(state.active, false);
+    assert.equal(state.calls, missing ? 0 : 1);
+    assert.equal(receipt.outcome, missing ? 'infeasible' : 'denied');
+  }
+});
+test('権限がない場合と読取専用の固定計画は判断時にも明示します', async () => {
+  for (const situation of ['absent', 'readOnly', 'noBudget']) {
+    const {host, questions, run, state} = testHost([start]);
+    if (situation === 'absent') delete host.writer;
+    if (situation === 'readOnly') host.plan = {reads: 1, changes: 0, required: []};
+    if (situation === 'noBudget') host.limits.changes = 0;
+    await run();
+    assert.equal(state.calls, 0);
+    assert.equal(JSON.parse(questions[0].prompt.split('\n').at(-1)!).canWrite, false);
+  }
+});

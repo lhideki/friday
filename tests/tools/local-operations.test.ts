@@ -405,3 +405,208 @@ test('空の確認結果は状態の証拠にせず、変更の前でも後で�
     assert.equal(receipt.confirmed, 0);
   }
 });
+
+test('後の必須変更に確認手段がなければ最初の変更前に不足を記録します', async () => {
+  const {host, calls, state} = fixture([next(write), next(op('publish', {id: 'b', value: true}))]);
+  host.plan = {...plan, changes: 2, required: ['set', 'publish']};
+  host.tools = [...host.tools, {name: 'publish', kind: 'change'}];
+  host.writer!.readbacks = [
+    {change: 'set', reads: ['inspect']},
+    {change: 'publish', reads: []}
+  ];
+  const {receipt} = await run(host);
+  assert.deepEqual(calls, []);
+  assert.equal(state.get('a'), false);
+  assert.equal(receipt.outcome, 'infeasible');
+  assert.equal(receipt.turns, 0);
+  assert.deepEqual(receipt.shortfall, {kind: 'readback'});
+});
+test('登録済みの確認手段でも対象の変更に許可されていなければ呼び出しません', async () => {
+  const {host, calls} = fixture();
+  host.tools = [...host.tools, {name: 'different', kind: 'read'}];
+  host.writer!.readbacks = [{change: 'set', reads: ['different']}];
+  assert.equal((await run(host)).receipt.outcome, 'denied');
+  assert.deepEqual(calls, []);
+});
+test('変更権限・機能と操作枠・判断枠の不足を分け、引数や権限名は返しません', async () => {
+  const variants: [(host: LocalProgram) => void, unknown][] = [
+    [
+      h => {
+        h.writer = undefined;
+      },
+      {kind: 'permission'}
+    ],
+    [
+      h => {
+        h.writer!.readbacks = [];
+      },
+      {kind: 'permission'}
+    ],
+    [
+      h => {
+        h.tools = h.tools.filter(t => t.kind !== 'change');
+      },
+      {kind: 'tool'}
+    ],
+    [
+      h => {
+        h.plan = {...plan, required: ['MISSING_INTERNAL']};
+      },
+      {kind: 'tool'}
+    ],
+    [
+      h => {
+        h.limits.changes = 0;
+      },
+      {kind: 'changes', required: 1, available: 0}
+    ],
+    [
+      h => {
+        h.limits.calls = 2;
+      },
+      {kind: 'calls', required: 3, available: 2}
+    ],
+    [
+      h => {
+        h.limits.turns = 1;
+      },
+      {kind: 'turns', required: 2, available: 1}
+    ],
+    [
+      h => {
+        h.plan = {...plan, changes: 2, reads: 3, required: ['detail', 'inspect', 'set']};
+        h.limits.calls = 10;
+      },
+      {kind: 'calls', required: 11, available: 10}
+    ]
+  ];
+  for (const [alter, issue] of variants) {
+    const {host, calls} = fixture();
+    alter(host);
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'infeasible');
+    assert.deepEqual(receipt.shortfall, issue);
+    assert.doesNotMatch(JSON.stringify(receipt), /MISSING_INTERNAL|inspect|local/);
+    assert.deepEqual(calls, []);
+  }
+});
+test('観測で分かった追加の前提を固定し、残りの読取と変更確認の枠を再計算します', async () => {
+  const extra = {reads: 1, required: ['second']};
+  const {host, calls} = fixture([
+    next(read),
+    {kind: 'next', extend: extra, actions: [op('second', {id: 'b'})]},
+    next(write),
+    ready
+  ]);
+  host.plan = {...plan, reads: 1, required: ['inspect', 'set']};
+  host.limits = {calls: 5, changes: 1, turns: 4};
+  host.tools = [...host.tools, {name: 'second', kind: 'read'}];
+  const choose = host.choose;
+  const snapshots: unknown[] = [];
+  host.choose = async (ctx, s) => {
+    snapshots.push([ctx.minimum, ctx.pendingChanges, ctx.pendingReads, ctx.goal?.reads]);
+    if (ctx.goal) ctx.goal.required.length = 0;
+    return choose(ctx, s);
+  };
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.requiredReads, 2);
+  assert.equal(receipt.revisions, 1);
+  assert.deepEqual(calls, ['inspect', 'second', 'inspect', 'set', 'inspect']);
+  assert.deepEqual(snapshots, [
+    [{calls: 4, turns: 3}, 1, 1, 1],
+    [{calls: 3, turns: 2}, 1, 0, 1],
+    [{calls: 3, turns: 2}, 1, 0, 2],
+    [{calls: 0, turns: 1}, 0, 0, 2]
+  ]);
+});
+test('再計画時に残り枠が足りなければ追加の操作を送りません', async () => {
+  for (const scarce of ['calls', 'turns']) {
+    const {host, calls} = fixture([
+      next(read),
+      {kind: 'next', actions: [op('inspect', {id: 'b'})], extend: {reads: 1, required: []}},
+      next(write)
+    ]);
+    host.plan = {...plan, reads: 1};
+    host.limits = {calls: scarce === 'calls' ? 4 : 5, turns: scarce === 'calls' ? 4 : 3, changes: 1};
+    const {receipt} = await run(host);
+    assert.equal(receipt.outcome, 'infeasible');
+    assert.deepEqual(
+      receipt.shortfall,
+      scarce === 'calls' ? {kind: 'calls', required: 4, available: 3} : {kind: 'turns', required: 3, available: 2}
+    );
+    assert.deepEqual(calls, ['inspect']);
+  }
+});
+test('再計画で変更の追加、条件の削除、同じ前提の使い回しを認めません', async () => {
+  for (const extend of [
+    {reads: -1, required: []},
+    {reads: 1, changes: 1, required: []},
+    {reads: 1, required: ['set']},
+    {reads: 0, required: []},
+    {reads: 0, required: ['inspect']}
+  ]) {
+    const {host, calls} = fixture([next(read), {kind: 'next', actions: [op('inspect', {id: 'b'})], extend}]);
+    host.plan = {reads: 1, required: ['inspect'], changes: 0};
+    assert.equal((await run(host)).receipt.outcome, 'invalid');
+    assert.deepEqual(calls, ['inspect']);
+  }
+  const after = fixture([next(write), {kind: 'next', actions: [read], extend: {reads: 1, required: []}}]);
+  assert.equal((await run(after.host)).receipt.outcome, 'invalid');
+  assert.deepEqual(after.calls, ['inspect', 'set', 'inspect']);
+});
+test('読取が途中で切れ、同じ計画を続行できない場合は次の判断を消費しません', async () => {
+  const {host, calls} = fixture([next(read), next(write)]);
+  host.plan = {...plan, reads: 1};
+  host.limits = {calls: 4, turns: 3, changes: 1};
+  const invoke = host.invoke;
+  host.invoke = async (...args) => {
+    const res = await invoke(...args);
+    return res.ok ? {...res, truncated: true} : res;
+  };
+  const {receipt} = await run(host);
+  assert.equal(receipt.turns, 1);
+  assert.equal(receipt.outcome, 'infeasible');
+  assert.deepEqual(receipt.shortfall, {kind: 'calls', required: 4, available: 3});
+  assert.deepEqual(calls, ['inspect']);
+});
+
+test('不正な照合一覧や計画外の変更は実行しません', async () => {
+  for (const routes of [
+    [{change: 'inspect', reads: ['inspect']}],
+    [{change: 'set', reads: ['set']}],
+    [{change: 'set', reads: ['missing']}],
+    [{change: 'set', reads: ['inspect', 'inspect']}],
+    [
+      {change: 'set', reads: []},
+      {change: 'set', reads: ['inspect']}
+    ]
+  ]) {
+    const {host, calls} = fixture();
+    host.writer!.readbacks = routes;
+    assert.equal((await run(host)).receipt.outcome, 'invalid');
+    assert.deepEqual(calls, []);
+  }
+  const {host, calls} = fixture([next(op('other', {id: 'a', value: true}))]);
+  host.tools = [...host.tools, {name: 'other', kind: 'change'}];
+  host.plan = {...plan, changes: 2};
+  host.writer!.readbacks = [
+    {change: 'set', reads: ['inspect']},
+    {change: 'other', reads: ['inspect']}
+  ];
+  assert.equal((await run(host)).receipt.outcome, 'denied');
+  assert.deepEqual(calls, []);
+});
+test('計画で追加した前提を他の読取で埋めたり、後の判断で外すことはできません', async () => {
+  const {host, calls} = fixture([
+    next(read),
+    {kind: 'next', extend: {reads: 1, required: ['different']}, actions: [op('inspect', {id: 'b'})]},
+    next(write)
+  ]);
+  host.plan = {...plan, reads: 1};
+  host.tools = [...host.tools, {name: 'different', kind: 'read'}];
+  const {receipt} = await run(host);
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.equal(receipt.revisions, 1);
+  assert.deepEqual(calls, ['inspect', 'inspect']);
+});

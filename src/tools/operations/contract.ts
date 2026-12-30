@@ -10,7 +10,15 @@ export interface OperationPlan {
   changes: number;
   required: string[];
 }
-export type Choice = {kind: 'blocked' | 'ready'} | {kind: 'next'; plan?: OperationPlan; actions: Operation[]};
+// Only add prerequisites. The initial change count and mandatory actions
+// cannot be reduced or replaced after seeing tool output.
+export type PlanExtension = Pick<OperationPlan, 'reads' | 'required'>;
+export type Choice =
+  | {kind: 'blocked' | 'ready'}
+  | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
+export type Shortfall =
+  | {kind: 'tool' | 'permission' | 'readback' | 'plan'}
+  | {kind: 'calls' | 'turns' | 'changes'; required: number; available: number};
 export type Observation = {ok: false} | {ok: true; data: string; truncated: boolean};
 export type ToolKind = 'read' | 'change' | 'describe';
 export type Outcome =
@@ -42,6 +50,8 @@ export interface Activity {
 }
 export interface OperationReceipt extends Activity {
   outcome: Outcome;
+  shortfall?: Shortfall;
+  revisions?: number;
   requiredChanges: number;
   requiredReads: number;
 }
@@ -51,6 +61,9 @@ export interface OperationEvent {
   result: Observation;
 }
 export interface OperationContext extends Activity {
+  goal?: OperationPlan;
+  // Remaining calls and decisions, including final verification.
+  minimum?: {calls: number; turns: number};
   remaining: number;
   availableReads: number;
   pendingChanges: number;
@@ -77,6 +90,10 @@ export interface OperationProof {
 }
 export interface Writer {
   principal: string;
+  // Optional closed list of possible checks. This can further restrict
+  // approval, never authorize it. A missing change is not granted and a
+  // change with an empty list cannot be independently verified.
+  readbacks?: ReadonlyArray<{change: string; reads: readonly string[]}>;
   approve: (action: Operation) => Confirmation | undefined;
   // Consult the local operation journal, independently of the tool reply.
   lookup: (ticket: string) => OperationProof | undefined;

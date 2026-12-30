@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import {minimumFor, requirements, shortage, type Routes} from './plan.ts';
 import type {
   Activity,
   Choice,
@@ -11,6 +12,7 @@ import type {
   OperationPlan,
   OperationReceipt,
   Outcome,
+  Shortfall,
   ToolKind,
   Writer
 } from './contract.ts';
@@ -27,10 +29,17 @@ const tools = z
   .min(1)
   .max(128);
 const plan = z.strictObject({reads: nonnegative, changes: nonnegative, required: z.array(name).max(16)});
+const readbacks = z.array(z.strictObject({change: name, reads: z.array(name).max(128)})).max(128);
+const extension = z.strictObject({reads: nonnegative.max(16), required: z.array(name).max(16)});
 const operation = z.strictObject({name, argumentsJson: z.string().max(7000)});
 const choice = z.union([
   z.strictObject({kind: z.enum(['blocked', 'ready'])}),
-  z.strictObject({kind: z.literal('next'), plan: plan.optional(), actions: z.array(operation).min(1).max(3)})
+  z.strictObject({
+    kind: z.literal('next'),
+    plan: plan.optional(),
+    extend: extension.optional(),
+    actions: z.array(operation).min(1).max(3)
+  })
 ]);
 const reply = z.union([
   z.strictObject({ok: z.literal(false)}),
@@ -118,8 +127,16 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   };
   const events: OperationEvent[] = [];
   let goal: OperationPlan | undefined;
-  const finish = (outcome: Outcome): OperationResult => ({
-    receipt: {...activity, outcome, requiredChanges: goal?.changes ?? 0, requiredReads: goal?.reads ?? 0},
+  let revisions = 0;
+  const finish = (outcome: Outcome, shortfall?: Shortfall): OperationResult => ({
+    receipt: {
+      ...activity,
+      outcome,
+      ...(shortfall ? {shortfall} : {}),
+      ...(revisions ? {revisions} : {}),
+      requiredChanges: goal?.changes ?? 0,
+      requiredReads: goal?.reads ?? 0
+    },
     events
   });
   const scope = limits.safeParse(host.limits),
@@ -130,6 +147,22 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   if (allowed.size !== catalog.data.length) return finish('invalid');
   const {choose, invoke} = host;
   const writer = host.writer && {...host.writer};
+  let routes: Routes | undefined;
+  if (writer?.readbacks !== undefined) {
+    const parsed = readbacks.safeParse(writer.readbacks);
+    if (!parsed.success) return finish('invalid');
+    routes = new Map(parsed.data.map(({change, reads}) => [change, new Set(reads)]));
+    if (
+      routes.size !== parsed.data.length ||
+      parsed.data.some(
+        ({change, reads}) =>
+          allowed.get(change) !== 'change' ||
+          reads.some(id => allowed.get(id) !== 'read') ||
+          new Set(reads).size !== reads.length
+      )
+    )
+      return finish('invalid');
+  }
   const reads = new Set<string>(),
     changes = new Set<string>(),
     used = new Set<string>();
@@ -153,33 +186,28 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       remaining('read', proposed)
     );
   const room = () => available() - neededReads() - remaining('describe');
-  function feasible(p: OperationPlan) {
-    if (!p.changes && !p.reads) return false;
-    if (p.changes > max.changes || room() < 0 || Math.ceil(p.reads / 3) + p.changes + 1 > max.turns) return false;
-    const kinds = new Set(allowed.values());
-    if (!kinds.has('read')) return false;
-    if (
-      p.changes &&
-      (!writer?.principal?.trim() ||
-        typeof writer.approve !== 'function' ||
-        typeof writer.lookup !== 'function' ||
-        !kinds.has('change'))
-    )
-      return false;
-    const required = new Set(p.required);
-    if (required.size !== p.required.length || p.required.some(id => !allowed.has(id))) return false;
-    const mutations = p.required.filter(id => allowed.get(id) === 'change').length;
-    const info = p.required.filter(id => allowed.get(id) === 'read').length;
-    const metadata = required.size - info - mutations;
+  const minimum = () =>
+    minimumFor(goal?.changes ?? 0, pending(), neededReads() + remaining('describe'), checkedAt === activity.calls);
+  function checkPlan(current = false) {
+    if (!goal) return;
     return (
-      mutations <= p.changes && info <= p.reads && Math.ceil((p.reads + metadata) / 3) + p.changes + 1 <= max.turns
+      requirements(goal, allowed, writer, routes) ??
+      shortage(
+        {...minimum(), changes: pending()},
+        {
+          calls: max.calls - activity.calls,
+          changes: max.changes - activity.changes,
+          turns: max.turns - activity.turns + Number(current)
+        }
+      )
     );
   }
   if (host.plan !== undefined) {
     const fixed = plan.safeParse(host.plan);
     if (!fixed.success) return finish('invalid');
     goal = fixed.data;
-    if (!feasible(goal)) return finish('infeasible');
+    const issue = checkPlan();
+    if (issue) return finish('infeasible', issue);
   }
   async function perform(call: Operation, kind: ToolKind, ticket?: string): Promise<Observation> {
     signal.throwIfAborted();
@@ -209,12 +237,14 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     }
   }
   async function change(call: Operation, grant: Writer): Promise<Outcome | undefined> {
+    if (routes && (!routes.get(call.name)?.size || !goal?.required.includes(call.name))) return 'denied';
     const raw = grant.approve({...call});
     if (!raw || !raw.target?.trim() || !['perform', 'ensure'].includes(raw.mode) || typeof raw.matches !== 'function')
       return 'denied';
     const params = operation.safeParse(raw.read);
     const probe = params.success ? normalize(params.data) : undefined;
-    if (!probe || allowed.get(probe.name) !== 'read') return 'denied';
+    if (!probe || allowed.get(probe.name) !== 'read' || (routes && !routes.get(call.name)?.has(probe.name)))
+      return 'denied';
     const rule = {...raw, read: probe};
     changes.add(key(call));
     checks.push(rule);
@@ -246,6 +276,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const value: Choice = await choose(
       {
         ...activity,
+        ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
         remaining: max.calls - activity.calls,
         availableReads: Math.max(0, available()),
         pendingChanges: pending(),
@@ -272,10 +303,31 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     }
     if (step.kind !== 'next' || (goal && step.plan)) return finish('invalid');
     if (!goal) {
-      if (!step.plan) return finish('invalid');
+      if (!step.plan || step.extend) return finish('invalid');
       goal = step.plan;
-      if (!feasible(goal)) return finish('infeasible');
+    } else if (step.extend) {
+      // Replanning can require more information before a change. It may
+      // never overwrite a commitment, widen the grant or replay an effect.
+      const extra = step.extend;
+      if (
+        !events.length ||
+        checks.length ||
+        (!extra.reads && !extra.required.length) ||
+        extra.required.some(id => used.has(id) || goal!.required.includes(id) || allowed.get(id) === 'change') ||
+        step.actions.some(a => allowed.get(a.name) === 'change')
+      )
+        return finish('invalid');
+      const updated = plan.safeParse({
+        changes: goal.changes,
+        reads: Math.max(goal.reads, activity.reads) + extra.reads,
+        required: [...goal.required, ...extra.required]
+      });
+      if (!updated.success) return finish('invalid');
+      goal = updated.data;
+      revisions++;
     }
+    const issue = checkPlan(true);
+    if (issue) return finish('infeasible', issue);
     if (activity.turns === max.turns) return finish('limit');
     const batch = step.actions.map(normalize);
     if (batch.some(x => !x || !allowed.has(x.name))) return finish('denied');
@@ -314,6 +366,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         }
       }
     }
+    // Avoid another paid decision once even an optimal remaining sequence
+    // could not meet the immutable requirements.
+    const after = checkPlan();
+    if (after) return finish('infeasible', after);
     stagnant = activity.calls === previous ? stagnant + 1 : 0;
     if (stagnant >= 2) return finish('stalled');
   }
