@@ -80,7 +80,11 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
     signal: AbortSignal
   ) => Promise<string | {incomplete: 'max_output_tokens'} | undefined>;
   writer?: Omit<Writer, 'approve'> & {
-    approve: (action: Operation, proposal: ProposedInspection | undefined) => Confirmation | undefined;
+    approve: (
+      action: Operation,
+      proposal: ProposedInspection | undefined,
+      phase?: 'prepare' | 'execute'
+    ) => Confirmation | undefined;
   };
 }
 
@@ -114,13 +118,18 @@ const guide =
   '許可と検査はホストが独立に決めます。変更時以外は inspection を空にします。' +
   '条件が揃えば ready、手段や枠が足りなければ blocked として actions を空にします。受付だけで完了を宣言しません。';
 
+const preparationGuide =
+  '複数の変更は最初の変更前にすべての対象と引数を照合します。必要な情報取得を終えたら、実行順に1判断1件ずつ変更と検査を提案します。' +
+  'prepared は提案済みで未実行です。pendingChanges は未提案の残数です。提出済みの変更を繰り返しません。' +
+  '最初の対象以外は同じ引数の完全な読取がなければ事前照合に各1操作使います。実行前後の状態確認は省略しません。';
+
 const pageGuide =
   '取得時に切れた読取に more がある場合だけ、同じ時点の続きが残っています。必要なら outcome を more とし、' +
   'focus にその index と more.from、空の find を1件だけ指定し、他の配列を空にします。' +
   '残り more.pages ページのうち最大3ページを順に取得し、1ページ1操作を使います。' +
   '末尾までの操作枠と判断枠が足りなければ、許可済みの引数で取得範囲を絞ってください。';
 
-function observations(events: OperationEvent[], review: ReadingPosition[] = []) {
+function observations(events: OperationEvent[], review: ReadingPosition[] = [], budget = 12600) {
   const rows = events.map(({kind, call, result, more}, i) => ({
     index: i + 1,
     kind,
@@ -134,7 +143,7 @@ function observations(events: OperationEvent[], review: ReadingPosition[] = []) 
     data: undefined as string | undefined,
     omitted: true
   }));
-  const remaining = () => 12600 - Buffer.byteLength(JSON.stringify(rows));
+  const remaining = () => budget - Buffer.byteLength(JSON.stringify(rows));
   // Prioritize only the requested observations for one decision. Reserve
   // space for the status of every request and keep each result bound to
   // its entire original request, including when the arguments are large.
@@ -285,6 +294,7 @@ export function localActions(host: LocalActions): LocalProgram {
     throw Error('ローカル操作の依頼または機能一覧の長さを確認してください。');
   let fixed = host.plan && structuredClone(host.plan);
   let pending: ProposedInspection | undefined;
+  const staged = new Map<string, ProposedInspection | undefined>();
   return {
     tools,
     limits: {...limits},
@@ -294,16 +304,29 @@ export function localActions(host: LocalActions): LocalProgram {
     writer: writer && {
       principal: writer.principal,
       readbacks: routes,
-      approve: action => writer.approve(action, pending),
+      preflight: writer.preflight,
+      approve: (action, phase) => {
+        if (!phase) return writer.approve(action, pending);
+        const id = JSON.stringify([action.name, action.argumentsJson]);
+        if (phase === 'prepare') staged.set(id, structuredClone(pending));
+        if (!staged.has(id)) return;
+        return writer.approve(action, structuredClone(staged.get(id)), phase);
+      },
       lookup: ticket => writer.lookup(ticket)
     },
     async choose({events, goal, review, ...status}: OperationContext, signal) {
       pending = undefined;
       const compact = mode === 'compact' && !fixed;
       const canPage = events.some(e => e.more);
+      // A staged proposal shares the existing observation allowance. It
+      // cannot displace another proposal or lose its identifying arguments.
+      const budget = 12600 - (status.prepared ? Buffer.byteLength(JSON.stringify(status.prepared)) : 0);
+      const rows = observations(events, review, budget);
+      if (Buffer.byteLength(JSON.stringify(rows)) > budget) return {kind: 'blocked', decision: 'unavailable'};
       const prompt =
         (compact ? openingGuide : guide) +
         (canPage ? pageGuide : '') +
+        (writer?.preflight === 'all' && (goal?.changes ?? limits.changes) > 1 ? preparationGuide : '') +
         (compact && status.openingFailure
           ? '直前の出力は破棄しました。操作は未実行です。短い JSON を一度だけ作り直します。'
           : '') +
@@ -321,7 +344,7 @@ export function localActions(host: LocalActions): LocalProgram {
           plan: goal ?? fixed,
           remainingDecisions: limits.turns - status.turns + 1,
           status,
-          events: observations(events, review)
+          events: rows
         });
       signal.throwIfAborted();
       const text = await host.select(

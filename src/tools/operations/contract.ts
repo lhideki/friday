@@ -79,7 +79,9 @@ export interface OperationReceipt extends Activity {
   shortfall?: Shortfall;
   decision?: DecisionFailure;
   openingFailure?: OpeningFailure;
-  failedCheck?: 'before' | 'after' | 'final';
+  failedCheck?: 'prepare' | 'before' | 'after' | 'final';
+  prepared?: number;
+  preparationReads?: number;
   unavailable?: {truncated: number; empty: number; failed: number};
   revisions?: number;
   reviews?: number;
@@ -103,6 +105,8 @@ export interface OperationContext extends Activity {
   minimum?: {calls: number; turns: number};
   remaining: number;
   availableReads: number;
+  // Approved proposals are not effects. This is local context only.
+  prepared?: Operation[];
   pendingChanges: number;
   pendingReads: number;
   pendingRequired: string[];
@@ -131,7 +135,10 @@ export interface Writer {
   // approval, never authorize it. A missing change is not granted and a
   // change with an empty list cannot be independently verified.
   readbacks?: ReadonlyArray<{change: string; reads: readonly string[]}>;
-  approve: (action: Operation) => Confirmation | undefined;
+  // With 'all', approve all concrete proposals before the first change.
+  // The host must allow repeated policy checks without performing an action.
+  preflight?: 'all';
+  approve: (action: Operation, phase?: 'prepare' | 'execute') => Confirmation | undefined;
   // Consult the local operation journal, independently of the tool reply.
   lookup: (ticket: string) => OperationProof | undefined;
 }
