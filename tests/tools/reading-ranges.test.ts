@@ -212,3 +212,156 @@ test('選択の順序と書き方だけを変えた再表示で判断を使い�
   assert.equal(receipt.outcome, 'stalled');
   assert.deepEqual([receipt.calls, receipt.reads, turn], [1, 1, 3]);
 });
+
+const ledgerRead = {name: 'list', argumentsJson: '{"range":"latest"}'};
+const checkAt = {name: 'list', argumentsJson: '{"range":"key-075"}'};
+const full = '先に読んだ原文'.repeat(160);
+const section = '降水量の確認資料';
+const fragment = '📎\n\\\t'.repeat(560) + section + ' 番号 key-075 転送しない' + '雪山'.repeat(1520);
+
+test('絞り込みに必要な位置を元の読取と引数に結び付けて示し、新たに完全な記録を取得します', async () => {
+  const issued: string[] = [];
+  let turn = 0;
+  const host = localActions({
+    mission: section + 'の対象を一覧から絞り込んで報告してください。',
+    tools: [
+      {name: read.name, kind: 'read', signature: 'range', readHelp: 'range には範囲または一覧の番号を指定できます。'}
+    ],
+    limits: {turns: 3, calls: 3, changes: 0},
+    plan: {reads: 2, changes: 0, required: [read.name]},
+    invoke: async ({argumentsJson}) => {
+      issued.push(argumentsJson);
+      if (argumentsJson === read.argumentsJson) return {ok: true, truncated: false, data: full};
+      if (argumentsJson === ledgerRead.argumentsJson) return {ok: true, truncated: true, data: fragment};
+      assert.equal(argumentsJson, checkAt.argumentsJson);
+      return {ok: true, truncated: false, data: '範囲を限定して取得した観測値'};
+    },
+    select: async ({prompt}) => {
+      const {events, status} = JSON.parse(prompt.split('\n').at(-1)!);
+      assert.ok(Buffer.byteLength(JSON.stringify(events)) <= 12600);
+      const next = (...actions: (typeof read)[]) => JSON.stringify({outcome: 'next', actions, inspection: []});
+      turn++;
+      if (turn === 1) return next(read, ledgerRead);
+      const [previous, row] = events;
+      assert.equal(previous.data, full);
+      assert.equal(row.index, 2);
+      assert.equal(row.argumentsJson, ledgerRead.argumentsJson);
+      assert.equal(row.truncated, true);
+      assert.equal(row.omitted, true);
+      assert.equal(row.data, undefined);
+      if (turn === 2) {
+        assert.equal(status.pendingReads, 1);
+        const part: Slice = row.window;
+        assert.ok(part && part.excerpt);
+        assert.ok(part.data.includes(section) && part.data.isWellFormed());
+        assert.equal(part.data, Array.from(fragment).slice(part.start, part.end).join(''));
+        assert.equal(part.length, Array.from(fragment).length);
+        const key = part.data.match(/番号 (key-\d+)/)?.[1];
+        assert.ok(key);
+        return next({name: ledgerRead.name, argumentsJson: JSON.stringify({range: key})});
+      }
+      assert.equal(row.window, undefined);
+      assert.equal(status.pendingReads, 0);
+      return JSON.stringify({outcome: 'ready', actions: [], inspection: []});
+    }
+  });
+  const {events, receipt} = await runOperations(host, new AbortController().signal);
+  assert.deepEqual(issued, [read.argumentsJson, ledgerRead.argumentsJson, checkAt.argumentsJson]);
+  assert.deepEqual([receipt.outcome, receipt.calls, receipt.turns, receipt.reads], ['observed', 3, 3, 2]);
+  assert.equal(receipt.unavailable?.truncated, 1);
+  const output = readingNotice(collectReadings(events), '', 9000);
+  assert.match(output, /範囲を限定して取得した観測値/);
+  assert.doesNotMatch(output + JSON.stringify(receipt), /key-075|転送しない/);
+});
+
+test('部分取得の該当箇所を表示できても、完全な情報の代わりに数えません', async () => {
+  let decisions = 0;
+  const {receipt, events} = await runOperations(
+    localActions({
+      mission: section,
+      tools: [{name: read.name, kind: 'read', signature: 'range', readHelp: '番号で限定できます。'}],
+      limits: {turns: 3, calls: 2, changes: 0},
+      plan: {reads: 1, changes: 0, required: [read.name]},
+      invoke: async () => ({ok: true, truncated: true, data: fragment}),
+      select: async ({prompt}) => {
+        if (!decisions++) return JSON.stringify({outcome: 'next', actions: [ledgerRead], inspection: []});
+        const {events} = JSON.parse(prompt.split('\n').at(-1)!);
+        assert.ok(events[0].window?.data.includes(section));
+        return JSON.stringify({outcome: 'ready', actions: [], inspection: []});
+      }
+    }),
+    new AbortController().signal
+  );
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.deepEqual([receipt.reads, receipt.calls, collectReadings(events).pages.length], [0, 1, 0]);
+});
+
+test('絞り込みの手がかりはホストの説明、依頼との一致、未取得の続きの有無を確認します', async () => {
+  for (const mode of ['noHelp', 'unrelated', 'page', 'malformed', 'manual', 'tight', 'last', 'again', 'mutation']) {
+    let turn = 0;
+    const shorter = '📂'.repeat(3400 - Array.from(section).length) + section;
+    const fixed =
+      mode === 'mutation'
+        ? {reads: 1, changes: 1, required: [read.name, 'apply']}
+        : {reads: 1, changes: 0, required: [read.name]};
+    const {receipt} = await runOperations(
+      localActions({
+        mission: mode === 'unrelated' ? 'XYZ123' : section,
+        plan: fixed,
+        tools: [
+          {
+            name: read.name,
+            kind: 'read',
+            signature: 'range',
+            readHelp: mode === 'noHelp' ? undefined : '番号を指定できます。'
+          },
+          {name: 'apply', kind: 'change', signature: 'id'}
+        ],
+        writer: {principal: 'test', approve: () => undefined, lookup: () => undefined},
+        limits: {turns: mode === 'last' ? 2 : 5, calls: 8, changes: 1},
+        readPage: async () => {
+          throw Error('続きは要求しません。');
+        },
+        invoke: async (call, _, ticket, snapshot) => {
+          assert.equal(ticket, undefined);
+          if (call.argumentsJson === read.argumentsJson)
+            return {ok: true, truncated: false, data: 'x'.repeat(mode === 'tight' ? 12120 : 5)};
+          if (mode === 'page')
+            return {ok: true, truncated: true, data: shorter, page: {snapshot: snapshot!, length: 4100}};
+          return {ok: true, truncated: true, data: fragment + (mode === 'malformed' ? '\ud800' : '')};
+        },
+        select: async ({prompt}) => {
+          const {events} = JSON.parse(prompt.split('\n').at(-1)!);
+          assert.ok(Buffer.byteLength(JSON.stringify(events)) <= 12600);
+          if (!turn++)
+            return JSON.stringify({
+              outcome: 'next',
+              actions: mode === 'last' || mode === 'tight' ? [read, ledgerRead] : [ledgerRead],
+              inspection: []
+            });
+          const partial = events.find((e: {truncated: boolean}) => e.truncated);
+          assert.equal(partial.omitted, true);
+          assert.equal(Boolean(partial.more), mode === 'page');
+          if (mode === 'tight') {
+            assert.equal(events[0].data.length, 12120);
+            assert.equal(partial.window, undefined);
+          }
+          if ((mode === 'manual' || mode === 'again') && turn === 2) {
+            assert.ok(partial.window?.data.includes(section));
+            return JSON.stringify(
+              mode === 'manual'
+                ? {outcome: 'review', actions: [], inspection: [], focus: [{index: 1, from: 0, find: '見当たらない'}]}
+                : {outcome: 'next', actions: [read], inspection: []}
+            );
+          }
+          assert.equal(partial.window, mode === 'manual' ? 'not_found' : undefined);
+          return JSON.stringify({outcome: 'blocked', actions: [], inspection: []});
+        }
+      }),
+      new AbortController().signal
+    );
+    assert.equal(receipt.outcome, 'blocked', mode);
+    assert.equal(receipt.changes, 0);
+    assert.equal(turn, ['manual', 'again'].includes(mode) ? 3 : 2);
+  }
+});

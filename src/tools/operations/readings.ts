@@ -52,7 +52,7 @@ export function positions(events: OperationEvent[], requests: ReadingRequest[]):
 
 // Use a literal overlap only to position a window. Never generate a missing
 // value or treat similarity as evidence. No language or domain dictionary.
-function locate(request: string) {
+export function locateReading(request: string) {
   const words = request.match(/[\p{L}\p{M}\p{N}]+/gu)?.map(s => Array.from(s)) ?? [];
   const terms = [8, 5, 4, 3, 2].map(size => {
     const set = new Set<string>();
@@ -64,7 +64,7 @@ function locate(request: string) {
       if (!set.size) continue;
       for (let i = 0; i <= chars.length - size; i++) if (set.has(chars.slice(i, i + size).join(''))) return i;
     }
-    return 0;
+    return;
   };
 }
 
@@ -121,14 +121,14 @@ export function readingNotice(readings: ReturnType<typeof collectReadings>, requ
     .map(({text, focus, additionalFocus}, i) => ({text, focus, additionalFocus, i, cost: bytes(text) - 2}))
     .sort((a, b) => a.cost - b.cost);
   const parts = entries.map(row => [row]);
-  let find: ReturnType<typeof locate> | undefined;
+  let find: ReturnType<typeof locateReading> | undefined;
   for (const [j, {text, focus, additionalFocus, i, cost}] of bySize.entries()) {
     const chars = Array.from(text);
     const share = Math.floor(room / (bySize.length - j));
     const part =
       cost <= share
         ? {data: text, start: 0, end: chars.length, excerpt: false}
-        : excerpt(chars, focus ?? (find ??= locate(request))(chars), share);
+        : excerpt(chars, focus ?? (find ??= locateReading(request))(chars) ?? 0, share);
     // Send one entry if it covers every requested position. Otherwise
     // reserve the cost of additional headers, including the commas, and
     // split the original share into disjoint slices of the same source.
