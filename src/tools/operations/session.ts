@@ -355,7 +355,14 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     return {count, information, issue};
   }
   function selectTail(first: number) {
-    if (autoPage !== 'required' || !readPage || checks.length || drafts.length || !neededReads()) return;
+    if (
+      (autoPage !== 'required' && autoPage !== 'batch') ||
+      !readPage ||
+      checks.length ||
+      drafts.length ||
+      !neededReads()
+    )
+      return;
     const required = new Set(missing());
     // Leave room for all later targets, even if matching reads might
     // eventually reduce their preparation cost.
@@ -373,7 +380,20 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         (a, b) => Number(required.has(b.call.name)) - Number(required.has(a.call.name)) || a.more!.pages - b.more!.pages
       )[0];
   }
+  // Tell the selector which tails cannot fit even before any optional
+  // probes. Do not consume the cursor or persist a temporary shortfall.
+  function decisionEvents() {
+    const visible = structuredClone(events);
+    for (const event of visible) {
+      if (!event.more || !goal) continue;
+      const {issue} = pageBudget(event, max.turns - activity.turns + 1);
+      if (issue) event.more.shortfall = issue;
+    }
+    return visible;
+  }
   let tail: OperationEvent | undefined;
+  let batchStart = 0;
+  const recovered: ReadingPosition[] = [];
   let stagnant = 0;
   while (activity.turns < max.turns) {
     signal.throwIfAborted();
@@ -395,7 +415,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
             pendingChanges: unproposed(),
             pendingReads: neededReads(),
             pendingRequired: missing(),
-            events: structuredClone(events)
+            events: decisionEvents()
           },
           signal
         );
@@ -473,11 +493,21 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           }
         }
       }
-      if (!event.more) tail = undefined;
-      if (event.result.ok && event.result.data.trim())
-        review = [{index: step.index, offset: Array.from(event.result.data).length - 1}];
       const after = checkPlan();
       if (after) return finish('infeasible', after);
+      const position =
+        event.result.ok && event.result.data.trim()
+          ? {index: step.index, offset: Array.from(event.result.data).length - 1}
+          : undefined;
+      if (position) review = [...(tail ? recovered : []), position];
+      if (!event.more) {
+        // Only a fully recovered, nonempty tail can trigger another one.
+        // A broken cursor or a manual request gives control back immediately.
+        if (autoPage === 'batch' && tail && position && event.result.ok && !event.result.truncated) {
+          recovered.push(position);
+          tail = selectTail(batchStart);
+        } else tail = undefined;
+      }
       stagnant = 0;
       continue;
     }
@@ -625,6 +655,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     // could not meet the immutable requirements.
     const after = checkPlan();
     if (after) return finish('infeasible', after);
+    recovered.length = 0;
+    batchStart = first;
     tail = selectTail(first);
     stagnant = !drafts.length && activity.calls === previous ? stagnant + 1 : 0;
     if (stagnant >= 2) return finish('stalled');

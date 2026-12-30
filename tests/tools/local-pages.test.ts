@@ -487,3 +487,131 @@ test('自動取得は満たせない必須操作を置き換えず、追加の�
     assert.equal(views.length, 2);
   }
 });
+
+test('一括取得を選んだ場合に限り、新しい複数の必須読取の末尾を各観測の範囲で揃えます', async () => {
+  const second = {name: 'follow', argumentsJson: '{"x":7}'};
+  const unused = {...read, argumentsJson: '{"id":5}'};
+  for (const autoPage of [undefined, 'required', 'batch'] as const) {
+    const {host, run, requests, snapshots, views, calls} = fixture([next(read, second, unused), done]);
+    host.tools = [...host.tools, {name: second.name, kind: 'read'}];
+    host.plan = {reads: 2, changes: 0, required: [read.name, second.name]};
+    host.autoPage = autoPage;
+    host.limits = {calls: 7, turns: 4, changes: 0};
+    const original = host.readPage!;
+    host.readPage = async (req, s) => {
+      const response = await original(req, s);
+      assert.ok(response);
+      return req.call.name === read.name ? response : {...response, data: '新'.repeat(response.data.length)};
+    };
+    const {receipt, events} = await run();
+    const hits = autoPage === 'batch' ? 2 : autoPage === 'required' ? 1 : 0;
+    assert.equal(receipt.outcome, hits === 2 ? 'observed' : 'incomplete');
+    assert.equal(calls(), 3);
+    assert.equal(views.length, 2);
+    assert.deepEqual([receipt.turns, receipt.calls, receipt.reads], [2 + hits, 3 + hits * 2, hits]);
+    assert.equal(receipt.automaticPageTurns ?? 0, hits);
+    assert.deepEqual(
+      requests.map(q => q.snapshot),
+      snapshots.slice(0, hits).flatMap(s => [s, s])
+    );
+    assert.deepEqual(
+      collectReadings(events).pages.map(p => p.text),
+      [text, 'α🐦丙新新新新新'].slice(0, hits)
+    );
+    if (hits === 2) {
+      assert.deepEqual(JSON.parse(views[1]).review, [
+        {index: 1, offset: 7},
+        {index: 2, offset: 7}
+      ]);
+      assert.equal(receipt.unavailable?.truncated, 1);
+      assert.ok(!snapshots.some(value => JSON.stringify([views, receipt]).includes(value)));
+    }
+  }
+});
+
+test('最新の一組で各末尾の取得前に枠を再検査し、足りなければ短い読取と最終判断を残します', async () => {
+  const second = {...read, argumentsJson: '{"id":6}'};
+  const narrow = {...read, argumentsJson: '{"id":6,"size":1}'};
+  for (const limit of ['turns', 'calls']) {
+    const {host, run, requests, snapshots, views} = fixture([next(read, second), next(narrow), done]);
+    host.plan = {...plan, reads: 2};
+    host.autoPage = 'batch';
+    host.limits = {calls: limit === 'calls' ? 5 : 10, turns: 4, changes: 0};
+    const original = host.invoke;
+    host.invoke = async (op, s, t, p) => {
+      if (op.argumentsJson === narrow.argumentsJson) return {ok: true, data: '範囲内', truncated: false};
+      const value = await original(op, s, t, p);
+      return limit === 'turns' && op.argumentsJson === second.argumentsJson && value.ok && 'page' in value
+        ? {...value, page: {...value.page, length: 15}}
+        : value;
+    };
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'observed');
+    assert.deepEqual([receipt.turns, receipt.calls, receipt.reads], [4, 5, 2]);
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every(q => q.snapshot === snapshots[0]));
+    assert.equal(JSON.parse(views[1]).events[1].more.shortfall.kind, limit);
+  }
+});
+
+test('観測の不一致時に残る自動取得を止め、異なる操作の続きや過去の組を再利用しません', async () => {
+  const second = {...read, argumentsJson: '{"id":6}'};
+  const third = {...read, argumentsJson: '{"id":8}'};
+  const {host, run, requests, snapshots} = fixture([next(read, second), next(third), done]);
+  host.plan = {...plan, reads: 2};
+  host.autoPage = 'batch';
+  const original = host.readPage!;
+  host.readPage = async (req, s) => {
+    const result = await original(req, s);
+    return result && requests.length === 1 ? {...result, snapshot: snapshots[1]} : result;
+  };
+  const {events, receipt} = await run();
+  assert.equal(receipt.failures, 1);
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.deepEqual(
+    requests.map(r => r.snapshot),
+    [snapshots[0], snapshots[2], snapshots[2]]
+  );
+  assert.deepEqual(
+    collectReadings(events).pages.map(p => p.index),
+    [3]
+  );
+});
+
+test('続きが枠を超えるときは不足数と許可済みの絞り込みを操作判断に渡します', async () => {
+  const {host, requests} = fixture([], text.repeat(2));
+  const narrow = {...read, argumentsJson: '{"id":2,"size":1}'};
+  const program = localActions({
+    limits: {calls: 2, turns: 3, changes: 0},
+    invoke: async (op, s, t, p) =>
+      op.argumentsJson === narrow.argumentsJson
+        ? {ok: true, data: '必要な記録', truncated: false}
+        : host.invoke(op, s, t, p),
+    readPage: host.readPage,
+    autoPage: 'batch',
+    mission: '必要な範囲を確認してください。',
+    opening: 'compact',
+    tools: [{name: read.name, kind: 'read', signature: 'id,size?', readHelp: 'size で件数を絞ります。'}],
+    async select({prompt}) {
+      const {events} = JSON.parse(prompt.split('\n').at(-1)!);
+      if (!events.length) return JSON.stringify({outcome: 'next', plan, actions: [read]});
+      const base = {inspection: [], extension: [], focus: []};
+      if (events.length === 1) {
+        assert.deepEqual(events[0].more.shortfall, {kind: 'calls', available: 1, required: 5});
+        assert.equal(events[0].readHelp, 'size で件数を絞ります。');
+        return JSON.stringify({...base, outcome: 'next', actions: [narrow]});
+      }
+      return JSON.stringify({...base, outcome: 'ready', actions: []});
+    }
+  });
+  const {receipt, events} = await runOperations(program, signal());
+  assert.equal(receipt.outcome, 'observed');
+  assert.equal(receipt.calls, 2);
+  assert.equal(receipt.reads, 1);
+  assert.equal(requests.length, 0);
+  assert.equal(events[0].more, undefined);
+  assert.deepEqual(
+    collectReadings(events).pages.map(p => p.text),
+    ['必要な記録']
+  );
+});
