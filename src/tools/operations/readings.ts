@@ -1,4 +1,4 @@
-import type {OperationEvent} from './contract.ts';
+import type {OperationEvent, ReadingPosition, ReadingRequest} from './contract.ts';
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const header =
@@ -10,17 +10,41 @@ const header =
 // responses before retaining any material for the authorized author.
 export function collectReadings(events: OperationEvent[]) {
   const unavailable = {truncated: 0, failed: 0, empty: 0};
-  const pages: {index: number; tool: string; text: string}[] = [];
+  const pages: {index: number; tool: string; text: string; focus?: number}[] = [];
   let lastChange = 0;
-  for (const [i, {kind, call, result}] of events.entries()) {
+  for (const [i, {kind, call, result, focus}] of events.entries()) {
     if (kind === 'change') lastChange = i + 1;
     if (kind !== 'read') continue;
     if (!result.ok) unavailable.failed++;
     else if (result.truncated) unavailable.truncated++;
     else if (!result.data.trim()) unavailable.empty++;
-    else pages.push({index: i + 1, tool: call.name, text: result.data});
+    else pages.push({index: i + 1, tool: call.name, text: result.data, focus});
   }
   return {pages, unavailable, lastChange};
+}
+
+// Resolve against the host's actual observation, never against the proposed
+// value, a tool argument, or a description. A miss only concerns this slice.
+export function positions(events: OperationEvent[], requests: ReadingRequest[]): ReadingPosition[] | undefined {
+  const result: ReadingPosition[] = [];
+  for (const {index, from, find} of requests) {
+    const event = events[index - 1];
+    if (
+      !event ||
+      event.kind !== 'read' ||
+      !event.result.ok ||
+      !event.result.data.trim() ||
+      result.some(p => p.index === index) ||
+      !find.isWellFormed()
+    )
+      return;
+    const data = Array.from(event.result.data);
+    const tail = data.slice(from).join('');
+    const hit = tail.indexOf(find);
+    const offset = tail && hit >= 0 ? from + Array.from(tail.slice(0, hit)).length : null;
+    result.push({index, offset});
+  }
+  return result;
 }
 
 // Use a literal overlap only to position a window. Never generate a missing
@@ -79,16 +103,16 @@ export function readingNotice(readings: ReturnType<typeof collectReadings>, requ
     return Buffer.byteLength(fallback) <= limit ? fallback : '';
   const bySize = pages
     .slice(pages.length - entries.length)
-    .map(({text}, i) => ({text, i, cost: bytes(text) - 2}))
+    .map(({text, focus}, i) => ({text, focus, i, cost: bytes(text) - 2}))
     .sort((a, b) => a.cost - b.cost);
   let find: ReturnType<typeof locate> | undefined;
-  for (const [j, {text, i, cost}] of bySize.entries()) {
+  for (const [j, {text, focus, i, cost}] of bySize.entries()) {
     const chars = Array.from(text);
     const share = Math.floor(room / (bySize.length - j));
     const part =
       cost <= share
         ? {data: text, start: 0, end: chars.length, excerpt: false}
-        : excerpt(chars, (find ??= locate(request))(chars), share);
+        : excerpt(chars, focus ?? (find ??= locate(request))(chars), share);
     Object.assign(entries[i], part);
     room -= bytes(part.data) - 2;
   }

@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import {positions} from './readings.ts';
 import {minimumFor, requirements, shortage, type Routes} from './plan.ts';
 import type {
   Activity,
@@ -12,6 +13,7 @@ import type {
   OperationPlan,
   OperationReceipt,
   Outcome,
+  ReadingPosition,
   Shortfall,
   ToolKind,
   Writer
@@ -32,8 +34,20 @@ const plan = z.strictObject({reads: nonnegative, changes: nonnegative, required:
 const readbacks = z.array(z.strictObject({change: name, reads: z.array(name).max(128)})).max(128);
 const extension = z.strictObject({reads: nonnegative.max(16), required: z.array(name).max(16)});
 const operation = z.strictObject({name, argumentsJson: z.string().max(7000)});
+const focus = z
+  .array(
+    z.strictObject({
+      index: nonnegative.min(1).max(16),
+      from: nonnegative.max(16000),
+      find: z.string().max(96)
+    })
+  )
+  .min(1)
+  .max(3);
 const choice = z.union([
-  z.strictObject({kind: z.enum(['blocked', 'ready'])}),
+  z.strictObject({kind: z.literal('blocked')}),
+  z.strictObject({kind: z.literal('ready'), focus: focus.optional()}),
+  z.strictObject({kind: z.literal('review'), focus}),
   z.strictObject({
     kind: z.literal('next'),
     plan: plan.optional(),
@@ -128,12 +142,15 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const events: OperationEvent[] = [];
   let goal: OperationPlan | undefined;
   let revisions = 0;
+  let review: ReadingPosition[] | undefined;
+  const reviewed = new Set<string>();
   const finish = (outcome: Outcome, shortfall?: Shortfall): OperationResult => ({
     receipt: {
       ...activity,
       outcome,
       ...(shortfall ? {shortfall} : {}),
       ...(revisions ? {revisions} : {}),
+      ...(reviewed.size ? {reviews: reviewed.size} : {}),
       requiredChanges: goal?.changes ?? 0,
       requiredReads: goal?.reads ?? 0
     },
@@ -276,6 +293,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const value: Choice = await choose(
       {
         ...activity,
+        ...(review ? {review: structuredClone(review)} : {}),
         ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
         remaining: max.calls - activity.calls,
         availableReads: Math.max(0, available()),
@@ -290,15 +308,39 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const parsed = choice.safeParse(value);
     if (!parsed.success) return finish('invalid');
     const step = parsed.data;
+    review = undefined;
     if (step.kind === 'blocked') return finish('blocked');
+    if (step.kind === 'review') {
+      if (!goal) return finish('invalid');
+      const issue = checkPlan();
+      if (issue) return finish('infeasible', issue);
+      review = positions(events, step.focus);
+      if (!review) return finish('invalid');
+      // One decision, no new evidence or permission. Do not keep the
+      // search terms in any event or receipt.
+      const fingerprint = JSON.stringify(step.focus.toSorted((a, b) => a.index - b.index));
+      if (reviewed.has(fingerprint)) return finish('stalled');
+      reviewed.add(fingerprint);
+      continue;
+    }
     if (step.kind === 'ready') {
       if (!goal || pending() || activity.reads < goal.reads || goal.required.some(id => !used.has(id)))
+        return finish('incomplete');
+      const selected = positions(events, step.focus ?? []);
+      if (
+        !selected ||
+        selected.some(({index, offset}) => {
+          const entry = events[index - 1].result;
+          return offset === null || !entry.ok || entry.truncated;
+        })
+      )
         return finish('incomplete');
       const stale = checkedAt === activity.calls ? checks.slice(0, -1) : checks;
       for (const rule of stale) {
         const valid = await test(rule);
         if (valid !== true) return finish(valid === false ? 'different' : 'unknown');
       }
+      for (const {index, offset} of selected) events[index - 1].focus = offset!;
       return finish(!goal.changes ? 'observed' : activity.confirmed ? 'confirmed' : 'already');
     }
     if (step.kind !== 'next' || (goal && step.plan)) return finish('invalid');

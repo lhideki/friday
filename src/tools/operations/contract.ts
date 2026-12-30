@@ -13,8 +13,13 @@ export interface OperationPlan {
 // Only add prerequisites. The initial change count and mandatory actions
 // cannot be reduced or replaced after seeing tool output.
 export type PlanExtension = Pick<OperationPlan, 'reads' | 'required'>;
+// Event numbers start at 1. Offsets count Unicode code points from 0.
+export type ReadingRequest = {index: number; from: number; find: string};
+export type ReadingPosition = {index: number; offset: number | null};
 export type Choice =
-  | {kind: 'blocked' | 'ready'}
+  | {kind: 'blocked'}
+  | {kind: 'ready'; focus?: ReadingRequest[]}
+  | {kind: 'review'; focus: ReadingRequest[]}
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
 export type Shortfall =
   | {kind: 'tool' | 'permission' | 'readback' | 'plan'}
@@ -52,6 +57,7 @@ export interface OperationReceipt extends Activity {
   outcome: Outcome;
   shortfall?: Shortfall;
   revisions?: number;
+  reviews?: number;
   requiredChanges: number;
   requiredReads: number;
 }
@@ -59,9 +65,11 @@ export interface OperationEvent {
   kind: ToolKind;
   call: Operation;
   result: Observation;
+  focus?: number;
 }
 export interface OperationContext extends Activity {
   goal?: OperationPlan;
+  review?: ReadingPosition[];
   // Remaining calls and decisions, including final verification.
   minimum?: {calls: number; turns: number};
   remaining: number;
