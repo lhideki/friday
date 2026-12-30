@@ -124,7 +124,14 @@ test('Event Stream は一時停止中も別の画面からの再開と完了を�
 });
 
 test('固定したロゴ、実行と再生のアニメーション、動きを減らす設定を確認します', async t => {
-  const {base, page, runtime} = await dashboard(t, {pace: 150});
+  const {provider} = await fakeProvider();
+  const release = Promise.withResolvers<void>();
+  const complete = provider.complete.bind(provider);
+  provider.complete = async request => {
+    if (request.task === 'T2') await release.promise;
+    return complete(request);
+  };
+  const {base, page, runtime} = await dashboard(t, {provider});
   await page.goto(base);
   await estimate(page);
   assert.ok(await page.isHidden('#runningMark'));
@@ -148,8 +155,19 @@ test('固定したロゴ、実行と再生のアニメーション、動きを�
   }
   assert.equal((await fetch(base + '/docs/branding/friday-preview.html')).status, 404);
   await page.click('#start');
-  await page.locator('#runningMark').waitFor();
-  await page.click('#pause');
+  // Keep the mock running until the server accepts the pause. Neither
+  // Playwright's click speed nor the speed of the mock determines the state.
+  try {
+    await page.click('#confirmRun');
+    await page.locator('#runningMark').waitFor();
+    const [accepted] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/control') && res.request().method() === 'POST'),
+      page.click('#pause')
+    ]);
+    assert.ok(accepted.ok());
+  } finally {
+    release.resolve();
+  }
   await page.locator('#runningMark').waitFor({state: 'hidden'});
   const [row] = runtime.list();
   await runtime.wait(row.id);
