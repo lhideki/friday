@@ -46,7 +46,8 @@ const later = reply.extend({
     .max(3)
 });
 
-function format(schema: typeof first | typeof later | typeof opening): ResponseFormat {
+const paged = later.extend({outcome: z.enum(['next', 'ready', 'blocked', 'review', 'more'])});
+function format(schema: typeof first | typeof later | typeof opening | typeof paged): ResponseFormat {
   const json = z.toJSONSchema(schema, {target: 'draft-7'});
   delete json.$schema;
   return {
@@ -113,13 +114,20 @@ const guide =
   '許可と検査はホストが独立に決めます。変更時以外は inspection を空にします。' +
   '条件が揃えば ready、手段や枠が足りなければ blocked として actions を空にします。受付だけで完了を宣言しません。';
 
+const pageGuide =
+  '取得時に切れた読取に more がある場合だけ、同じ時点の続きが残っています。必要なら outcome を more とし、' +
+  'focus にその index と more.from、空の find を1件だけ指定し、他の配列を空にします。' +
+  '残り more.pages ページのうち最大3ページを順に取得し、1ページ1操作を使います。' +
+  '末尾までの操作枠と判断枠が足りなければ、許可済みの引数で取得範囲を絞ってください。';
+
 function observations(events: OperationEvent[], review: ReadingPosition[] = []) {
-  const rows = events.map(({kind, call, result}, i) => ({
+  const rows = events.map(({kind, call, result, more}, i) => ({
     index: i + 1,
     kind,
     name: call.name,
     ok: result.ok,
     truncated: result.ok && result.truncated,
+    ...(more ? {more} : {}),
     length: undefined as number | undefined,
     window: undefined as ReturnType<typeof excerpt> | 'not_found' | 'no_room' | undefined,
     argumentsJson: undefined as string | undefined,
@@ -201,12 +209,13 @@ function observations(events: OperationEvent[], review: ReadingPosition[] = []) 
 function parse(
   raw: unknown,
   planned: boolean,
+  canPage: boolean,
   tools: Map<string, ToolKind>
 ): {choice: Choice; proposal?: ProposedInspection} | undefined {
   // Keep the original response shape for existing local callbacks. New
   // structured provider requests always require both arrays.
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-  const parsed = planned ? later.safeParse({extension: [], focus: [], ...raw}) : first.safeParse(raw);
+  const parsed = planned ? paged.safeParse({extension: [], focus: [], ...raw}) : first.safeParse(raw);
   if (!parsed.success) return;
   const {outcome, actions, inspection} = parsed.data;
   const extend = 'extension' in parsed.data ? parsed.data.extension[0] : undefined;
@@ -214,6 +223,11 @@ function parse(
   const plan = 'plan' in parsed.data ? (parsed.data.plan as OperationPlan) : undefined;
   if (outcome !== 'next') {
     if (actions.length || inspection.length || extend) return;
+    if (outcome === 'more') {
+      if (!canPage || focus.length !== 1 || focus[0].find) return;
+      const {index, from} = focus[0];
+      return {choice: {kind: 'more', index, from}};
+    }
     if (outcome === 'review') return focus.length ? {choice: {kind: outcome, focus}} : undefined;
     if (outcome === 'ready') return {choice: {kind: outcome, ...(focus.length ? {focus} : {})}};
     return focus.length ? undefined : {choice: {kind: outcome, decision: 'declined', ...(plan ? {plan} : {})}};
@@ -276,6 +290,7 @@ export function localActions(host: LocalActions): LocalProgram {
     limits: {...limits},
     plan: fixed,
     invoke: host.invoke.bind(host),
+    readPage: host.readPage?.bind(host),
     writer: writer && {
       principal: writer.principal,
       readbacks: routes,
@@ -285,8 +300,10 @@ export function localActions(host: LocalActions): LocalProgram {
     async choose({events, goal, review, ...status}: OperationContext, signal) {
       pending = undefined;
       const compact = mode === 'compact' && !fixed;
+      const canPage = events.some(e => e.more);
       const prompt =
         (compact ? openingGuide : guide) +
+        (canPage ? pageGuide : '') +
         (compact && status.openingFailure
           ? '直前の出力は破棄しました。操作は未実行です。短い JSON を一度だけ作り直します。'
           : '') +
@@ -307,7 +324,10 @@ export function localActions(host: LocalActions): LocalProgram {
           events: observations(events, review)
         });
       signal.throwIfAborted();
-      const text = await host.select({prompt, format: format(compact ? opening : fixed ? later : first)}, signal);
+      const text = await host.select(
+        {prompt, format: format(compact ? opening : !fixed ? first : canPage ? paged : later)},
+        signal
+      );
       signal.throwIfAborted();
       if (text === undefined) return {kind: 'blocked', decision: 'unavailable'};
       const invalid = {kind: 'blocked', decision: 'invalid'} as const;
@@ -326,7 +346,7 @@ export function localActions(host: LocalActions): LocalProgram {
         if (step?.kind === 'next' || step?.kind === 'plan') fixed = step.plan;
         return step ?? invalid;
       }
-      const parsed = parse(raw, !!fixed, kinds);
+      const parsed = parse(raw, !!fixed, canPage, kinds);
       if (!parsed) return {kind: 'blocked', decision: 'invalid'};
       if (parsed.choice.kind === 'next' && parsed.choice.plan) fixed = parsed.choice.plan;
       pending = parsed.proposal;
