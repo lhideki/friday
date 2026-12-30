@@ -369,6 +369,8 @@ test('添付を選択・取り外し・貼り付け・ドロップした後に�
   assert.doesNotMatch(JSON.stringify(runtime.read(id)), /private-ref-001|iVBORw0/);
   await page.reload();
   await page.locator('#result a').first().waitFor();
+  // The result can render before the saved settings are ready for input.
+  await page.locator('.setup:not([inert])').waitFor();
   assert.equal(await page.locator('.file-chip').count(), 2);
   assert.equal(await page.locator('.file-chip img').count(), 0);
   assert.match(await page.innerText('#fileHint'), /指定し直し/);

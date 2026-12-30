@@ -42,6 +42,8 @@ test('履歴を読み直しても、反復の自動設定と利用者が指定�
     assert.equal(s.status, 'completed');
     await page.goto(base + '/?run=' + id);
     await page.locator('#result a').first().waitFor();
+    // The result can render before the saved settings are ready for input.
+    await page.locator('.setup:not([inert])').waitFor();
     assert.equal(await page.inputValue('#history'), id);
     assert.equal(await page.inputValue('#iterations'), iterations ? '3' : '');
     await page.fill('#budget', '1');
