@@ -28,7 +28,10 @@ export type Choice =
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
 export type LimitShortfall = {kind: 'calls' | 'turns' | 'changes'; required: number; available: number};
 export type Shortfall = {kind: 'tool' | 'permission' | 'readback' | 'plan'} | LimitShortfall;
-export type Observation = {ok: false} | {ok: true; data: string; truncated: boolean};
+// Optional host classification for ordinary reads. Never forward an error
+// message, infer absence from a failure or automatically repeat an action.
+export type ReadFailure = 'arguments' | 'execution';
+export type Observation = {ok: false; failure?: ReadFailure} | {ok: true; data: string; truncated: boolean};
 // Only an ordinary authorized read may offer a fixed-size, immutable
 // snapshot. The session supplies its identifier. Only the host sees it.
 export interface ReadSnapshot {

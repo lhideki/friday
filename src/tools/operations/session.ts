@@ -80,6 +80,8 @@ const reply = z.union([
   z.strictObject({ok: z.literal(false)}),
   z.strictObject({ok: z.literal(true), data: z.string().max(16000), truncated: z.boolean()})
 ]);
+const readFailure = z.strictObject({ok: z.literal(false), failure: z.enum(['arguments', 'execution'])});
+const researchReply = z.union([reply, readFailure]);
 
 export interface OperationResult {
   receipt: OperationReceipt;
@@ -301,7 +303,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const raw = snapshot
         ? await invoke({...call}, signal, undefined, snapshot)
         : await invoke({...call}, signal, ticket);
-      const response = reply.safeParse(raw);
+      const response = (goal?.changes === 0 && kind === 'read' ? researchReply : reply).safeParse(raw);
       if (response.success) event.result = response.data;
       else if (snapshot) {
         const start = firstPage.safeParse(raw);
