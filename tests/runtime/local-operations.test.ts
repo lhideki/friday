@@ -275,3 +275,65 @@ test('文書作成でも依頼された操作が未確認なら完了にしま�
     assert.equal(state.status, 'failed');
   }
 });
+
+for (const strategy of ['single', 'hierarchical']) {
+  test(strategy + ' で複数ページの読取を渡し、取得時の欠落と引き渡しの省略を分けます', async t => {
+    const mission = 'それぞれの点検区画について、照合番号を調べてください。';
+    const pages = ['北', '東', '西'].map(
+      (name, i) => '以前の記録📝'.repeat(330) + '照合番号「' + name + (501 + i) + '」' + '追記'.repeat(1050)
+    );
+    const {provider, chats} = await fakeProvider(undefined, replies);
+    const runtime = new Runtime({dir: ':memory:', provider});
+    t.after(() => runtime.close());
+    const id = runtime.startLocal(
+      {mission, strategy, languageRoles: true, agentTools: true, budget: 1500000},
+      {
+        mission,
+        discloseReads: true,
+        open: () => ({
+          tools: [{name: 'read', kind: 'read'}],
+          limits: {calls: 6, changes: 0, turns: 3},
+          plan: {reads: 3, changes: 0, required: ['read']},
+          choose: async ({turns}) =>
+            turns === 3
+              ? {kind: 'ready'}
+              : {
+                  kind: 'next',
+                  actions: [0, 1, 2].map(i => ({
+                    name: 'read',
+                    argumentsJson: JSON.stringify({page: (turns - 1) * 3 + i, tag: 'HIDDEN_ARG'})
+                  }))
+                },
+          invoke: async ({argumentsJson}) => {
+            const {page} = JSON.parse(argumentsJson);
+            if (page === 4) return {ok: false};
+            return {ok: true, data: pages[page] ?? (page === 3 ? 'HIDDEN_FRAGMENT' : '   '), truncated: page === 3};
+          }
+        })
+      }
+    );
+    const state = await runtime.wait(id);
+    assert.equal(state.status, 'completed');
+    assert.equal(state.localOperations?.receipt?.reads, 3);
+    const text = chats.find(x => x.task === 'T2')!.prompt;
+    const line = text.split('\n').find(x => x.startsWith('{') && x.includes('"entries"'))!;
+    assert.ok(line);
+    const handoff = JSON.parse(line);
+    assert.equal(handoff.entries.length, 3);
+    assert.equal(handoff.omitted, true);
+    assert.deepEqual(handoff.unavailable, {truncated: 1, failed: 1, empty: 1});
+    assert.deepEqual(
+      handoff.entries.map((x: {index: number}) => x.index),
+      [1, 2, 3]
+    );
+    for (const [i, part] of handoff.entries.entries()) {
+      assert.equal(part.length, Array.from(pages[i]).length);
+      assert.equal(part.data, Array.from(pages[i]).slice(part.start, part.end).join(''));
+      assert.equal(part.excerpt, true);
+      assert.match(part.data, /照合番号「[北東西]50[1-3]」/);
+    }
+    assert.doesNotMatch(JSON.stringify(chats), /HIDDEN_ARG|HIDDEN_FRAGMENT/);
+    assert.ok(chats.filter(c => c.prompt.includes('以前の記録')).every(c => c.task === 'T2'));
+    assert.doesNotMatch(JSON.stringify(runtime.read(id)), /以前の記録|HIDDEN_ARG|HIDDEN_FRAGMENT/);
+  });
+}
