@@ -13,6 +13,7 @@ import {createDashboard} from '../../src/server/server.ts';
 import {adjustment, counter} from '../fixtures/artifact-fixture.ts';
 import {expectValue} from '../fixtures/assertions.ts';
 import {providerWithMissingDueDate} from '../fixtures/bilingual-fixture.ts';
+import {confirmOnlyRun} from '../fixtures/dashboard.ts';
 import {listen} from '../fixtures/http.ts';
 import {decisionResponse, fakeProvider, generationRequest, generationReply} from '../fixtures/research-fixture.ts';
 
@@ -178,18 +179,26 @@ test('管制画面から実行、介入、再生、再接続、監査、生成�
   // before the new revision, and the retry assertion becomes nondeterministic.
   const entered = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
+  const retrying = Promise.withResolvers<void>();
+  const correction = Promise.withResolvers<void>();
   const complete = provider.complete!.bind(provider);
   let firstDesign = true;
+  let attempts = 0;
   provider.complete = async req => {
     if (firstDesign && req.task === 'T1') {
       firstDesign = false;
       entered.resolve();
       await gate.promise;
     }
+    if (req.task === 'T2' && ++attempts === 2) {
+      retrying.resolve();
+      await correction.promise;
+    }
     return complete(req);
   };
   t.after(() => gate.resolve());
-  const r = new Runtime({dir: ':memory:', pace: 120, provider});
+  t.after(() => correction.resolve());
+  const r = new Runtime({dir: ':memory:', pace: 0, provider});
   t.after(() => r.close());
   const base = await listen(createDashboard(r), t);
   const browser = await chromium.launch({chromiumSandbox: true});
@@ -225,11 +234,17 @@ test('管制画面から実行、介入、再生、再接続、監査、生成�
   await page.click('#steer');
   await page.locator('.event').filter({hasText: '期限を追加'}).waitFor();
   await page.click('#resume');
-  // The deliberately incomplete T2 reply must trigger a visible retry before
-  // the corrected app is verified. Check each milestone with the usual timeout.
-  await page.locator('#log .event').filter({hasText: /RETRY/}).first().waitFor();
-  await page.locator('#result a').first().waitFor();
   const id = r.list()[0].id;
+  // The first browser check must trigger a visible retry before the
+  // provider returns the corrected app for the second check.
+  try {
+    await retrying.promise;
+    await page.locator('#log .event').filter({hasText: /RETRY/}).first().waitFor();
+  } finally {
+    correction.resolve();
+  }
+  assert.equal((await r.wait(id)).status, 'completed');
+  await page.locator('#result a').first().waitFor();
   const {state, events} = r.read(id);
   assert.equal(state.rev, 2);
   assert.ok(events[0].definition);
@@ -485,14 +500,7 @@ test('キーだけで候補を取得し、命題だけで管制画面から担�
   await page.click('#start');
   // The run itself verifies the app twice in separate browsers. Wait for
   // that work before timing the display of the completed result.
-  const launch = page.waitForResponse(res => res.url() === base + '/api/runs' && res.request().method() === 'POST');
-  await page.click('#confirmRun');
-  const accepted = await launch;
-  assert.equal(accepted.status(), 201);
-  const {id} = await accepted.json();
-  assert.equal(r.list().length, 1);
-  assert.equal(r.list()[0].id, id);
-  const state = await r.wait(id);
+  const state = await confirmOnlyRun(page, base, r);
   await page.locator('#result a').first().waitFor();
   assert.equal(state.plan.config.budgetMode, 'auto');
   assert.equal(state.plan.config.budget, Math.round(Number(await page.locator('#budget').inputValue()) * 1e6));

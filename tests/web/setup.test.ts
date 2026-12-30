@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {Page, Request} from 'playwright';
 import {counter} from '../fixtures/artifact-fixture.ts';
-import {dashboard, estimate} from '../fixtures/dashboard.ts';
+import {confirmOnlyRun, dashboard, estimate} from '../fixtures/dashboard.ts';
 import {fakeProvider} from '../fixtures/research-fixture.ts';
 import {useLocalData} from '../fixtures/local-data.ts';
 
@@ -442,9 +442,9 @@ test('編成・予算を変更後、推定して実行の1操作で最新条件�
   await page.click('#start');
   await page.locator('#runDialog[open]').waitFor();
   assert.equal(chats.filter(c => c.task === 'ESTIMATE').length, 2);
-  await page.click('#confirmRun');
+  const run = await confirmOnlyRun(page, base, runtime);
+  assert.equal(run.status, 'completed');
   await page.locator('#streamState').filter({hasText: '完了'}).waitFor();
-  const [run] = runtime.list();
-  assert.equal(runtime.state(run.id).plan.resolved, 'single');
-  assert.equal(runtime.state(run.id).plan.config.budget, 1000000);
+  assert.equal(run.plan.resolved, 'single');
+  assert.equal(run.plan.config.budget, 1000000);
 });
