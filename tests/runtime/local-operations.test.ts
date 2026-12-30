@@ -386,3 +386,51 @@ for (const strategy of ['single', 'hierarchical']) {
     assert.doesNotMatch(JSON.stringify(r.read(id)), /改訂後|記録🗂️/);
   });
 }
+
+test('操作失敗の報告を残り枠、読取元の欠落、実行後の未確認に分け、判断担当と監査記録で一致させます', async t => {
+  for (const kind of ['infeasible', 'partial', 'unknown', 'unattributed', 'different'] as const) {
+    const {provider, chats} = await fakeProvider(undefined, replies);
+    const runtime = new Runtime({dir: ':memory:', provider});
+    t.after(() => runtime.close());
+    const {grant, local} = example(kind === 'partial' ? 'confirmed' : kind);
+    if (kind === 'partial') {
+      const open = grant.open;
+      grant.open = job => ({
+        ...open(job),
+        invoke: async () => ({ok: true, data: 'PRIVATE_PART', truncated: true})
+      });
+    }
+    const id = runtime.startLocal(
+      {mission, strategy: 'single', languageRoles: true, agentTools: true, budget: 1500000},
+      grant
+    );
+    const s = await runtime.wait(id);
+    const check = s.reports.find(c => c.name.startsWith('ローカル操作'));
+    assert.equal(s.status, 'failed');
+    assert.ok(check && !check.ok);
+    assert.equal(s.observation?.stop, 'operations');
+    assert.ok(s.observation?.text.includes(check.name));
+    const sentence = check.name.split('　').at(-1)!;
+    assert.ok(chats.some(c => c.task === 'T4' && c.prompt.includes(sentence)));
+    if (kind === 'infeasible') {
+      assert.match(sentence, /操作枠.*必要 3.*残り 2/);
+      assert.ok(s.localOperations?.receipt);
+      s.localOperations.receipt.shortfall = {kind: 'tool'};
+      assert.deepEqual(runtime.state(id).localOperations?.receipt?.shortfall, {
+        kind: 'calls',
+        required: 3,
+        available: 2
+      });
+    } else if (kind === 'partial') {
+      assert.match(sentence, /変更前.*途中切れ 1/);
+      assert.equal(local.changes, 0);
+    } else {
+      assert.equal(local.changes, 1);
+      assert.match(sentence, /変更の試行 1.*照合済み 0/);
+      assert.match(sentence, /再送/);
+      if (kind === 'unknown') assert.match(sentence, /変更後.*失敗 1/);
+      if (kind === 'unattributed') assert.match(sentence, /実行者/);
+    }
+    assert.doesNotMatch(JSON.stringify(runtime.read(id)), /PRIVATE|APP_OBSERVATION/);
+  }
+});

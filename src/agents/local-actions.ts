@@ -198,11 +198,12 @@ function parse(
   const {outcome, actions, inspection} = parsed.data;
   const extend = 'extension' in parsed.data ? parsed.data.extension[0] : undefined;
   const focus = 'focus' in parsed.data ? parsed.data.focus : [];
+  const plan = 'plan' in parsed.data ? (parsed.data.plan as OperationPlan) : undefined;
   if (outcome !== 'next') {
     if (actions.length || inspection.length || extend) return;
     if (outcome === 'review') return focus.length ? {choice: {kind: outcome, focus}} : undefined;
     if (outcome === 'ready') return {choice: {kind: outcome, ...(focus.length ? {focus} : {})}};
-    return focus.length ? undefined : {choice: {kind: outcome}};
+    return focus.length ? undefined : {choice: {kind: outcome, decision: 'declined', ...(plan ? {plan} : {})}};
   }
   if (!actions.length || focus.length) return;
   if (
@@ -210,7 +211,6 @@ function parse(
     (actions.length !== 1 || tools.get(actions[0].name) !== 'change' || tools.get(inspection[0].read.name) !== 'read')
   )
     return;
-  const plan = 'plan' in parsed.data ? (parsed.data.plan as OperationPlan) : undefined;
   return {
     choice: {kind: 'next', actions, ...(plan ? {plan} : {}), ...(extend ? {extend} : {})},
     proposal: inspection[0]
@@ -280,9 +280,9 @@ export function localActions(host: LocalActions): LocalProgram {
       signal.throwIfAborted();
       const text = await host.select({prompt, format: format(fixed ? later : first)}, signal);
       signal.throwIfAborted();
-      if (text === undefined) return {kind: 'blocked'};
+      if (text === undefined) return {kind: 'blocked', decision: 'unavailable'};
       const parsed = parse(text, !!fixed, kinds);
-      if (!parsed) return {kind: 'blocked'};
+      if (!parsed) return {kind: 'blocked', decision: 'invalid'};
       if (parsed.choice.kind === 'next' && parsed.choice.plan) fixed = parsed.choice.plan;
       pending = parsed.proposal;
       return parsed.choice;

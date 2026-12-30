@@ -1,6 +1,6 @@
 import type {Check, ReservedCall, Run, Task} from '../contracts/index.ts';
 import {primaryRole} from '../shared/roles.ts';
-import type {LocalProgram, OperationReceipt, Outcome} from '../tools/operations/contract.ts';
+import type {LocalProgram, OperationReceipt, Outcome, Shortfall} from '../tools/operations/contract.ts';
 import {collectReadings, readingNotice} from '../tools/operations/readings.ts';
 import {fulfilled, runOperations} from '../tools/operations/session.ts';
 import type {Runtime} from './runtime.ts';
@@ -71,12 +71,53 @@ const labels: Record<Outcome, string> = {
   unknown: '操作の結果または対象の状態を確認できません。',
   incomplete: '必要な操作または確認が不足しています。',
   invalid: '操作計画または要求の形式を確認できません。',
-  infeasible: '必要な権限または実行と確認の枠が不足しています。',
+  infeasible: '提示された計画を現在の条件では実行できません。',
   stalled: '新しい情報が得られないため追加操作を停止しました。',
   limit: '操作回数の上限内で確認を終えられません。',
-  denied: '操作または確認に必要な許可がありません。',
+  denied: '提案された操作または確認は許可条件を満たしません。',
   blocked: '操作を完了できませんでした。'
 };
+
+function shortageText(issue: Shortfall) {
+  if ('required' in issue) {
+    const unit = {calls: '操作枠', turns: '判断枠', changes: '変更枠'}[issue.kind];
+    return `提示された計画の${unit}が不足しています (必要 ${issue.required}、残り ${issue.available})。`;
+  }
+  return {
+    plan: '提示された前提と必要な操作数が整合しません。',
+    tool: '提示された計画に必要な機能が操作一覧にありません。',
+    permission: '提示された計画で必要な変更の許可を確認できません。',
+    readback: '提示された計画に使える状態確認の読取が登録されていません。'
+  }[issue.kind];
+}
+
+// One deterministic explanation for the operator, the author and the audit.
+// Do not echo proposed reasons, queries, tool names or response content.
+export function explainOperations(receipt?: OperationReceipt): string {
+  if (!receipt) return labels.incomplete;
+  if (fulfilled(receipt)) return labels[receipt.outcome];
+  const {shortfall, decision, failedCheck, unavailable, changes, confirmed, already} = receipt;
+  const parts: string[] = [];
+  if (decision)
+    parts.push(
+      {
+        unavailable: '操作の判断を取得できませんでした。',
+        invalid: '操作の判断が指定の形式を満たしません。',
+        declined: '操作担当が続行を見送りました。'
+      }[decision]
+    );
+  if (failedCheck)
+    parts.push(
+      {before: '変更前の確認', after: '変更後の確認', final: '最後の再照合'}[failedCheck] + 'で停止しました。'
+    );
+  if (shortfall) parts.push(shortageText(shortfall));
+  else if (!decision) parts.push(labels[receipt.outcome]);
+  if (unavailable)
+    parts.push(`読取の途中切れ ${unavailable.truncated}、空 ${unavailable.empty}、失敗 ${unavailable.failed}。`);
+  parts.push(`変更の試行 ${changes}、照合済み ${confirmed}、変更不要 ${already}。`);
+  if (changes) parts.push('変更が反映された可能性があります。再送する前に実行記録と現在の状態を確認してください。');
+  return parts.join('');
+}
 
 export function operationCheck(s: Run): Check | undefined {
   if (!s.localOperations) return;
@@ -85,7 +126,7 @@ export function operationCheck(s: Run): Check | undefined {
   return {
     target: 'T2',
     ok: !!valid && fulfilled(receipt),
-    name: 'ローカル操作　' + labels[valid ? receipt.outcome : 'incomplete']
+    name: 'ローカル操作　' + explainOperations(valid ? receipt : undefined)
   };
 }
 
@@ -105,8 +146,8 @@ function notice(receipt: OperationReceipt | undefined) {
     : '';
   return (
     '\nローカル操作の検査結果　' +
-    labels[receipt?.outcome ?? 'incomplete'] +
-    counts +
+    explainOperations(receipt) +
+    (receipt && fulfilled(receipt) ? counts : '') +
     '実行と観測を区別し、未確認の操作を完了したと報告しないでください。'
   );
 }
