@@ -10,15 +10,22 @@ const header =
 // responses before retaining any material for the authorized author.
 export function collectReadings(events: OperationEvent[]) {
   const unavailable = {truncated: 0, failed: 0, empty: 0};
-  const pages: {index: number; tool: string; text: string; focus?: number}[] = [];
+  const pages: {index: number; tool: string; text: string; focus?: number; additionalFocus?: number[]}[] = [];
   let lastChange = 0;
-  for (const [i, {kind, call, result, focus}] of events.entries()) {
+  for (const [i, {kind, call, result, focus, additionalFocus}] of events.entries()) {
     if (kind === 'change') lastChange = i + 1;
     if (kind !== 'read') continue;
     if (!result.ok) unavailable.failed++;
     else if (result.truncated) unavailable.truncated++;
     else if (!result.data.trim()) unavailable.empty++;
-    else pages.push({index: i + 1, tool: call.name, text: result.data, focus});
+    else
+      pages.push({
+        index: i + 1,
+        tool: call.name,
+        text: result.data,
+        focus,
+        ...(additionalFocus ? {additionalFocus: [...additionalFocus]} : {})
+      });
   }
   return {pages, unavailable, lastChange};
 }
@@ -29,19 +36,15 @@ export function positions(events: OperationEvent[], requests: ReadingRequest[]):
   const result: ReadingPosition[] = [];
   for (const {index, from, find} of requests) {
     const event = events[index - 1];
-    if (
-      !event ||
-      event.kind !== 'read' ||
-      !event.result.ok ||
-      !event.result.data.trim() ||
-      result.some(p => p.index === index) ||
-      !find.isWellFormed()
-    )
+    if (!event || event.kind !== 'read' || !event.result.ok || !event.result.data.trim() || !find.isWellFormed())
       return;
     const data = Array.from(event.result.data);
     const tail = data.slice(from).join('');
     const hit = tail.indexOf(find);
     const offset = tail && hit >= 0 ? from + Array.from(tail.slice(0, hit)).length : null;
+    // Distinct anchors can identify distant facts in one observation.
+    // Aliases of the same position must not inflate the selection count.
+    if (result.some(p => p.index === index && p.offset === offset)) return;
     result.push({index, offset});
   }
   return result;
@@ -86,36 +89,69 @@ export function excerpt(chars: string[], at: number, room: number) {
 export function readingNotice(readings: ReturnType<typeof collectReadings>, request: string, limit: number) {
   const {pages, unavailable, lastChange} = readings;
   const fallback = '\n読取内容は入力枠が不足したため省略しました。';
-  const entries = pages.map(({index, tool, text}) => {
+  const sources = [...pages];
+  const entries = sources.map(({index, tool, text}) => {
     const length = Array.from(text).length;
     return {index, tool, length, start: length, end: length, excerpt: false, data: ''};
   });
-  const encode = (omitted: boolean) => header + JSON.stringify({unavailable, lastChange, omitted, entries});
+  const encode = (omitted: boolean, parts = entries) =>
+    (pages.some(p => p.additionalFocus?.length)
+      ? header.trimEnd() + '同じ index の複数の抜粋は一度の読取に由来します。\n'
+      : header) + JSON.stringify({unavailable, lastChange, omitted, entries: parts});
   // Reserve the largest possible offsets and the longer boolean provenance
   // flags before sharing the remaining budget fairly. Prefer small complete
   // observations to unused space, and keep execution order in the output.
   const costs = pages.map(({text}) => bytes(text) - 2);
   const remaining = () => limit - Buffer.byteLength(encode(false));
-  const minimum = () => costs.slice(-entries.length).reduce((sum, cost) => sum + Math.min(72, cost), 0);
-  while (entries.length > 1 && remaining() < minimum()) entries.shift();
+  const minimum = () => costs.reduce((sum, cost) => sum + Math.min(72, cost), 0);
+  while (entries.length > 1 && remaining() < minimum()) {
+    // Prefer the latest state, then explicit selections within that state.
+    // A later large result must not silently evict the chosen evidence.
+    const prior = sources.filter(p => p.index <= lastChange);
+    const group = prior.length ? prior : sources;
+    const index = sources.indexOf(group.find(p => p.focus === undefined) ?? group[0]);
+    sources.splice(index, 1);
+    entries.splice(index, 1);
+    costs.splice(index, 1);
+  }
   let room = remaining();
   if (room < 0 || (entries.length && room < Math.min(6, costs.at(-1)!)))
     return Buffer.byteLength(fallback) <= limit ? fallback : '';
-  const bySize = pages
-    .slice(pages.length - entries.length)
-    .map(({text, focus}, i) => ({text, focus, i, cost: bytes(text) - 2}))
+  const bySize = sources
+    .map(({text, focus, additionalFocus}, i) => ({text, focus, additionalFocus, i, cost: bytes(text) - 2}))
     .sort((a, b) => a.cost - b.cost);
+  const parts = entries.map(row => [row]);
   let find: ReturnType<typeof locate> | undefined;
-  for (const [j, {text, focus, i, cost}] of bySize.entries()) {
+  for (const [j, {text, focus, additionalFocus, i, cost}] of bySize.entries()) {
     const chars = Array.from(text);
     const share = Math.floor(room / (bySize.length - j));
     const part =
       cost <= share
         ? {data: text, start: 0, end: chars.length, excerpt: false}
         : excerpt(chars, focus ?? (find ??= locate(request))(chars), share);
+    // Send one entry if it covers every requested position. Otherwise
+    // reserve the cost of additional headers, including the commas, and
+    // split the original share into disjoint slices of the same source.
+    if (focus !== undefined && additionalFocus?.some(at => at < part.start || at >= part.end)) {
+      const anchors = [focus, ...additionalFocus].toSorted((a, b) => a - b);
+      const extra = (bytes(entries[i]) + 1) * (anchors.length - 1);
+      const allowance = Math.floor((share - extra) / anchors.length);
+      if (allowance >= 6) {
+        const slices = anchors.map((at, k) => {
+          const left = k ? Math.ceil((anchors[k - 1] + at) / 2) : 0;
+          const right = k + 1 < anchors.length ? Math.ceil((at + anchors[k + 1]) / 2) : chars.length;
+          const value = excerpt(chars.slice(left, right), at - left, allowance);
+          return {...entries[i], start: left + value.start, end: left + value.end, excerpt: true, data: value.data};
+        });
+        room -= extra + slices.reduce((n, row) => n + bytes(row.data) - 2, 0);
+        parts[i] = slices;
+        continue;
+      }
+    }
     Object.assign(entries[i], part);
     room -= bytes(part.data) - 2;
   }
-  const result = encode(entries.length < pages.length || entries.some(e => e.excerpt));
+  const displayed = parts.flat();
+  const result = encode(entries.length < pages.length || displayed.some(e => e.excerpt), displayed);
   return Buffer.byteLength(result) <= limit ? result : '';
 }
