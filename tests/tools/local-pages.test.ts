@@ -281,3 +281,209 @@ test('続きが枠に収まらないとき、追加ページを新しい情報�
   });
   assert.equal(receipt.calls, 1);
 });
+
+test('自動取得はホストの明示時だけ有効にし、ページを判断枠と操作枠の両方に計上します', async () => {
+  for (const enabled of [false, true]) {
+    const body = text.repeat(3);
+    const {host, run, requests, calls, views, snapshots} = fixture([next(read), done], body);
+    if (enabled) host.autoPage = 'required';
+    host.limits = {calls: 8, turns: 5, changes: 0};
+    const {events, receipt} = await run();
+    assert.equal(calls(), 1);
+    assert.equal(views.length, 2);
+    assert.equal(receipt.outcome, enabled ? 'observed' : 'incomplete');
+    assert.equal(receipt.turns, enabled ? 5 : 2);
+    assert.equal(receipt.automaticPageTurns, enabled ? 3 : undefined);
+    assert.equal(requests.length, enabled ? 7 : 0);
+    assert.equal(receipt.calls, requests.length + 1);
+    assert.equal(receipt.reads, enabled ? 1 : 0);
+    assert.equal(receipt.pagedReads, enabled ? 1 : undefined);
+    if (enabled) {
+      assert.equal(collectReadings(events).pages[0].text, body);
+      assert.deepEqual(
+        requests.map(q => q.from),
+        [3, 6, 9, 12, 15, 18, 21]
+      );
+      assert.ok(requests.every(q => q.snapshot === snapshots[0]));
+    }
+    assert.ok(!JSON.stringify([receipt, views, events]).includes(snapshots[0]));
+  }
+});
+
+test('自動取得は新しい読取のうち前提を満たす候補を1件だけ選び、別の対象を連結しません', async () => {
+  const auxiliary = {name: 'list', argumentsJson: '{}'};
+  const other = {...read, argumentsJson: '{"id":3}'};
+  const {host, run, requests, snapshots, views} = fixture([next(auxiliary, read, other), done]);
+  host.autoPage = 'required';
+  host.tools = [...host.tools, {name: auxiliary.name, kind: 'read'}];
+  // More than one complete read is still required after the first recovery.
+  host.plan = {...plan, reads: 2};
+  const {receipt, events} = await run();
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.equal(receipt.calls, 5);
+  assert.equal(receipt.automaticPageTurns, 1);
+  assert.deepEqual(
+    collectReadings(events).pages.map(p => p.index),
+    [2]
+  );
+  assert.ok(requests.every(q => q.snapshot === snapshots[1] && q.call.argumentsJson === read.argumentsJson));
+  const state = JSON.parse(views[1]);
+  assert.equal(state.pendingReads, 1);
+  assert.deepEqual(state.pendingRequired, []);
+  assert.deepEqual(
+    state.events.map((e: {more?: unknown}) => !!e.more),
+    [true, false, true]
+  );
+});
+
+test('自動取得は同じ前提を満たす場合に短い残りを優先し、必須数の充足後は追加しません', async () => {
+  const other = {...read, argumentsJson: '{"id":3}'};
+  const third = {...read, argumentsJson: '{"id":4}'};
+  const {host, run, requests} = fixture([next(read, other), next(third), done]);
+  host.autoPage = 'required';
+  host.invoke = async (op, _, __, snapshot) => ({
+    ok: true,
+    truncated: true,
+    data: part(text, 0, 3),
+    page: {snapshot: snapshot!, length: op.argumentsJson === read.argumentsJson ? 14 : 8}
+  });
+  const {receipt, events} = await run();
+  assert.equal(receipt.outcome, 'observed');
+  assert.equal(receipt.calls, 5);
+  assert.equal(receipt.pagedReads, 1);
+  assert.deepEqual(
+    requests.map(q => q.call.argumentsJson),
+    [other.argumentsJson, other.argumentsJson]
+  );
+  assert.deepEqual(
+    collectReadings(events).pages.map(p => p.index),
+    [2]
+  );
+});
+
+test('自動取得は残りの必須読取、事前照合、全変更の検査、最終判断の枠を維持します', async () => {
+  for (const delta of ['calls', 'turns', 'exact']) {
+    const {host, run, requests} = fixture([next(read), {kind: 'blocked'}]);
+    host.autoPage = 'required';
+    host.plan = {reads: 2, changes: 2, required: [read.name, write.name, 'guide']};
+    host.writer = {principal: 'local', preflight: 'all', approve: () => undefined, lookup: () => undefined};
+    // One initial call, two pages, one further read and description,
+    // seven change/check calls and a separate preparation probe.
+    host.limits = {calls: delta === 'calls' ? 12 : 13, turns: delta === 'turns' ? 5 : 6, changes: 2};
+    const {receipt} = await run();
+    assert.equal(requests.length, delta === 'exact' ? 2 : 0);
+    assert.equal(receipt.calls, delta === 'exact' ? 3 : 1);
+    assert.equal(receipt.changes, 0);
+    assert.equal(receipt.outcome, 'blocked');
+  }
+});
+
+test('自動取得で枠が足りない場合は部分取得を増やさず範囲を絞る選択を残します', async () => {
+  const narrow = {...read, argumentsJson: '{"id":2,"size":1}'};
+  for (const limit of ['turns', 'calls']) {
+    const {host, run, requests, views} = fixture([next(read), next(narrow), done], text.repeat(2));
+    host.autoPage = 'required';
+    host.limits = {calls: limit === 'calls' ? 5 : 6, turns: limit === 'turns' ? 3 : 4, changes: 0};
+    const original = host.invoke;
+    host.invoke = async (op, s, t, p) =>
+      op.argumentsJson === narrow.argumentsJson ? {ok: true, data: '範囲内', truncated: false} : original(op, s, t, p);
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'observed');
+    assert.equal(receipt.calls, 2);
+    assert.equal(requests.length, 0);
+    assert.equal(JSON.parse(views[1]).events[0].more.pages, 5);
+  }
+});
+
+test('自動取得の失敗や参照の不一致を再試行せず、未確認の結果を完全な読取にしません', async () => {
+  for (const lost of [true, false]) {
+    const {host, run, requests, views} = fixture([next(read), done], text.repeat(2));
+    host.autoPage = 'required';
+    const original = host.readPage!;
+    host.readPage = async (request, s) => {
+      const page = await original(request, s);
+      if (requests.length < 2) return page;
+      if (lost) throw Error();
+      return {...page!, snapshot: 'different'};
+    };
+    const {receipt, events} = await run();
+    assert.equal(receipt.outcome, 'incomplete');
+    assert.equal(receipt.calls, 3);
+    assert.equal(receipt.failures, 1);
+    assert.equal(receipt.automaticPageTurns, 1);
+    assert.equal(receipt.reads, 0);
+    assert.equal(requests.length, 2);
+    assert.equal(JSON.parse(views[1]).events[0].more, undefined);
+    assert.deepEqual(collectReadings(events).pages, []);
+  }
+});
+
+test('自動取得中の取り消しを確認し、後続の判断や取得を行いません', async () => {
+  const {host, requests, views} = fixture([next(read), done]);
+  host.autoPage = 'required';
+  const original = host.readPage!;
+  const cancel = new AbortController();
+  host.readPage = async (request, s) => {
+    const page = await original(request, s);
+    cancel.abort();
+    return page;
+  };
+  await assert.rejects(runOperations(host, cancel.signal), {name: 'AbortError'});
+  assert.equal(requests.length, 1);
+  assert.equal(views.length, 1);
+});
+
+test('自動取得で部分応答による中断を防ぎ、原文末尾を入力上限内で担当に提示します', async () => {
+  const body = '長い日本語の観測🐦。'.repeat(800) + '目印の行';
+  const width = 2400;
+  const {host, requests} = fixture([], body, width);
+  const questions: string[] = [];
+  const program = localActions({
+    limits: host.limits,
+    invoke: host.invoke,
+    readPage: host.readPage,
+    autoPage: 'required',
+    mission: '末尾の記載を確認します。',
+    opening: 'compact',
+    tools: [{name: read.name, kind: 'read', signature: 'id'}],
+    async select({prompt}) {
+      const {events} = JSON.parse(prompt.split('\n').at(-1)!);
+      questions.push(prompt);
+      assert.ok(Buffer.byteLength(JSON.stringify(events)) <= 12600);
+      if (!events.length) return JSON.stringify({outcome: 'next', plan, actions: [read]});
+      const [seen] = events;
+      const eligible =
+        !seen.truncated && seen.argumentsJson === read.argumentsJson && seen.window?.data.endsWith('目印の行');
+      return JSON.stringify({
+        outcome: eligible ? 'ready' : 'blocked',
+        actions: [],
+        inspection: [],
+        extension: [],
+        focus: []
+      });
+    }
+  });
+  const {receipt, events} = await runOperations(program, signal());
+  assert.equal(receipt.outcome, 'observed');
+  assert.equal(questions.length, 2);
+  assert.equal(requests.length, 3);
+  assert.equal(receipt.turns, 3);
+  assert.equal(receipt.calls, 4);
+  assert.equal(collectReadings(events).pages[0].text, body);
+});
+
+test('自動取得は満たせない必須操作を置き換えず、追加の取得や最終判断を代行しません', async () => {
+  for (const required of [true, false]) {
+    const {host, run, requests, views, calls} = fixture([next(read), {kind: 'blocked', decision: 'declined'}, done]);
+    host.autoPage = 'required';
+    host.tools = [...host.tools, {name: 'lookup', kind: 'read'}];
+    if (!required) host.plan = {...plan, required: ['lookup']};
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'blocked');
+    assert.equal(receipt.decision, 'declined');
+    assert.equal(receipt.reads, required ? 1 : 0);
+    assert.equal(requests.length, required ? 2 : 0);
+    assert.equal(calls(), 1);
+    assert.equal(views.length, 2);
+  }
+});

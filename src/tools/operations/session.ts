@@ -106,7 +106,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let goal: OperationPlan | undefined;
   const pages = new Map<OperationEvent, NonNullable<ReturnType<typeof continuation>>>();
   let pageCalls = 0,
-    pagedReads = 0;
+    pagedReads = 0,
+    automaticPageTurns = 0;
   function discardPages() {
     for (const event of pages.keys()) delete event.more;
     pages.clear();
@@ -148,6 +149,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(Object.values(unavailable).some(n => n > 0) ? {unavailable: Object.freeze(unavailable)} : {}),
         ...(revisions ? {revisions} : {}),
         ...(pageCalls ? {pageCalls, pagedReads} : {}),
+        ...(automaticPageTurns ? {automaticPageTurns} : {}),
         ...(reviewed.size ? {reviews: reviewed.size} : {}),
         requiredChanges: goal?.changes ?? 0,
         requiredReads: goal?.reads ?? 0
@@ -161,7 +163,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const max = scope.data;
   const allowed = new Map(catalog.data.map(t => [t.name, t.kind]));
   if (allowed.size !== catalog.data.length) return finish('invalid');
-  const {choose, invoke, readPage} = host;
+  const {choose, invoke, readPage, autoPage} = host;
   const writer = host.writer && {...host.writer};
   let routes: Routes | undefined;
   if (writer?.readbacks !== undefined) {
@@ -340,27 +342,63 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     drafts.length = 0;
     return;
   }
+  // A complete snapshot satisfies at most one pending read. Both manual
+  // and host-directed paging must be able to finish the whole tail.
+  function pageBudget(event: OperationEvent, turns: number, preparation = 0) {
+    const count = event.more!.pages;
+    const information = neededReads(event.call.name) + remaining('describe');
+    const rest = minimumFor(goal!.changes, pending(), information, false);
+    const issue = shortage(
+      {calls: count + rest.calls + preparation, turns: Math.ceil(count / 3) + rest.turns, changes: pending()},
+      {calls: max.calls - activity.calls, turns, changes: max.changes - activity.changes}
+    );
+    return {count, information, issue};
+  }
+  function selectTail(first: number) {
+    if (autoPage !== 'required' || !readPage || checks.length || drafts.length || !neededReads()) return;
+    const required = new Set(missing());
+    // Leave room for all later targets, even if matching reads might
+    // eventually reduce their preparation cost.
+    const probes = writer?.preflight === 'all' ? Math.max(0, pending() - 1) : 0;
+    return events
+      .slice(first)
+      .filter(
+        e =>
+          e.more &&
+          pages.has(e) &&
+          neededReads(e.call.name) < neededReads() &&
+          !pageBudget(e, max.turns - activity.turns, probes).issue
+      )
+      .sort(
+        (a, b) => Number(required.has(b.call.name)) - Number(required.has(a.call.name)) || a.more!.pages - b.more!.pages
+      )[0];
+  }
+  let tail: OperationEvent | undefined;
   let stagnant = 0;
   while (activity.turns < max.turns) {
     signal.throwIfAborted();
     const previous = activity.calls;
     activity.turns++;
-    const value: Choice = await choose(
-      {
-        ...activity,
-        ...(review ? {review: structuredClone(review)} : {}),
-        ...(openingFailure ? {openingFailure} : {}),
-        ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
-        remaining: max.calls - activity.calls,
-        availableReads: Math.max(0, available()),
-        ...(drafts.length ? {prepared: drafts.map(d => ({...d.call}))} : {}),
-        pendingChanges: unproposed(),
-        pendingReads: neededReads(),
-        pendingRequired: missing(),
-        events: structuredClone(events)
-      },
-      signal
-    );
+    // Drive exactly the same validated 'more' action. Each batch of up
+    // to three pages consumes a turn even when no model is called.
+    const value: Choice = tail?.more
+      ? {kind: 'more', index: events.indexOf(tail) + 1, from: tail.more.from}
+      : await choose(
+          {
+            ...activity,
+            ...(review ? {review: structuredClone(review)} : {}),
+            ...(openingFailure ? {openingFailure} : {}),
+            ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
+            remaining: max.calls - activity.calls,
+            availableReads: Math.max(0, available()),
+            ...(drafts.length ? {prepared: drafts.map(d => ({...d.call}))} : {}),
+            pendingChanges: unproposed(),
+            pendingReads: neededReads(),
+            pendingRequired: missing(),
+            events: structuredClone(events)
+          },
+          signal
+        );
     signal.throwIfAborted();
     const parsed = choice.safeParse(value);
     if (!parsed.success) return finish('invalid');
@@ -402,21 +440,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const event = events[step.index - 1];
       const cursor = pages.get(event);
       if (!goal || !readPage || !cursor || !event.more || event.more.from !== step.from) return finish('denied');
-      // A complete snapshot can fulfill only one information prerequisite.
-      // Reserve its entire tail and all outstanding checks before fetching.
-      const count = event.more.pages;
-      const rest = minimumFor(goal.changes, pending(), neededReads(event.call.name) + remaining('describe'), false);
-      const issue = shortage(
-        {calls: count + rest.calls, turns: Math.ceil(count / 3) + rest.turns, changes: pending()},
-        {
-          calls: max.calls - activity.calls,
-          turns: max.turns - activity.turns + 1,
-          changes: max.changes - activity.changes
-        }
-      );
+      if (tail) automaticPageTurns++;
+      const {count, information, issue} = pageBudget(event, max.turns - activity.turns + 1);
       if (issue)
         return finish('infeasible', issue, undefined, {
-          ...demandFor(goal.changes, pending(), neededReads(event.call.name) + remaining('describe'), false),
+          ...demandFor(goal.changes, pending(), information, false),
           pages: count
         });
       for (let i = 0; i < Math.min(count, 3); i++) {
@@ -445,6 +473,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           }
         }
       }
+      if (!event.more) tail = undefined;
       if (event.result.ok && event.result.data.trim())
         review = [{index: step.index, offset: Array.from(event.result.data).length - 1}];
       const after = checkPlan();
@@ -531,6 +560,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const available = max.turns - activity.turns + 1;
       if (required > available) return finish('infeasible', {kind: 'turns', required, available});
     }
+    const first = events.length;
     for (const request of batch) {
       if (!request) return finish('invalid');
       const kind = allowed.get(request.name)!;
@@ -589,6 +619,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     // could not meet the immutable requirements.
     const after = checkPlan();
     if (after) return finish('infeasible', after);
+    tail = selectTail(first);
     stagnant = !drafts.length && activity.calls === previous ? stagnant + 1 : 0;
     if (stagnant >= 2) return finish('stalled');
   }
