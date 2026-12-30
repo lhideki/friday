@@ -62,7 +62,15 @@ export interface BudgetAudit {
   accounts: Account[];
 }
 
+export interface FundingOutlook {
+  // Advisory only. The Observer still checks each real batch at its ceiling.
+  peak: number;
+  retry: number;
+  batches: number;
+}
+
 export interface Intervention {
+  outlook?: FundingOutlook;
   role: string;
   action: string;
   phase?: string;
