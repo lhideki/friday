@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {officerReserve} from '../../src/agents/officers.ts';
+import {fakeProvider} from '../fixtures/research-fixture.ts';
 import {observe} from '../../src/agents/observer.ts';
 import {reviewResources, timeReview} from '../../src/runtime/resources.ts';
 import {createRun} from '../../src/runtime/state.ts';
@@ -153,3 +155,53 @@ test('時間到達時の観測と終了報告に同じ案を残し、上限と�
     false
   );
 });
+
+for (const [budget, phase] of [
+  [160000, 'dispatch'],
+  [300000, 'verification']
+] as const) {
+  test(phase + ' で追加査読を依頼しなくても、未実行の報告費を一度だけ含めます', async t => {
+    const {provider, chats} = await fakeProvider();
+    const complete = provider.complete.bind(provider);
+    provider.complete = async req => {
+      const result = await complete(req);
+      return {...result, input: req.upperInput ?? result.input, output: req.limit ?? result.output};
+    };
+    const runtime = new Runtime({
+      dir: ':memory:',
+      provider,
+      runner: async () => [
+        {name: '初回検査', ok: true, target: 'T2'},
+        {name: '修正箇所', ok: false, target: 'T3'}
+      ]
+    });
+    t.after(() => runtime.close());
+    const id = runtime.start({
+      mission: '一般的なタスク管理ツールを作成してください。追加の査読は不要です。',
+      budget,
+      iterations: 3,
+      strategy: 'single',
+      languageRoles: true
+    });
+    const state = await runtime.wait(id);
+    const advice = state.observation;
+    assert.equal(state.status, 'limit');
+    assert.equal(state.reserved, 0);
+    assert.ok(!state.plan.config.finalReview);
+    assert.equal(advice?.phase, phase);
+    assert.equal(advice?.stop, 'budget');
+    const pending = officerReserve(state);
+    assert.ok(pending > 0);
+    assert.ok(advice.resources);
+    const request = advice.resources;
+    assert.equal(request.oversight, pending);
+    assert.equal(request.extraBudget, request.work + pending + state.cost - budget);
+    assert.equal(request.extraBudget, advice.shortfall);
+    assert.equal(request.spent, state.cost);
+    assert.ok(!chats.some(c => c.task === 'REPORTER'));
+    const {events} = runtime.read(id);
+    assert.ok(events.every(e => e.total + e.reserved <= budget));
+    assert.equal(events.at(-1)?.type, 'limit');
+    assert.equal(state.plan.config.budget, budget);
+  });
+}

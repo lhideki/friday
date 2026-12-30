@@ -234,6 +234,10 @@ export async function evaluate(
       replacements.push(...offer.changes.map(c => c.task));
     }
   }
+  // Only enrich an existing budget stop. No new gate for repairs that
+  // were affordable when optional final review was declined.
+  if (audit.decision === 'adjust' && audit.buffer < officerReserve(s))
+    ({manager, audit} = quote(replacements, officerReserve(s)));
   const work = manager.work.map((job, i) => ({...job, previousEffort: retry[i].effort}));
   if (work.length)
     runtime.record(s, 'manager_estimate', '修正から統合・再検証までの予算を見積もりました。', {
@@ -284,7 +288,7 @@ export async function evaluate(
       userChecks,
       work,
       finding,
-      buffer: s.plan.config.finalReview && work.length ? audit.buffer : 0,
+      buffer: work.length && (s.plan.config.finalReview || audit.decision === 'adjust') ? audit.buffer : 0,
       stop: invalidQuote
         ? 'strategy'
         : unavailable
