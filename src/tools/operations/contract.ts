@@ -108,7 +108,7 @@ export interface OperationEvent {
   result: Observation;
   focus?: number;
   additionalFocus?: number[];
-  more?: {from: number; length: number; pages: number};
+  more?: {from: number; length: number; pages: number; shortfall?: Shortfall};
 }
 export interface OperationContext extends Activity {
   goal?: OperationPlan;
@@ -169,9 +169,9 @@ export interface LocalProgram {
     ticket?: string,
     snapshot?: string
   ) => Promise<Observation | FirstPage>;
-  // Host opt-in. Finish at most one fresh, needed snapshot per read
-  // batch. This never authorizes another invocation of the original tool.
-  autoPage?: 'required';
+  // Host opt-in. Finish one needed snapshot or continue checking the
+  // same batch after each success. Never invoke the original tool again.
+  autoPage?: 'required' | 'batch';
   // Serve only the next page of the original result. Do not reissue
   // the operation or fetch new data. Offsets count Unicode code points.
   readPage?: (request: PageRequest, signal: AbortSignal) => Promise<(PageRequest & {data: string}) | undefined>;

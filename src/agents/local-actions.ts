@@ -137,7 +137,7 @@ const pageGuide =
   '取得時に切れた読取に more がある場合だけ、同じ時点の続きが残っています。必要なら outcome を more とし、' +
   'focus にその index と more.from、空の find を1件だけ指定し、他の配列を空にします。' +
   '残り more.pages ページのうち最大3ページを順に取得し、1ページ1操作を使います。' +
-  '末尾までの操作枠と判断枠が足りなければ、許可済みの引数で取得範囲を絞ってください。';
+  'more.shortfall は末尾までに不足する枠です。不足する場合は続きの取得を避け、許可済みの引数で対象や期間を絞ってください。';
 
 type Window = ReturnType<typeof excerpt> | 'not_found' | 'no_room';
 function observations(
@@ -246,7 +246,8 @@ function observations(
   // Never suggest a page beyond a terminal fragment or execute a new call.
   for (const i of newest) {
     const row = rows[i];
-    if (row.kind !== 'read' || !row.truncated || row.more || row.argumentsJson === undefined) continue;
+    if (row.kind !== 'read' || !row.truncated || (row.more && !row.more.shortfall) || row.argumentsJson === undefined)
+      continue;
     const note = help.get(row.name);
     if (!note) continue;
     row.readHelp = note;
@@ -384,8 +385,8 @@ export function localActions(host: LocalActions): LocalProgram {
         (compact ? openingGuide : guide) +
         (canWrite && writer?.inspection === 'existing-fields' ? fieldGuide : '') +
         (canPage ? pageGuide : '') +
-        (events.some(e => e.kind === 'read' && e.result.ok && e.result.truncated && !e.more)
-          ? '途中で切れて続きがない読取は、確認できた識別情報と許可した引数で対象や期間を絞るか、同じ対象を詳しく取得できる読取を選びます。readHelp はその操作の引数説明です。部分結果は手がかりに限ります。'
+        (events.some(e => e.kind === 'read' && e.result.ok && e.result.truncated && (!e.more || e.more.shortfall))
+          ? '途中で切れて続きが取得できない読取は、確認できた識別情報と許可した引数で対象や期間を絞るか、同じ対象を詳しく取得できる読取を選びます。readHelp はその操作の引数説明です。部分結果は手がかりに限ります。'
           : '') +
         (writer?.preflight === 'all' && (goal?.changes ?? limits.changes) > 1 ? preparationGuide : '') +
         (compact && status.openingFailure
