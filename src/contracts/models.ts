@@ -136,6 +136,8 @@ export interface Annotation {
 }
 
 export interface ModelReply extends Tokens {
+  // A terminal reason, never a partial command or text.
+  incomplete?: 'max_output_tokens';
   shellCall?: {id: string; arguments: string};
   model?: string;
   text?: string;

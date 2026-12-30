@@ -432,7 +432,9 @@ test('途中切れ、変更の受付、存在しない箇所を回答の根拠�
       // A separate complete read fulfills the plan; the partial one is still ineligible.
       const select = host.select;
       host.select = async (...args) => {
-        const next = JSON.parse((await select(...args))!);
+        const text = await select(...args);
+        assert.ok(typeof text === 'string');
+        const next = JSON.parse(text);
         if (next.plan) next.actions.push({...read, argumentsJson: '{"id":5}'});
         return JSON.stringify(next);
       };
@@ -513,4 +515,145 @@ test('初回の見送りでも提示された計画の不足を確認し、実�
   assert.equal(receipt.requiredChanges, 1);
   assert.equal(state.calls, 0);
   assert.doesNotMatch(JSON.stringify(receipt), /PRIVATE/);
+});
+
+const short = {outcome: 'next', plan: fixed, actions: [read]};
+const onlyRead = {...short, plan: {reads: 1, changes: 0, required: [read.name]}};
+const prepare = {outcome: 'plan', plan: {reads: 0, changes: 1, required: [change.name]}, actions: []};
+
+test('短い初回判断では検査の提案を切り離し、読取は最大1件にします', async () => {
+  const {host, questions, run, state} = testHost([short, act, finish]);
+  host.opening = 'compact';
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'confirmed');
+  assert.equal(receipt.turns, 3);
+  assert.equal(state.calls, 4);
+  assert.deepEqual(questions[0].format.json_schema.schema.required, ['outcome', 'plan', 'actions']);
+  assert.ok(questions[1].format.json_schema.schema.required.includes('inspection'));
+  assert.equal(receipt.openingFailure, undefined);
+  assert.equal(receipt.confirmed, 1);
+});
+
+test('情報取得の要らない変更でも別の判断と前後照合を省略しません', async () => {
+  for (const turns of [2, 3]) {
+    const {host, state, run, questions} = testHost([prepare, act, finish]);
+    host.opening = 'compact';
+    host.limits.turns = turns;
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, turns === 2 ? 'infeasible' : 'confirmed');
+    assert.equal(state.calls, turns === 2 ? 0 : 3);
+    assert.equal(questions.length, turns === 2 ? 1 : 3);
+    if (turns === 2) assert.deepEqual(receipt.shortfall, {kind: 'turns', required: 2, available: 1});
+  }
+});
+
+test('精算済みの構文エラーと明示的な途中終了を識別し、新しい初回判断を1回だけ枠内で行います', async () => {
+  for (const reason of ['syntax', 'length']) {
+    const {host, state, run, questions} = testHost([onlyRead, finish]);
+    host.opening = 'compact';
+    host.limits.turns = 3;
+    const select = host.select;
+    let charges = 0;
+    host.select = async (q, s) => {
+      charges++;
+      if (charges === 1)
+        return reason === 'length' ? {incomplete: 'max_output_tokens'} : '{"actions":[{"name":"NEVER_REPLAY';
+      return select(q, s);
+    };
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'observed');
+    assert.equal(receipt.openingFailure, reason);
+    assert.equal(charges, 3);
+    assert.equal(receipt.turns, 3);
+    assert.equal(receipt.calls, 1);
+    assert.equal(state.calls, 1);
+    const retry = JSON.parse(questions[0].prompt.split('\n').at(-1)!);
+    assert.equal(retry.remainingDecisions, 2);
+    assert.equal(retry.status.openingFailure, reason);
+    assert.deepEqual(retry.events, []);
+    assert.doesNotMatch(JSON.stringify([questions, receipt]), /NEVER_REPLAY/);
+  }
+});
+
+test('再判断の余裕がないときや再度の不正、予算の拒否では何も実行しません', async () => {
+  for (const [turns, next, expected] of [
+    [2, onlyRead, 'invalid'],
+    [5, '{', 'invalid'],
+    [5, undefined, 'unavailable']
+  ] as const) {
+    const {host, run, state, questions} = testHost(['{', next, onlyRead, finish]);
+    host.opening = 'compact';
+    host.limits.turns = turns;
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'blocked');
+    assert.equal(receipt.decision, expected);
+    assert.equal(receipt.openingFailure, 'syntax');
+    assert.equal(questions.length, turns === 2 ? 1 : 2);
+    assert.equal(state.calls, 0);
+  }
+});
+
+test('欠落、拒否、形式や権限の違反、変更の直送は再判断の対象にしません', async () => {
+  for (const first of [
+    undefined,
+    '',
+    ' '.repeat(10),
+    'x'.repeat(24001),
+    {...short, actions: [], outcome: 'blocked'},
+    start,
+    {...short, actions: [change]},
+    {...short, actions: [read, read]},
+    {...short, actions: [{...read, argumentsJson: 'not-json'}]},
+    {...short, actions: [{...read, name: 'unknown'}]},
+    {...prepare, plan: fixed},
+    {...short, extra: true}
+  ]) {
+    const {host, run, state, questions} = testHost([first, short, act, finish]);
+    host.opening = 'compact';
+    const {receipt} = await run();
+    assert.ok(['invalid', 'blocked', 'denied'].includes(receipt.outcome));
+    assert.equal(receipt.openingFailure, undefined);
+    assert.equal(questions.length, 1);
+    assert.equal(state.calls, 0);
+  }
+});
+
+test('事前の固定計画と読取・変更の実行後は構文不正でも再送しません', async () => {
+  for (const phase of ['fixed', 'read', 'change']) {
+    const {host, run, state, questions} = testHost([
+      ...(phase === 'fixed' ? [] : phase === 'read' ? [short] : [short, act]),
+      '{',
+      act,
+      finish
+    ]);
+    host.opening = 'compact';
+    if (phase === 'fixed') host.plan = fixed;
+    const {receipt} = await run();
+    assert.equal(receipt.decision, 'invalid');
+    assert.equal(receipt.openingFailure, undefined);
+    assert.equal(questions.length, phase === 'fixed' ? 1 : phase === 'read' ? 2 : 3);
+    assert.equal(state.calls, phase === 'fixed' ? 0 : phase === 'read' ? 1 : 4);
+    assert.equal(receipt.changes, phase === 'change' ? 1 : 0);
+  }
+});
+
+test('精算未確定の例外や中止では新たな判断を求めません', async () => {
+  for (const abort of [false, true]) {
+    const {host, state} = testHost([]);
+    const c = new AbortController();
+    host.opening = 'compact';
+    let requests = 0;
+    host.select = async () => {
+      requests++;
+      if (!abort) throw Error('settlement');
+      c.abort();
+      return '{';
+    };
+    await assert.rejects(
+      runOperations(localActions(host), c.signal),
+      abort ? {name: 'AbortError'} : {message: 'settlement'}
+    );
+    assert.equal(requests, 1);
+    assert.equal(state.calls, 0);
+  }
 });

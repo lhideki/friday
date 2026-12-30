@@ -38,7 +38,7 @@ export async function generateResponse(
     })
   });
   if (!response.ok) throw await httpFailure(response, 'responses', model);
-  const {output, usage, status} = await responseBody(response, onTrace);
+  const {output, usage, status, incomplete_details} = await responseBody(response, onTrace);
   // Preserve metering even on refusals and truncated replies. Never run a
   // partial command, a second command, or a command mixed with other output.
   const reply: ModelReply = {
@@ -48,6 +48,23 @@ export async function generateResponse(
     cached: usage?.input_tokens_details?.cached_tokens ?? 0,
     write: usage?.input_tokens_details?.cache_write_tokens ?? usage?.input_tokens_details?.cache_creation_tokens ?? 0
   };
+  // Reaching a numeric limit is not evidence of truncation. Surface only
+  // the provider's explicit reason for a text response, never a refusal,
+  // pending tool call or any of its content.
+  if (
+    !shell &&
+    status === 'incomplete' &&
+    incomplete_details?.reason === 'max_output_tokens' &&
+    Array.isArray(output) &&
+    output.every(
+      item =>
+        item?.type === 'reasoning' ||
+        (item?.type === 'message' &&
+          Array.isArray(item.content) &&
+          item.content.every((part: unknown) => isRecord(part) && part.type === 'output_text'))
+    )
+  )
+    reply.incomplete = 'max_output_tokens';
   if (status !== 'completed' || !Array.isArray(output)) return reply;
   // A preamble explicitly marked as commentary is not the final answer.
   const items = output.filter(
