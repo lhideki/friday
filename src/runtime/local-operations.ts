@@ -124,7 +124,8 @@ export function explainOperations(receipt?: OperationReceipt): string {
     );
   if (shortfall) {
     parts.push(shortageText(shortfall));
-    if (shortfall.kind === 'calls' && receipt.demand) {
+    for (const issue of receipt.additionalShortfalls ?? []) parts.push(shortageText(issue));
+    if (receipt.demand) {
       const d = receipt.demand;
       parts.push(
         `残りの情報取得・説明 ${d.information}、追加ページ ${d.pages}、変更 ${d.changes}、事前照合 ${d.preparation}、前後検査 ${d.stateChecks}、最終再照合 ${d.rechecks}。`,

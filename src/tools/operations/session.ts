@@ -12,7 +12,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {continuation, firstPage} from './pages.ts';
 import {collectReadings, positions, selectedRanges} from './readings.ts';
-import {demandFor, sessionLimits, minimumFor, requirements, shortage, type Routes} from './plan.ts';
+import {demandFor, sessionLimits, minimumFor, requirements, shortage, shortages, type Routes} from './plan.ts';
 import type {
   Activity,
   CallDemand,
@@ -121,8 +121,12 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
   let prepared = 0,
-    preparationReads = 0;
+    preparationReads = 0,
+    preparationAtFirst = 0;
+  const firstProbes: Confirmation[] = [];
   let failedCheck: OperationReceipt['failedCheck'];
+  let additionalShortfalls: OperationReceipt['additionalShortfalls'];
+  const checkReads = {before: 0, after: 0, final: 0};
   const finish = (
     outcome: Outcome,
     shortfall?: Shortfall,
@@ -133,7 +137,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const {unavailable} = collectReadings(events);
     const selectedReads = events.filter(e => e.selection).length;
     const demand =
-      shortfall?.kind === 'calls' && goal
+      (shortfall?.kind === 'calls' || additionalShortfalls?.some(x => x.kind === 'calls')) && goal
         ? {
             ...(requested ??
               demandFor(
@@ -152,11 +156,14 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...activity,
         outcome,
         ...(shortfall ? {shortfall: Object.freeze(shortfall)} : {}),
+        ...(additionalShortfalls ? {additionalShortfalls} : {}),
+        ...(checkReads.before ? {checkReads: Object.freeze({...checkReads})} : {}),
         ...(demand ? {demand: Object.freeze(demand)} : {}),
         ...(decision ? {decision} : {}),
         ...(openingFailure ? {openingFailure} : {}),
         ...(failedCheck ? {failedCheck} : {}),
         ...(prepared ? {prepared, preparationReads} : {}),
+        ...(preparationAtFirst ? {preparationAtFirst} : {}),
         ...(Object.values(unavailable).some(n => n > 0) ? {unavailable: Object.freeze(unavailable)} : {}),
         ...(revisions ? {revisions} : {}),
         ...(pageCalls ? {pageCalls, pagedReads} : {}),
@@ -230,19 +237,51 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     );
     return {...rest, turns: rest.turns - drafts.length};
   };
-  function checkPlan(current = false) {
-    if (!goal) return;
-    return (
-      requirements(goal, allowed, writer, routes) ??
-      shortage(
-        {...minimum(), changes: pending()},
-        {
-          calls: max.calls - activity.calls,
-          changes: max.changes - activity.changes,
-          turns: max.turns - activity.turns + Number(current)
-        }
-      )
+  function reservation() {
+    const {information, changes, stateChecks, rechecks} = demandFor(
+      goal!.changes,
+      pending(),
+      neededReads() + remaining('describe'),
+      checkedAt === activity.calls,
+      shared
     );
+    let maxPreparation = 0;
+    if (writer?.preflight === 'all' && pending() > 1) {
+      // Only a distinct, not yet observed query could add a preparation
+      // read. Each proposal still to come could add one more such query.
+      const outstanding = new Set(drafts.slice(1).map(d => key(d.rule.read)));
+      if (drafts.length) outstanding.delete(key(drafts[0].rule.read));
+      for (const e of events) if (e.kind === 'read') outstanding.delete(key(e.call));
+      maxPreparation = drafts.length ? outstanding.size + unproposed() : pending() - 1;
+    }
+    return {information, changes, stateChecks, rechecks, maxPreparation};
+  }
+  function checkPlan(current = false, opening?: (Operation | undefined)[]) {
+    if (!goal) return;
+    const problem = requirements(goal, allowed, writer, routes);
+    // Inconsistent counts or unknown capabilities do not establish a valid
+    // lower bound. A missing approval or readback can coexist with a deficit.
+    if (problem?.kind === 'plan' || problem?.kind === 'tool') return problem;
+    const needed = {...minimum(), changes: pending()};
+    if (opening?.every((x): x is Operation => !!x && allowed.has(x.name) && allowed.get(x.name) !== 'change')) {
+      // The first choice can be shorter than an ordinary batch. Count
+      // only what those exact calls could supply even if all succeed.
+      const names = new Set(opening.map(x => x.name));
+      const reads = new Set(opening.filter(x => allowed.get(x.name) === 'read').map(key));
+      const left = (kind: ToolKind) => missing().filter(id => allowed.get(id) === kind && !names.has(id)).length;
+      const information = Math.max(goal.reads - reads.size, left('read')) + left('describe');
+      needed.turns = 1 + minimumFor(goal.changes, pending(), information, false, shared).turns;
+    }
+    const deficits = shortages(needed, {
+      calls: max.calls - activity.calls,
+      changes: max.changes - activity.changes,
+      turns: max.turns - activity.turns + Number(current)
+    });
+    const primary = problem ?? deficits.shift();
+    // Every failed checkPlan terminates the session here. Keep the
+    // original primary reason and report any other independent limits.
+    if (deficits.length) additionalShortfalls = Object.freeze(deficits.map(x => Object.freeze(x)));
+    return primary;
   }
   if (host.plan !== undefined) {
     const fixed = plan.safeParse(host.plan);
@@ -284,6 +323,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     events.push(event);
     return result;
   }
+  function inspect(read: Operation, phase: keyof typeof checkReads) {
+    checkReads[phase]++;
+    return perform(read, 'read');
+  }
   // The host, not the selector, resolves each target independently. A
   // complete result is usable only through its own approved predicates.
   function verifyAll(rules: Confirmation[], observation: Observation) {
@@ -297,7 +340,18 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     discardPages();
     changes.add(key(call));
     checks.push(rule);
-    const initial = await perform(rule.read, 'read');
+    const initial = await inspect(rule.read, 'before');
+    if (checks.length === 1) {
+      // These later targets requested exactly this read. Each still has
+      // its own host predicate and needs a fresh check when its turn comes.
+      for (const probe of firstProbes) {
+        preparationAtFirst++;
+        if (typeof matches(probe, initial) !== 'boolean') {
+          failedCheck = 'prepare';
+          return 'unknown';
+        }
+      }
+    }
     if (shared && drafts.length > 1) {
       // The first live check also probes every later target. At no point
       // can that observation substitute for a later precondition.
@@ -327,7 +381,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const found = proven(grant, ticket, rule.target, call, from, to);
     if (found) activity.attributed++;
     reads.clear();
-    const updated = await perform(rule.read, 'read');
+    const updated = await inspect(rule.read, 'after');
     const after = matches(rule, updated);
     if (!result.ok || !found || after !== true) failedCheck = 'after';
     if (!result.ok) return 'unknown';
@@ -347,6 +401,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   // can establish feasibility, never freshness at the time of a change.
   async function prepareReads() {
     const probes = new Map<string, Confirmation>();
+    const first = key(drafts[0].rule.read);
     const known = new Map<string, Observation>();
     for (const event of events) if (event.kind === 'read') known.set(key(event.call), event.result);
     for (const {rule} of drafts.slice(1)) {
@@ -356,7 +411,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         failedCheck = 'prepare';
         return finish('unknown');
       }
-      if (!prior) probes.set(id, rule);
+      if (!prior) {
+        if (id === first) firstProbes.push(rule);
+        else probes.set(id, rule);
+      }
     }
     const required = minimum().calls + probes.size;
     const available = max.calls - activity.calls;
@@ -463,6 +521,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
             ...(review ? {review: structuredClone(review)} : {}),
             ...(openingFailure ? {openingFailure} : {}),
             ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
+            ...(goal?.changes ? {reservation: reservation()} : {}),
             remaining: max.calls - activity.calls,
             availableReads: Math.max(0, available()),
             ...(drafts.length ? {prepared: drafts.map(d => ({...d.call}))} : {}),
@@ -602,7 +661,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const stale = checkedAt === activity.calls ? checks.slice(0, -1) : checks;
       const groups = shared && checks.length > 1 ? [checks] : stale.map(rule => [rule]);
       for (const group of groups) {
-        const invalid = verifyAll(group, await perform(group[0].read, 'read'));
+        const invalid = verifyAll(group, await inspect(group[0].read, 'final'));
         if (invalid) {
           failedCheck = 'final';
           return finish(invalid);
@@ -640,24 +699,12 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       goal = updated.data;
       revisions++;
     }
-    const issue = checkPlan(true);
+    const batch = step.actions.map(normalize);
+    const issue = checkPlan(true, step.plan ? batch : undefined);
     if (issue) return finish('infeasible', issue);
     if (activity.turns === max.turns) return finish('limit');
-    const batch = step.actions.map(normalize);
     if (batch.some(x => !x || !allowed.has(x.name))) return finish('denied');
     if (batch.length > 1 && batch.some(x => x && allowed.get(x.name) === 'change')) return finish('denied');
-    if (step.plan && !batch.some(x => x && allowed.get(x.name) === 'change')) {
-      // The opening can be shorter than a full batch. Count only the
-      // information this actual choice could supply, even if all calls work.
-      const candidates = batch.filter((x): x is Operation => !!x);
-      const names = new Set(candidates.map(x => x.name));
-      const reads = new Set(candidates.filter(x => allowed.get(x.name) === 'read').map(key));
-      const left = (kind: ToolKind) => missing().filter(id => allowed.get(id) === kind && !names.has(id)).length;
-      const information = Math.max(goal.reads - reads.size, left('read')) + left('describe');
-      const required = 1 + minimumFor(goal.changes, pending(), information, false, shared).turns;
-      const available = max.turns - activity.turns + 1;
-      if (required > available) return finish('infeasible', {kind: 'turns', required, available});
-    }
     const first = events.length;
     for (const request of batch) {
       if (!request) return finish('invalid');

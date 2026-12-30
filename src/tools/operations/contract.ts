@@ -26,9 +26,8 @@ export type Choice =
   | {kind: 'review'; focus: ReadingRequest[]}
   | {kind: 'more'; index: number; from: number}
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
-export type Shortfall =
-  | {kind: 'tool' | 'permission' | 'readback' | 'plan'}
-  | {kind: 'calls' | 'turns' | 'changes'; required: number; available: number};
+export type LimitShortfall = {kind: 'calls' | 'turns' | 'changes'; required: number; available: number};
+export type Shortfall = {kind: 'tool' | 'permission' | 'readback' | 'plan'} | LimitShortfall;
 export type Observation = {ok: false} | {ok: true; data: string; truncated: boolean};
 // Only an ordinary authorized read may offer a fixed-size, immutable
 // snapshot. The session supplies its identifier. Only the host sees it.
@@ -87,11 +86,16 @@ export interface OperationReceipt extends Activity {
   demand?: CallDemand & {hostLimit: number; sessionLimit: number};
   outcome: Outcome;
   shortfall?: Shortfall;
+  additionalShortfalls?: readonly LimitShortfall[];
+  // Actual read attempts, not the estimated cost or successful matches.
+  checkReads?: Readonly<{before: number; after: number; final: number}>;
   decision?: DecisionFailure;
   openingFailure?: OpeningFailure;
   failedCheck?: 'prepare' | 'before' | 'after' | 'final';
   prepared?: number;
   preparationReads?: number;
+  // Later target checks attempted on the first live read, not additional calls.
+  preparationAtFirst?: number;
   unavailable?: {truncated: number; empty: number; failed: number};
   revisions?: number;
   reviews?: number;
@@ -120,6 +124,8 @@ export interface OperationContext extends Activity {
   review?: ReadingPosition[];
   // Remaining calls and decisions, including final verification.
   minimum?: {calls: number; turns: number};
+  // The maximum extra preparations depend on the actual targets and arguments.
+  reservation?: Omit<CallDemand, 'preparation' | 'pages'> & {maxPreparation: number};
   remaining: number;
   availableReads: number;
   // Approved proposals are not effects. This is local context only.
