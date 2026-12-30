@@ -45,6 +45,8 @@ const focus = z
   .min(1)
   .max(3);
 const choice = z.union([
+  z.strictObject({kind: z.literal('reconsider'), reason: z.enum(['syntax', 'length'])}),
+  z.strictObject({kind: z.literal('plan'), plan}),
   z.strictObject({
     kind: z.literal('blocked'),
     decision: z.enum(['unavailable', 'invalid', 'declined']).optional(),
@@ -146,6 +148,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const events: OperationEvent[] = [];
   let goal: OperationPlan | undefined;
   let revisions = 0;
+  let openingFailure: OperationReceipt['openingFailure'];
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
   let failedCheck: OperationReceipt['failedCheck'];
@@ -161,6 +164,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         outcome,
         ...(shortfall ? {shortfall: Object.freeze(shortfall)} : {}),
         ...(decision ? {decision} : {}),
+        ...(openingFailure ? {openingFailure} : {}),
         ...(failedCheck ? {failedCheck} : {}),
         ...(Object.values(unavailable).some(n => n > 0) ? {unavailable: Object.freeze(unavailable)} : {}),
         ...(revisions ? {revisions} : {}),
@@ -313,6 +317,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       {
         ...activity,
         ...(review ? {review: structuredClone(review)} : {}),
+        ...(openingFailure ? {openingFailure} : {}),
         ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
         remaining: max.calls - activity.calls,
         availableReads: Math.max(0, available()),
@@ -328,6 +333,23 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (!parsed.success) return finish('invalid');
     const step = parsed.data;
     review = undefined;
+    if (step.kind === 'reconsider') {
+      // The failed decision has already consumed a turn. Only a fresh
+      // opening can follow, with room to act and make a final decision.
+      if (goal || activity.calls || activity.turns !== 1) return finish('blocked', undefined, 'invalid');
+      openingFailure = step.reason;
+      if (max.turns - activity.turns < 2) return finish('blocked', undefined, 'invalid');
+      continue;
+    }
+    if (step.kind === 'plan') {
+      // The short opening never authorizes a change. Its separate proposal
+      // and inspection must fit in the remaining decisions.
+      if (goal || activity.calls || !step.plan.changes || step.plan.reads) return finish('invalid');
+      goal = step.plan;
+      const issue = checkPlan();
+      if (issue) return finish('infeasible', issue);
+      continue;
+    }
     if (step.kind === 'blocked') {
       if (step.plan && goal) return finish('invalid');
       // A selector's refusal does not establish that a tool is absent.

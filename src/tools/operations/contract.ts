@@ -17,7 +17,10 @@ export type PlanExtension = Pick<OperationPlan, 'reads' | 'required'>;
 export type ReadingRequest = {index: number; from: number; find: string};
 export type ReadingPosition = {index: number; offset: number | null};
 type DecisionFailure = 'unavailable' | 'invalid' | 'declined';
+type OpeningFailure = 'syntax' | 'length';
 export type Choice =
+  | {kind: 'reconsider'; reason: OpeningFailure}
+  | {kind: 'plan'; plan: OperationPlan}
   | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
   | {kind: 'ready'; focus?: ReadingRequest[]}
   | {kind: 'review'; focus: ReadingRequest[]}
@@ -58,6 +61,7 @@ export interface OperationReceipt extends Activity {
   outcome: Outcome;
   shortfall?: Shortfall;
   decision?: DecisionFailure;
+  openingFailure?: OpeningFailure;
   failedCheck?: 'before' | 'after' | 'final';
   unavailable?: {truncated: number; empty: number; failed: number};
   revisions?: number;
@@ -73,6 +77,7 @@ export interface OperationEvent {
 }
 export interface OperationContext extends Activity {
   goal?: OperationPlan;
+  openingFailure?: OpeningFailure;
   review?: ReadingPosition[];
   // Remaining calls and decisions, including final verification.
   minimum?: {calls: number; turns: number};

@@ -169,3 +169,37 @@ test('出力の途中終了、複数命令、想定外の関数や拒否では�
     assert.equal(reply.output, 30);
   }
 });
+
+test('本文を破棄した確定応答のうち、明示されたテキスト出力上限だけを識別します', async () => {
+  const partial = {type: 'message', status: 'incomplete', content: [{type: 'output_text', text: 'discarded'}]};
+  const cut = {status: 'incomplete', output: [partial], incomplete_details: {reason: 'max_output_tokens'}};
+  const cases = [
+    {frame: cut, expected: true},
+    {frame: {...cut, output: [{type: 'reasoning'}]}, expected: true},
+    {frame: {...cut, output: []}, expected: true},
+    {frame: {...cut, status: 'failed'}, expected: false},
+    {frame: {...cut, incomplete_details: undefined}, expected: false},
+    {frame: {...cut, incomplete_details: {reason: 'content_filter'}}, expected: false},
+    {frame: {...cut, output: [command]}, expected: false},
+    {frame: {...cut, output: [partial, {type: 'message', content: [{type: 'refusal'}]}]}, expected: false}
+  ];
+  for (const {frame, expected} of cases) {
+    const provider = await loadProvider(
+      () => 'mock',
+      async url => (url.endsWith('/models') ? Response.json({data: [{id: model}]}) : Response.json({...frame, usage}))
+    );
+    const reply = await expectValue(provider.complete)({
+      model,
+      prompt: '確認',
+      task: 'T1',
+      api: 'responses',
+      limit: 30
+    });
+    assert.equal(reply.incomplete, expected ? 'max_output_tokens' : undefined);
+    assert.equal(reply.text, undefined);
+    assert.equal(reply.shellCall, undefined);
+    assert.doesNotMatch(JSON.stringify(reply), /discarded/);
+    assert.equal(reply.output, 30);
+    assert.equal(reply.input, 100);
+  }
+});
