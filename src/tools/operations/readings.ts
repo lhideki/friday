@@ -10,9 +10,16 @@ const header =
 // responses before retaining any material for the authorized author.
 export function collectReadings(events: OperationEvent[]) {
   const unavailable = {truncated: 0, failed: 0, empty: 0};
-  const pages: {index: number; tool: string; text: string; focus?: number; additionalFocus?: number[]}[] = [];
+  const pages: {
+    index: number;
+    tool: string;
+    text: string;
+    focus?: number;
+    additionalFocus?: number[];
+    selection?: OperationEvent['selection'];
+  }[] = [];
   let lastChange = 0;
-  for (const [i, {kind, call, result, focus, additionalFocus}] of events.entries()) {
+  for (const [i, {kind, call, result, focus, additionalFocus, selection}] of events.entries()) {
     if (kind === 'change') lastChange = i + 1;
     if (kind !== 'read') continue;
     if (!result.ok) unavailable.failed++;
@@ -23,6 +30,7 @@ export function collectReadings(events: OperationEvent[]) {
         index: i + 1,
         tool: call.name,
         text: result.data,
+        ...(selection ? {selection: structuredClone(selection)} : {}),
         focus,
         ...(additionalFocus ? {additionalFocus: [...additionalFocus]} : {})
       });
@@ -48,6 +56,37 @@ export function positions(events: OperationEvent[], requests: ReadingRequest[]):
     result.push({index, offset});
   }
   return result;
+}
+
+// Derive each range from the immutable original. The selector can identify
+// an observation and a literal but cannot supply the text sent to the author.
+export function selectedRanges(events: OperationEvent[], sources: number[], focus: ReadingRequest[]) {
+  if (!sources.length || new Set(sources).size !== sources.length || focus.some(p => !sources.includes(p.index)))
+    return;
+  const points = positions(events, focus);
+  if (!points) return;
+  const ranges = new Map<number, {start: number; end: number}[]>();
+  for (const index of sources) {
+    const event = events[index - 1];
+    if (
+      !event ||
+      event.kind !== 'read' ||
+      !event.result.ok ||
+      event.result.truncated ||
+      !event.result.data.trim() ||
+      !event.result.data.isWellFormed()
+    )
+      return;
+    const parts: {start: number; end: number}[] = [];
+    for (const [i, p] of points.entries()) {
+      if (p.index !== index) continue;
+      if (p.offset === null) return;
+      parts.push({start: p.offset, end: p.offset + Math.max(1, Array.from(focus[i].find).length)});
+    }
+    if (!parts.length) parts.push({start: 0, end: Array.from(event.result.data).length});
+    ranges.set(index, parts);
+  }
+  return ranges;
 }
 
 // Use a literal overlap only to position a window. Never generate a missing
@@ -88,6 +127,7 @@ export function excerpt(chars: string[], at: number, room: number) {
 
 export function readingNotice(readings: ReturnType<typeof collectReadings>, request: string, limit: number) {
   const {pages, unavailable, lastChange} = readings;
+  if (pages.some(p => p.selection)) return selectedNotice(readings, limit);
   const fallback = '\n読取内容は入力枠が不足したため省略しました。';
   const sources = [...pages];
   const entries = sources.map(({index, tool, text}) => {
@@ -154,4 +194,80 @@ export function readingNotice(readings: ReturnType<typeof collectReadings>, requ
   const displayed = parts.flat();
   const result = encode(entries.length < pages.length || displayed.some(e => e.excerpt), displayed);
   return Buffer.byteLength(result) <= limit ? result : '';
+}
+
+// Keep all complete readings if they fit. Otherwise protect every selected
+// span before adding context. Never silently drop a source or clip a match.
+function selectedNotice({pages, unavailable, lastChange}: ReturnType<typeof collectReadings>, limit: number) {
+  const selected = pages.filter(p => p.selection);
+  const sources = selected.map(p => p.index);
+  const intro =
+    header.trimEnd() +
+    'sources は操作担当が回答の根拠に選んだ観測番号です。各記載を依頼の対象と照合し、選択の誤りや矛盾があれば断定しません。複数の抜粋も同じ index は一度の観測です。\n';
+  const full = pages.map(({index, tool, text}) => {
+    const length = Array.from(text).length;
+    return {index, tool, start: 0, end: length, length, excerpt: false, data: text};
+  });
+  const encode = (entries: typeof full, omitted: boolean) =>
+    intro + JSON.stringify({unavailable, lastChange, omitted, sources, entries});
+  const all = encode(full, false);
+  if (Buffer.byteLength(all) <= limit) return all;
+  const inputs = selected.map(p => ({
+    ...p,
+    chars: Array.from(p.text),
+    parts: p.selection!.toSorted((a, b) => a.start - b.start)
+  }));
+  function offer(radius: number) {
+    const entries: typeof full = [];
+    for (const {index, tool, chars, parts} of inputs) {
+      const length = chars.length;
+      const intervals: {start: number; end: number}[] = [];
+      for (const p of parts) {
+        const start = Math.max(0, p.start - radius),
+          end = Math.min(length, p.end + radius);
+        const prev = intervals.at(-1);
+        if (prev && prev.end >= start) prev.end = Math.max(prev.end, end);
+        else intervals.push({start, end});
+      }
+      const slice = (start: number, end: number) => ({
+        index,
+        tool,
+        start,
+        end,
+        length,
+        excerpt: start !== 0 || end !== length,
+        data: chars.slice(start, end).join('')
+      });
+      if (intervals.length === 1) {
+        entries.push(slice(intervals[0].start, intervals[0].end));
+        continue;
+      }
+      // A gap can cost fewer wire bytes than another entry. Minimize the
+      // encoding of each prefix (at most three anchors), within this one
+      // observation. This also makes the radius-zero fit test reliable.
+      const best = [{size: 0, pieces: [] as typeof full}];
+      for (const [i, {end}] of intervals.entries()) {
+        for (let j = i; j >= 0; j--) {
+          const piece = slice(intervals[j].start, end);
+          const size = best[j].size + bytes(piece) + 1; // Include a separator.
+          if (!best[i + 1] || size < best[i + 1].size) best[i + 1] = {size, pieces: [...best[j].pieces, piece]};
+        }
+      }
+      entries.push(...best[intervals.length].pieces);
+    }
+    return encode(entries, true);
+  }
+  let lo = 0,
+    hi = Math.max(...inputs.map(p => p.chars.length));
+  let result = offer(0);
+  if (Buffer.byteLength(result) > limit) return '';
+  while (lo < hi) {
+    const n = Math.ceil((lo + hi) / 2),
+      candidate = offer(n);
+    if (Buffer.byteLength(candidate) <= limit) {
+      lo = n;
+      result = candidate;
+    } else hi = n - 1;
+  }
+  return result;
 }

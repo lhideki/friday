@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {openingCapacity} from '../tools/operations/plan.ts';
-import {excerpt, locateReading} from '../tools/operations/readings.ts';
+import {excerpt, locateReading, selectedRanges} from '../tools/operations/readings.ts';
 import type {ResponseFormat} from '../contracts/index.ts';
 import type {
   Choice,
@@ -50,6 +50,9 @@ const later = reply.extend({
 const paged = later.extend({outcome: z.enum(['next', 'ready', 'blocked', 'review', 'more'])});
 const research = later.omit({inspection: true});
 const researchPages = paged.omit({inspection: true});
+const references = {sources: z.array(z.int().min(1).max(16)).max(16)};
+const linked = research.extend(references);
+const linkedPages = researchPages.extend(references);
 function format(schema: z.ZodObject): ResponseFormat {
   const json = z.toJSONSchema(schema, {target: 'draft-7'});
   delete json.$schema;
@@ -80,6 +83,8 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // each selection independently. Return undefined on refusal, missing
   // response or exhausted allowance. Throw on uncertain settlement.
   opening?: 'compact';
+  // Opt in only when the assigned author may receive complete read results.
+  selectReadings?: 'required';
   select: (
     question: ActionQuestion,
     signal: AbortSignal
@@ -146,6 +151,11 @@ const preparationGuide =
   '複数の変更は最初の変更前にすべての対象と引数を照合します。必要な情報取得を終えたら、実行順に1判断1件ずつ変更と検査を提案します。' +
   'prepared は提案済みで未実行です。pendingChanges は未提案の残数です。提出済みの変更を繰り返しません。' +
   '最初の対象以外は同じ引数の完全な読取がなければ事前照合に各1操作使います。実行前後の状態確認は省略しません。';
+
+const sourceGuide =
+  'ready の sources に、回答の根拠として確認した完全な読取の index を1件以上、重複なく指定します。それ以外は空です。' +
+  'coverage.seen は一部でも引数付きで見た完全な読取、whole は全文を見たものです。未表示なら review します。' +
+  '長文や一部だけ見た読取は、見た箇所を focus で原文どおりに指定します。抜粋を指定しない根拠は全文の引き渡しが必要です。';
 
 const sharedGuide =
   '複数の変更では、全対象を一度に独立に判定できる同じ読取を検査に指定します。対象の重複や読取の名前・引数の違いは許可されません。' +
@@ -336,6 +346,39 @@ function coverage(
   };
 }
 
+// Bind a choice to what the selector actually saw, including the complete
+// arguments. A partial result is never eligible, even after a later page
+// completes it, until the complete observation has itself been presented.
+function visibility() {
+  const visible = new Map<number, {start: number; end: number}[]>();
+  function record(events: OperationEvent[], rows: ReturnType<typeof observations>) {
+    const whole: number[] = [];
+    for (const row of rows) {
+      const event = events[row.index - 1];
+      if (event.kind !== 'read' || !event.result.ok || event.result.truncated || !event.result.data.trim()) continue;
+      const length = Array.from(event.result.data).length;
+      const prior = visible.get(row.index) ?? [];
+      if (row.argumentsJson === event.call.argumentsJson) {
+        if (row.data === event.result.data) prior.push({start: 0, end: length});
+        for (const part of row.windows ?? [row.window]) {
+          if (part && typeof part === 'object' && part.data) prior.push({start: part.start, end: part.end});
+        }
+      }
+      if (prior.length) visible.set(row.index, prior);
+      if (prior.some(p => p.start === 0 && p.end === length)) whole.push(row.index);
+    }
+    return {seen: [...visible.keys()], whole};
+  }
+  function covers(parts: ReturnType<typeof selectedRanges>) {
+    if (!parts) return false;
+    for (const [index, ranges] of parts) {
+      if (!ranges.every(p => visible.get(index)?.some(v => v.start <= p.start && v.end >= p.end))) return false;
+    }
+    return true;
+  }
+  return {record, covers, clear: () => visible.clear()};
+}
+
 function parse(
   raw: unknown,
   planned: boolean,
@@ -404,6 +447,8 @@ function groupChecks(routes: Writer['readbacks']) {
 
 export function localActions(host: LocalActions): LocalProgram {
   const {mission, writer, opening: mode} = host;
+  const requireSources = host.selectReadings === 'required';
+  const displayed = visibility();
   const limits = {...host.limits};
   const routes = writer?.readbacks && structuredClone(writer.readbacks);
   const readbacks = groupChecks(routes);
@@ -460,6 +505,8 @@ export function localActions(host: LocalActions): LocalProgram {
       const budget = 12600 - (status.prepared ? Buffer.byteLength(JSON.stringify(status.prepared)) : 0);
       const turns = limits.turns - status.turns + 1;
       const readOnly = goal?.changes === 0;
+      const explicit = readOnly && requireSources;
+      if (status.turns === 1) displayed.clear();
       const narrow = readOnly && status.remaining > 0 && turns > 1;
       const rows = observations(events, review, budget, help, narrow ? {request: mission, after: seen} : undefined);
       seen = events.length;
@@ -472,6 +519,7 @@ export function localActions(host: LocalActions): LocalProgram {
         (!routes || routes.some(r => r.reads.length > 0));
       const prompt =
         (compact ? openingGuide : readOnly ? researchGuide : guide) +
+        (explicit ? sourceGuide : '') +
         (canWrite && writer?.inspection === 'existing-fields' ? fieldGuide : '') +
         (canPage ? pageGuide : '') +
         (!readOnly &&
@@ -502,14 +550,26 @@ export function localActions(host: LocalActions): LocalProgram {
               )
             : undefined,
           readbacks: readOnly ? undefined : readbacks,
-          coverage: readOnly ? coverage(events, rows, status, turns) : undefined,
+          coverage: readOnly
+            ? {...coverage(events, rows, status, turns), ...(explicit && displayed.record(events, rows))}
+            : undefined,
           plan: goal ?? fixed,
           remainingDecisions: turns,
           status,
           events: rows
         });
       signal.throwIfAborted();
-      const followup = readOnly ? (canPage ? researchPages : research) : canPage ? paged : later;
+      const followup = explicit
+        ? canPage
+          ? linkedPages
+          : linked
+        : readOnly
+          ? canPage
+            ? researchPages
+            : research
+          : canPage
+            ? paged
+            : later;
       const text = await host.select({prompt, format: format(compact ? opening : !fixed ? first : followup)}, signal);
       signal.throwIfAborted();
       if (text === undefined) return {kind: 'blocked', decision: 'unavailable'};
@@ -528,6 +588,22 @@ export function localActions(host: LocalActions): LocalProgram {
         const step = initial(raw, kinds);
         if (step?.kind === 'next' || step?.kind === 'plan') fixed = step.plan;
         return step ?? invalid;
+      }
+      if (explicit) {
+        const decision = (canPage ? linkedPages : linked).safeParse(raw);
+        if (!decision.success) return invalid;
+        const {sources, ...choice} = decision.data;
+        if (choice.outcome === 'ready') {
+          if (
+            choice.actions.length ||
+            choice.extension.length ||
+            !displayed.covers(selectedRanges(events, sources, choice.focus))
+          )
+            return invalid;
+          return {kind: 'ready', sources, ...(choice.focus.length ? {focus: choice.focus} : {})};
+        }
+        if (sources.length) return invalid;
+        raw = choice;
       }
       const parsed = parse(raw, !!fixed, canPage, kinds, readOnly);
       if (!parsed) return {kind: 'blocked', decision: 'invalid'};

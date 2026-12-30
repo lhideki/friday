@@ -22,7 +22,7 @@ export type Choice =
   | {kind: 'reconsider'; reason: OpeningFailure}
   | {kind: 'plan'; plan: OperationPlan}
   | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
-  | {kind: 'ready'; focus?: ReadingRequest[]}
+  | {kind: 'ready'; focus?: ReadingRequest[]; sources?: number[]}
   | {kind: 'review'; focus: ReadingRequest[]}
   | {kind: 'more'; index: number; from: number}
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
@@ -97,6 +97,8 @@ export interface OperationReceipt extends Activity {
   reviews?: number;
   pageCalls?: number;
   pagedReads?: number;
+  selectedReads?: number;
+  handoffFailed?: boolean;
   // Included in turns. The session advances the cursor without another selection.
   automaticPageTurns?: number;
   requiredChanges: number;
@@ -108,6 +110,8 @@ export interface OperationEvent {
   result: Observation;
   focus?: number;
   additionalFocus?: number[];
+  // Exact spans of the complete source requested by the selector.
+  selection?: {start: number; end: number}[];
   more?: {from: number; length: number; pages: number; shortfall?: Shortfall};
 }
 export interface OperationContext extends Activity {

@@ -107,6 +107,8 @@ export function explainOperations(receipt?: OperationReceipt): string {
   if (fulfilled(receipt)) return labels[receipt.outcome];
   const {shortfall, decision, failedCheck, unavailable, changes, confirmed, already} = receipt;
   const parts: string[] = [];
+  if (receipt.handoffFailed)
+    parts.push('選択した原文を原稿担当に引き渡せませんでした。開示の許可と入力枠を確認してください。');
   if (decision)
     parts.push(
       {
@@ -181,7 +183,8 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
     Buffer.byteLength(call.prompt ?? '') -
     Buffer.byteLength(JSON.stringify(call.format ?? {})) -
     512;
-  if (task.id === 'T2' && !session.started) {
+  const starting = task.id === 'T2' && !session.started;
+  if (starting) {
     session.started = true;
     const role = primaryRole(task);
     const allowed =
@@ -221,19 +224,13 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
         throw Error('ローカル操作を確認できないため再送を停止しました。');
       }
     }
-    runtime.record(s, 'local_operations', operationCheck(s)!.name, {
-      task: task.id,
-      agent: task.agent,
-      instance: task.instance
-    });
-    if (session.halt) throw session.halt;
   }
-  if (!live) return;
   const message = notice(session.receipt);
-  if (Buffer.byteLength(message) > room) return;
-  call.prompt += message;
   const reader = session.reader;
+  let packet = '';
   if (
+    live &&
+    Buffer.byteLength(message) <= room &&
     task.id === 'T2' &&
     reader &&
     !runtime.liveTrace &&
@@ -246,11 +243,23 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
     call.model === reader.model &&
     task.instance === reader.instance
   )
-    call.prompt += readingNotice(
-      reader.readings,
-      session.grant.mission,
-      Math.min(12288, room - Buffer.byteLength(message))
-    );
+    packet = readingNotice(reader.readings, session.grant.mission, Math.min(12288, room - Buffer.byteLength(message)));
+  // A selected source is mandatory, even on a smaller repair call. Do
+  // not send a generic draft request when its grounding cannot be given.
+  if (task.id === 'T2' && session.receipt?.selectedReads && !packet) {
+    session.receipt = Object.freeze({...session.receipt, outcome: 'incomplete', handoffFailed: true});
+    s.localOperations.receipt = session.receipt;
+    session.halt = Error('選択した原文を引き渡せないため原稿作成を停止しました。');
+  }
+  if (starting || (task.id === 'T2' && session.halt)) {
+    runtime.record(s, 'local_operations', operationCheck(s)!.name, {
+      task: task.id,
+      agent: task.agent,
+      instance: task.instance
+    });
+    if (session.halt) throw session.halt;
+  }
+  if (live && Buffer.byteLength(message) <= room) call.prompt += message + packet;
 }
 
 // The scheduler has drained the batch and released only unsent requests.
