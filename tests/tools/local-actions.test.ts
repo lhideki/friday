@@ -155,3 +155,130 @@ test('実行担当が省略の有無とまだ足りない操作を確認でき�
   assert.equal(receipt.outcome, 'incomplete');
   assert.equal(receipt.changes, 0);
 });
+
+function readingRows(question: ActionQuestion) {
+  const {events} = JSON.parse(question.prompt.split('\n').at(-1)!);
+  assert.ok(Buffer.byteLength(JSON.stringify(events)) <= 12600);
+  return events as {
+    index: number;
+    argumentsJson?: string;
+    data?: string;
+    truncated: boolean;
+    omitted: boolean;
+  }[];
+}
+
+const readOnly = {reads: 1, changes: 0, required: ['inspect']};
+
+test('新しい不完全な応答が大きくても先に取得した読取と対象を使って判断できます', async () => {
+  const {host, run} = testHost([]);
+  const extra = {...read, argumentsJson: '{"id":5}'};
+  const complete = '観測'.repeat(530);
+  host.plan = readOnly;
+  host.invoke = async call =>
+    call.argumentsJson === read.argumentsJson
+      ? {ok: true, data: complete, truncated: false}
+      : {ok: true, data: '断片'.repeat(1700), truncated: true};
+  let decisions = 0;
+  host.select = async q => {
+    if (!decisions++) return JSON.stringify({outcome: 'next', actions: [read, extra], inspection: []});
+    const log = readingRows(q);
+    assert.deepEqual(
+      log.map(r => r.index),
+      [1, 2]
+    );
+    const [first, last] = log;
+    assert.equal(last.truncated, true);
+    if (first.data !== complete || first.argumentsJson !== read.argumentsJson)
+      return JSON.stringify({...finish, outcome: 'blocked'});
+    assert.equal(first.omitted, false);
+    assert.equal(last.omitted, true);
+    assert.equal(last.data, undefined);
+    assert.equal(last.argumentsJson, extra.argumentsJson);
+    return JSON.stringify(finish);
+  };
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'observed');
+  assert.equal(receipt.reads, 1);
+  assert.equal(receipt.changes, 0);
+  assert.equal(decisions, 2);
+});
+
+test('対象を特定する引数を載せられないときは結果だけを渡しません', async () => {
+  const action = {...read, argumentsJson: JSON.stringify({label: 'x'.repeat(3000)})};
+  const {host, questions, run} = testHost([{...start, plan: readOnly, actions: [action]}, finish]);
+  host.invoke = async () => ({ok: true, data: 'record'.repeat(1650), truncated: false});
+  await run();
+  const [row] = readingRows(questions[1]);
+  assert.equal(row.omitted, true);
+  assert.equal(row.data?.length, undefined);
+  assert.equal(row.argumentsJson, action.argumentsJson);
+});
+
+test('省略表示自体の長さも含めて操作履歴の上限を守ります', async () => {
+  const {host, questions, run} = testHost([{...start, plan: readOnly}, finish]);
+  const row = {
+    index: 1,
+    kind: 'read',
+    name: read.name,
+    ok: true,
+    truncated: false,
+    argumentsJson: read.argumentsJson,
+    data: '',
+    omitted: true
+  };
+  const data = 'a'.repeat(12600 - Buffer.byteLength(JSON.stringify([row])));
+  host.invoke = async () => ({ok: true, data, truncated: false});
+  await run();
+  const [result] = readingRows(questions[1]);
+  assert.equal(result.omitted, true);
+  assert.equal(result.data?.length, undefined);
+});
+
+test('長い書込の受付結果よりも変更前後の完全な読取を優先します', async () => {
+  const {host, run, questions} = testHost([start, act, finish]);
+  const invoke = host.invoke;
+  host.invoke = async (...args) => {
+    const result = await invoke(...args);
+    if (!result.ok) return result;
+    if (args[2]) return {...result, data: 'ack'.repeat(3750)};
+    return {...result, data: JSON.stringify({...JSON.parse(result.data), detail: 'x'.repeat(900)})};
+  };
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'confirmed');
+  const log = readingRows(questions[2]);
+  assert.deepEqual(
+    log.map(row => row.omitted),
+    [false, false, true, false]
+  );
+  assert.deepEqual(
+    log.filter(row => row.data).map(row => JSON.parse(row.data!).active),
+    [false, false, true]
+  );
+  assert.equal(receipt.calls, 4);
+  assert.equal(receipt.confirmed, 1);
+});
+
+test('同じ条件の読取は新しい結果を優先し、失敗した要求も元の位置に残します', async () => {
+  const actions = [1, 2, 3].map(id => ({name: read.name, argumentsJson: JSON.stringify({id})}));
+  const {host, questions, run} = testHost([{...start, plan: readOnly, actions}, finish]);
+  host.invoke = async ({argumentsJson}) => {
+    const {id} = JSON.parse(argumentsJson);
+    if (id === 2) return {ok: false};
+    return {ok: true, truncated: false, data: String(id).repeat(7000)};
+  };
+  await run();
+  const log = readingRows(questions[1]);
+  assert.deepEqual(
+    log.map(r => r.argumentsJson),
+    actions.map(a => a.argumentsJson)
+  );
+  assert.deepEqual(
+    log.map(r => r.data?.slice(0, 1)),
+    [undefined, undefined, '3']
+  );
+  assert.deepEqual(
+    log.map(r => r.omitted),
+    [true, false, false]
+  );
+});
