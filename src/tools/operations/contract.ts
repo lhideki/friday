@@ -150,7 +150,10 @@ export interface Writer {
   readbacks?: ReadonlyArray<{change: string; reads: readonly string[]}>;
   // With 'all', approve all concrete proposals before the first change.
   // The host must allow repeated policy checks without performing an action.
-  preflight?: 'all';
+  // In 'shared' mode, every target in a multi-change plan must be
+  // distinct and independently testable from one identical, complete read.
+  // A fresh read is still mandatory before and after each mutation.
+  preflight?: 'all' | 'shared';
   approve: (action: Operation, phase?: 'prepare' | 'execute') => Confirmation | undefined;
   // Consult the local operation journal, independently of the tool reply.
   lookup: (ticket: string) => OperationProof | undefined;

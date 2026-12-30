@@ -28,18 +28,37 @@ export function requirements(
   if (!routes.size || writes.some(id => !routes.has(id))) return {kind: 'permission'};
   if (writes.some(id => !routes.get(id)!.size) || ![...routes.values()].some(route => route.size))
     return {kind: 'readback'};
+  if (changes > 1 && writer.preflight === 'shared') {
+    const common = [...routes.get(writes[0])!].some(name => writes.every(id => routes.get(id)!.has(name)));
+    if (!common) return {kind: 'readback'};
+  }
   return undefined;
 }
 
-export function demandFor(changes: number, pending: number, information: number, latestChecked: boolean): CallDemand {
+export function demandFor(
+  changes: number,
+  pending: number,
+  information: number,
+  latestChecked: boolean,
+  shared = false
+): CallDemand {
   // Each write requires a before/after inspection. Recheck all earlier
   // targets; if a later observation intervened, also recheck the last.
-  const finalReads = Math.max(0, changes - Number(pending > 0 || (latestChecked && !information)));
+  // In shared mode the host requires one fresh read of all targets
+  // after the final decision, including the last target.
+  const finalReads =
+    shared && changes > 1 ? 1 : Math.max(0, changes - Number(pending > 0 || (latestChecked && !information)));
   return {information, changes: pending, stateChecks: 2 * pending, rechecks: finalReads, preparation: 0, pages: 0};
 }
 
-export function minimumFor(changes: number, pending: number, information: number, latestChecked: boolean) {
-  const demand = demandFor(changes, pending, information, latestChecked);
+export function minimumFor(
+  changes: number,
+  pending: number,
+  information: number,
+  latestChecked: boolean,
+  shared = false
+) {
+  const demand = demandFor(changes, pending, information, latestChecked, shared);
   return {
     calls: Object.values(demand).reduce((sum, count) => sum + count, 0),
     turns: Math.ceil(information / 3) + pending + 1
@@ -49,16 +68,16 @@ export function minimumFor(changes: number, pending: number, information: number
 // Upper bounds for the compact opening. One first read (or a plan),
 // subsequent batches of at most three, one decision per proposal and a
 // final decision. Unknown arguments may require extra preparation later.
-export function openingCapacity(calls: number, turns: number, changes: number, prepare: boolean) {
+export function openingCapacity(calls: number, turns: number, changes: number, prepare: boolean, shared = false) {
   const capacity = [];
   for (let n = 0; n <= Math.min(changes, sessionLimits.changes); n++) {
-    const cost = minimumFor(n, n, 0, false).calls;
+    const cost = minimumFor(n, n, 0, false, shared).calls;
     const more = turns - n - 2;
     const free = Math.min(calls - cost, 1 + 3 * more);
     capacity.push({
       changes: n,
       protectedCalls: cost,
-      extraChecks: prepare ? Math.max(0, n - 1) : 0,
+      extraChecks: prepare && !shared ? Math.max(0, n - 1) : 0,
       maxInformation: more < 0 || free < (n === 0 ? 1 : 0) ? null : free
     });
   }
