@@ -1,6 +1,7 @@
 import {parseArgs} from 'node:util';
 import {z} from 'zod';
 import {localActions} from '../src/agents/local-actions.ts';
+import {explainOperations} from '../src/runtime/local-operations.ts';
 import {Runtime} from '../src/runtime/runtime.ts';
 import type {OperationProof} from '../src/tools/operations/contract.ts';
 
@@ -10,6 +11,7 @@ const options = z.strictObject({
   initial: toggle.default('off'),
   mode: z.enum(['read', 'ensure', 'perform']).default('ensure'),
   target: toggle.optional(),
+  calls: z.enum(['1', '2', '3']).transform(Number).optional(),
   external: z.boolean().default(false)
 });
 
@@ -22,6 +24,7 @@ function parse(args: string[]) {
       initial: {type: 'string'},
       mode: {type: 'string'},
       target: {type: 'string'},
+      calls: {type: 'string'},
       external: {type: 'boolean'}
     }
   });
@@ -29,7 +32,7 @@ function parse(args: string[]) {
   const result = options.parse(values);
   if (
     new Set(keys).size !== keys.length ||
-    (result.mode === 'read' && result.target) ||
+    (result.mode === 'read' && (result.target || (result.calls ?? 1) > 1)) ||
     (result.external && result.mode !== 'perform')
   )
     throw Error();
@@ -37,7 +40,7 @@ function parse(args: string[]) {
 }
 
 export async function demoLocal(args: string[]) {
-  const {strategy, initial, mode, target = 'on', external} = parse(args);
+  const {strategy, initial, mode, target = 'on', external, calls} = parse(args);
   const mission =
     mode === 'read'
       ? '一時設定の現在の状態を調べてください。'
@@ -60,7 +63,7 @@ export async function demoLocal(args: string[]) {
           localActions({
             mission,
             tools: edit ? [readTool, {name: 'set', kind: 'change', signature: 'value'}] : [readTool],
-            limits: {calls: edit ? 3 : 1, changes: edit ? 1 : 0, turns: 2},
+            limits: {calls: calls ?? (edit ? 3 : 1), changes: edit ? 1 : 0, turns: 2},
             plan: edit ? {reads: 0, changes: 1, required: ['set']} : {reads: 1, changes: 0, required: ['read']},
             // The mock supplies only the proposed action, never an execution result.
             select: async () => {
@@ -109,7 +112,16 @@ export async function demoLocal(args: string[]) {
     const result = await runtime.wait(id);
     const receipt = result.localOperations?.receipt;
     if (!receipt || result.plan.resolved !== strategy || result.plan.catalog.live) throw Error();
-    return {mock: true, strategy, mode, initial, value, status: result.status, receipt};
+    return {
+      mock: true,
+      strategy,
+      mode,
+      initial,
+      value,
+      status: result.status,
+      receipt,
+      explanation: explainOperations(receipt)
+    };
   } finally {
     runtime.close();
   }
@@ -123,7 +135,7 @@ if (import.meta.main) {
     if (result.status !== 'completed') process.exitCode = 1;
   } catch {
     console.error(
-      '模擬操作を開始できません。--strategy、--mode、--initial、--target の指定を確認してください。--external は perform 専用です。'
+      '模擬操作を開始できません。--strategy、--mode、--initial、--target、--calls の指定を確認してください。--external は perform 専用です。'
     );
     process.exitCode = 2;
   }

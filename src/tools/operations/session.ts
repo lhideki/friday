@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {positions} from './readings.ts';
+import {collectReadings, positions} from './readings.ts';
 import {minimumFor, requirements, shortage, type Routes} from './plan.ts';
 import type {
   Activity,
@@ -45,7 +45,11 @@ const focus = z
   .min(1)
   .max(3);
 const choice = z.union([
-  z.strictObject({kind: z.literal('blocked')}),
+  z.strictObject({
+    kind: z.literal('blocked'),
+    decision: z.enum(['unavailable', 'invalid', 'declined']).optional(),
+    plan: plan.optional()
+  }),
   z.strictObject({kind: z.literal('ready'), focus: focus.optional()}),
   z.strictObject({kind: z.literal('review'), focus}),
   z.strictObject({
@@ -144,18 +148,29 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let revisions = 0;
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
-  const finish = (outcome: Outcome, shortfall?: Shortfall): OperationResult => ({
-    receipt: {
-      ...activity,
-      outcome,
-      ...(shortfall ? {shortfall} : {}),
-      ...(revisions ? {revisions} : {}),
-      ...(reviewed.size ? {reviews: reviewed.size} : {}),
-      requiredChanges: goal?.changes ?? 0,
-      requiredReads: goal?.reads ?? 0
-    },
-    events
-  });
+  let failedCheck: OperationReceipt['failedCheck'];
+  const finish = (
+    outcome: Outcome,
+    shortfall?: Shortfall,
+    decision?: OperationReceipt['decision']
+  ): OperationResult => {
+    const {unavailable} = collectReadings(events);
+    return {
+      receipt: {
+        ...activity,
+        outcome,
+        ...(shortfall ? {shortfall: Object.freeze(shortfall)} : {}),
+        ...(decision ? {decision} : {}),
+        ...(failedCheck ? {failedCheck} : {}),
+        ...(Object.values(unavailable).some(n => n > 0) ? {unavailable: Object.freeze(unavailable)} : {}),
+        ...(revisions ? {revisions} : {}),
+        ...(reviewed.size ? {reviews: reviewed.size} : {}),
+        requiredChanges: goal?.changes ?? 0,
+        requiredReads: goal?.reads ?? 0
+      },
+      events
+    };
+  };
   const scope = limits.safeParse(host.limits),
     catalog = tools.safeParse(host.tools);
   if (!scope.success || !catalog.success) return finish('invalid');
@@ -270,7 +285,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       activity.already++;
       return;
     }
-    if (typeof before !== 'boolean') return 'unknown';
+    if (typeof before !== 'boolean') {
+      failedCheck = 'before';
+      return 'unknown';
+    }
     const ticket = randomUUID();
     const from = performance.now();
     const result = await perform(call, 'change', ticket);
@@ -279,6 +297,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (found) activity.attributed++;
     reads.clear();
     const after = await test(rule);
+    if (!result.ok || !found || after !== true) failedCheck = 'after';
     if (!result.ok) return 'unknown';
     if (!found) return 'unattributed';
     if (after !== true) return after === false ? 'different' : 'unknown';
@@ -309,7 +328,13 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (!parsed.success) return finish('invalid');
     const step = parsed.data;
     review = undefined;
-    if (step.kind === 'blocked') return finish('blocked');
+    if (step.kind === 'blocked') {
+      if (step.plan && goal) return finish('invalid');
+      // A selector's refusal does not establish that a tool is absent.
+      // Check only a newly declared plan against the actual host limits.
+      if (step.plan) goal = step.plan;
+      return finish('blocked', step.plan ? checkPlan(true) : undefined, step.decision);
+    }
     if (step.kind === 'review') {
       if (!goal) return finish('invalid');
       const issue = checkPlan();
@@ -338,7 +363,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const stale = checkedAt === activity.calls ? checks.slice(0, -1) : checks;
       for (const rule of stale) {
         const valid = await test(rule);
-        if (valid !== true) return finish(valid === false ? 'different' : 'unknown');
+        if (valid !== true) {
+          failedCheck = 'final';
+          return finish(valid === false ? 'different' : 'unknown');
+        }
       }
       for (const {index, offset} of selected) events[index - 1].focus = offset!;
       return finish(!goal.changes ? 'observed' : activity.confirmed ? 'confirmed' : 'already');

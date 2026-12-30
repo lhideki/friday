@@ -53,3 +53,20 @@ test('模擬操作では実モデルや外部入力、重複する指定、矛�
   ])
     await assert.rejects(demoLocal(args));
 });
+
+test('両編成で模擬操作の枠不足と実行者不一致を区別し、再送を促しません', async () => {
+  for (const strategy of ['single', 'hierarchical']) {
+    const run = (...args: string[]) => demoLocal(['--strategy=' + strategy, '--mode=perform', ...args]);
+    const short = await run('--calls=2');
+    assert.equal(short.status, 'failed');
+    assert.equal(short.receipt.outcome, 'infeasible');
+    assert.equal(short.receipt.calls, 0);
+    assert.equal(short.value, short.initial);
+    assert.match(short.explanation, /操作枠.*必要 3.*残り 2/);
+    assert.match(short.explanation, /変更の試行 0/);
+    const outside = await run('--external');
+    assert.match(outside.explanation, /実行者.*変更の試行 1.*照合済み 0.*再送/);
+    for (const calls of ['0', '2.5', '4', '-2', ' 2', '1e0']) await assert.rejects(run('--calls=' + calls));
+    await assert.rejects(demoLocal(['--mode=read', '--calls=2']));
+  }
+});

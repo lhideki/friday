@@ -465,3 +465,31 @@ test('再表示で引数が大きすぎれば対象と抜粋を切り離さず�
     assert.equal(row.window.data, row.argumentsJson);
   }
 });
+
+test('不正な応答や判断の欠落と、判断担当が続行を見送った場合を区別します', async () => {
+  for (const [input, expected] of [
+    [undefined, 'unavailable'],
+    ['PRIVATE_INVALID', 'invalid'],
+    [{...finish, outcome: 'blocked'}, 'declined']
+  ] as const) {
+    const {run, state} = testHost([start, input]);
+    const {receipt} = await run();
+    assert.equal(receipt.outcome, 'blocked');
+    assert.equal(receipt.decision, expected);
+    assert.equal(receipt.shortfall, undefined);
+    assert.equal(state.calls, 1);
+    assert.doesNotMatch(JSON.stringify(receipt), /PRIVATE/);
+  }
+});
+test('初回の見送りでも提示された計画の不足を確認し、実行せず理由だけを返します', async () => {
+  const first = {...finish, outcome: 'blocked', plan: {...fixed, required: ['PRIVATE_TOOL']}};
+  const {run, state} = testHost([first]);
+  const {receipt} = await run();
+  assert.equal(receipt.outcome, 'blocked');
+  assert.equal(receipt.decision, 'declined');
+  assert.deepEqual(receipt.shortfall, {kind: 'tool'});
+  assert.ok(Object.isFrozen(receipt.shortfall));
+  assert.equal(receipt.requiredChanges, 1);
+  assert.equal(state.calls, 0);
+  assert.doesNotMatch(JSON.stringify(receipt), /PRIVATE/);
+});

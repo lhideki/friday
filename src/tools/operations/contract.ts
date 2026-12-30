@@ -16,8 +16,9 @@ export type PlanExtension = Pick<OperationPlan, 'reads' | 'required'>;
 // Event numbers start at 1. Offsets count Unicode code points from 0.
 export type ReadingRequest = {index: number; from: number; find: string};
 export type ReadingPosition = {index: number; offset: number | null};
+type DecisionFailure = 'unavailable' | 'invalid' | 'declined';
 export type Choice =
-  | {kind: 'blocked'}
+  | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
   | {kind: 'ready'; focus?: ReadingRequest[]}
   | {kind: 'review'; focus: ReadingRequest[]}
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
@@ -56,6 +57,9 @@ export interface Activity {
 export interface OperationReceipt extends Activity {
   outcome: Outcome;
   shortfall?: Shortfall;
+  decision?: DecisionFailure;
+  failedCheck?: 'before' | 'after' | 'final';
+  unavailable?: {truncated: number; empty: number; failed: number};
   revisions?: number;
   reviews?: number;
   requiredChanges: number;
