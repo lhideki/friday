@@ -17,6 +17,7 @@ import {terminal} from '../persistence/run-store.ts';
 import {isWriting} from '../planning/deliverables.ts';
 import {readerChecks} from '../tools/verification/text.ts';
 import {pendingJoin} from './admission.ts';
+import {finishUnavailable} from './local-operations.ts';
 import {evaluate} from './evaluation.ts';
 import {execute} from './execution.ts';
 import {fundBatch} from './funding.ts';
@@ -102,6 +103,7 @@ export async function advance(runtime: Runtime, s: Run, attachments: Attachment[
     for (const {task} of unavailable)
       if (task.role === 'UserReviewer') s.inflight = s.inflight.filter(id => id !== task.id);
     releaseUnsent(s);
+    if (finishUnavailable(runtime, s, failures)) return;
     if (!s.reserved && failures.length === 1 && failures[0].error.designIssues)
       return evaluate(runtime, s, attachments, undefined, failures[0].error.designIssues);
     const invalid = failures.map(f => f.error.invalidTask);

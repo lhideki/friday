@@ -19,11 +19,15 @@ export interface LocalGrant {
   open: (assignment: LocalAssignment) => LocalProgram;
   // Only opt in for information approved for the assigned author.
   discloseReads?: boolean;
+  // Opt in to a local failure report before drafting when there is no
+  // completed read or possible effect. This is not a retry policy.
+  onUnavailable?: 'stop';
 }
 
 interface Session {
   grant: LocalGrant;
   started: boolean;
+  halt?: Error;
   receipt?: OperationReceipt;
   reader?: {role: string; model: string; instance: string; readings: ReturnType<typeof collectReadings>};
 }
@@ -56,7 +60,12 @@ export function bindLocal(s: Run, grant: LocalGrant) {
     throw Error('この依頼と実行条件ではローカル操作を開始できません。');
   used.add(grant);
   attached.set(s, {
-    grant: {mission: grant.mission, open: grant.open.bind(grant), discloseReads: grant.discloseReads},
+    grant: {
+      mission: grant.mission,
+      open: grant.open.bind(grant),
+      discloseReads: grant.discloseReads,
+      onUnavailable: grant.onUnavailable
+    },
     started: false
   });
   s.localOperations = {};
@@ -190,6 +199,16 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
         signal.throwIfAborted();
         session.receipt = Object.freeze(receipt);
         s.localOperations.receipt = session.receipt;
+        if (
+          session.grant.onUnavailable === 'stop' &&
+          (receipt.outcome === 'infeasible' || (receipt.outcome === 'blocked' && receipt.decision === 'declined')) &&
+          !receipt.failures &&
+          !receipt.changes &&
+          !receipt.already &&
+          !receipt.reads &&
+          !events.some(e => e.kind === 'read' && e.result.ok && !e.result.truncated)
+        )
+          session.halt = Error('ローカル操作が成立しなかったため原稿作成を開始しません。');
         if (live && session.grant.discloseReads === true)
           session.reader = {
             role,
@@ -207,6 +226,7 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
       agent: task.agent,
       instance: task.instance
     });
+    if (session.halt) throw session.halt;
   }
   if (!live) return;
   const message = notice(session.receipt);
@@ -231,4 +251,22 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
       session.grant.mission,
       Math.min(12288, room - Buffer.byteLength(message))
     );
+}
+
+// The scheduler has drained the batch and released only unsent requests.
+// Match the exact local stop so a transport or concurrent failure cannot
+// take this path or have its reservation cleared.
+export function finishUnavailable(runtime: Runtime, s: Run, failures: readonly {task: Task; error: unknown}[]) {
+  const session = attached.get(s);
+  if (!session?.halt || !failures.some(f => f.task.id === 'T2' && f.error === session.halt)) return false;
+  s.inflight = s.inflight.filter(id => id !== 'T2');
+  if (failures.length !== 1 || (s.plan.catalog.live && s.reserved)) return false;
+  const check = operationCheck(s);
+  if (!check || check.ok || s.localOperations?.receipt !== session.receipt) return false;
+  if (!s.plan.catalog.live) s.reserved = 0;
+  s.reports = [check];
+  const advice = runtime.advise(s, {phase: 'execution', reports: s.reports, work: [], stop: 'operations'});
+  s.status = 'failed';
+  runtime.record(s, 'error', session.halt.message + advice.text);
+  return true;
 }
