@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {openingCapacity} from '../tools/operations/plan.ts';
-import {excerpt} from '../tools/operations/readings.ts';
+import {excerpt, locateReading} from '../tools/operations/readings.ts';
 import type {ResponseFormat} from '../contracts/index.ts';
 import type {
   Choice,
@@ -149,7 +149,8 @@ function observations(
   events: OperationEvent[],
   review: ReadingPosition[] = [],
   budget = 12600,
-  help: ReadonlyMap<string, string>
+  help: ReadonlyMap<string, string>,
+  narrow?: {request: string; after: number}
 ) {
   const rows = events.map(({kind, call, result, more}, i) => ({
     index: i + 1,
@@ -256,8 +257,32 @@ function observations(
     const note = help.get(row.name);
     if (!note) continue;
     row.readHelp = note;
-    if (remaining() >= 0) break;
-    row.readHelp = undefined;
+    if (remaining() < 0) {
+      row.readHelp = undefined;
+      continue;
+    }
+    // A hint for narrowing can be unusable without a reference from
+    // the fragment itself. Spend only leftover space on one literal
+    // excerpt from a new read. Never promote it to a complete result.
+    const {result} = events[i];
+    if (
+      narrow &&
+      i >= narrow.after &&
+      row.omitted &&
+      !row.window &&
+      !row.windows &&
+      result.ok &&
+      result.data.isWellFormed()
+    ) {
+      const length = row.length;
+      if (!length) break;
+      row.window = {start: length, end: length, length, excerpt: false, data: ''};
+      const room = Math.min(768, remaining());
+      const chars = Array.from(result.data);
+      const at = room >= 96 ? locateReading(narrow.request)(chars) : undefined;
+      row.window = at === undefined ? undefined : excerpt(chars, at, room);
+    }
+    break;
   }
   return rows;
 }
@@ -349,6 +374,7 @@ export function localActions(host: LocalActions): LocalProgram {
     )
       help.set(tool.name, tool.readHelp);
   let fixed = host.plan && structuredClone(host.plan);
+  let seen = 0;
   let pending: ProposedInspection | undefined;
   const staged = new Map<string, ProposedInspection | undefined>();
   return {
@@ -378,14 +404,16 @@ export function localActions(host: LocalActions): LocalProgram {
       // A staged proposal shares the existing observation allowance. It
       // cannot displace another proposal or lose its identifying arguments.
       const budget = 12600 - (status.prepared ? Buffer.byteLength(JSON.stringify(status.prepared)) : 0);
-      const rows = observations(events, review, budget, help);
+      const turns = limits.turns - status.turns + 1;
+      const narrow = goal?.changes === 0 && status.remaining > 0 && turns > 1;
+      const rows = observations(events, review, budget, help, narrow ? {request: mission, after: seen} : undefined);
+      seen = events.length;
       if (Buffer.byteLength(JSON.stringify(rows)) > budget) return {kind: 'blocked', decision: 'unavailable'};
       const canWrite =
         !!writer?.principal?.trim() &&
         limits.changes > 0 &&
         (!fixed || status.pendingChanges > 0) &&
         (!routes || routes.some(r => r.reads.length > 0));
-      const turns = limits.turns - status.turns + 1;
       const prompt =
         (compact ? openingGuide : guide) +
         (canWrite && writer?.inspection === 'existing-fields' ? fieldGuide : '') +
