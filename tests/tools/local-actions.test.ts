@@ -144,3 +144,14 @@ test('選択中の中止は操作に進まず、未完了の結果を成功扱�
   await assert.rejects(runOperations(localActions(host), c.signal), {name: 'AbortError'});
   assert.equal(state.calls, 0);
 });
+test('実行担当が省略の有無とまだ足りない操作を確認できます', async () => {
+  const {host, run, questions} = testHost([start, act, finish]);
+  host.invoke = async () => ({ok: true, data: 'partial', truncated: true});
+  const {receipt} = await run();
+  const view = JSON.parse(questions[1].prompt.split('\n').at(-1)!);
+  assert.equal(view.events[0].truncated, true);
+  assert.deepEqual(view.status.pendingRequired, ['inspect', 'activate']);
+  assert.equal(view.status.pendingReads, 1);
+  assert.equal(receipt.outcome, 'incomplete');
+  assert.equal(receipt.changes, 0);
+});

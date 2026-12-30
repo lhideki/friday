@@ -142,7 +142,17 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let checkedAt = 0;
   const rechecks = () => Math.max(0, (goal?.changes ?? 0) - (pending() ? 1 : 0));
   const available = () => max.calls - activity.calls - 3 * pending() - rechecks();
-  const room = () => available() - Math.max(0, (goal?.reads ?? 0) - activity.reads);
+  const missing = () => goal?.required.filter(id => !used.has(id)) ?? [];
+  const remaining = (kind: ToolKind, proposed?: string) =>
+    missing().filter(id => id !== proposed && allowed.get(id) === kind).length;
+  // Reserve distinct mandatory tools as well as the minimum number of reads.
+  // Only a successful complete read can satisfy both requirements at once.
+  const neededReads = (proposed?: string) =>
+    Math.max(
+      (goal?.reads ?? 0) - activity.reads - (proposed && allowed.get(proposed) === 'read' ? 1 : 0),
+      remaining('read', proposed)
+    );
+  const room = () => available() - neededReads() - remaining('describe');
   function feasible(p: OperationPlan) {
     if (!p.changes && !p.reads) return false;
     if (p.changes > max.changes || room() < 0 || Math.ceil(p.reads / 3) + p.changes + 1 > max.turns) return false;
@@ -162,10 +172,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const info = p.required.filter(id => allowed.get(id) === 'read').length;
     const metadata = required.size - info - mutations;
     return (
-      mutations <= p.changes &&
-      info <= p.reads &&
-      metadata <= room() &&
-      Math.ceil((p.reads + metadata) / 3) + p.changes + 1 <= max.turns
+      mutations <= p.changes && info <= p.reads && Math.ceil((p.reads + metadata) / 3) + p.changes + 1 <= max.turns
     );
   }
   if (host.plan !== undefined) {
@@ -194,7 +201,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   }
   async function test(rule: Confirmation) {
     const result = await perform(rule.read, 'read');
-    if (!result.ok || result.truncated) return;
+    if (!result.ok || result.truncated || !result.data.trim()) return;
     try {
       return rule.matches(result.data);
     } catch {
@@ -242,6 +249,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         remaining: max.calls - activity.calls,
         availableReads: Math.max(0, available()),
         pendingChanges: pending(),
+        pendingReads: neededReads(),
+        pendingRequired: missing(),
         events: structuredClone(events)
       },
       signal
@@ -277,7 +286,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const id = key(request);
       if (kind === 'change') {
         if (!pending() || !writer || changes.has(id)) return finish('denied');
-        if (activity.reads < goal.reads || goal.required.some(id => allowed.get(id) !== 'change' && !used.has(id)))
+        if (neededReads() || remaining('describe') || remaining('change', request.name) > pending() - 1)
           return finish('incomplete');
         if (room() < 0 || activity.changes >= max.changes || pending() > max.turns - activity.turns)
           return finish('limit');
@@ -290,13 +299,16 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           activity.repeated++;
           continue;
         }
-        if (available() <= 0 || (kind === 'describe' && room() <= 0) || pending() >= max.turns - activity.turns) {
+        if (
+          available() - 1 < neededReads(request.name) + remaining('describe', request.name) ||
+          pending() >= max.turns - activity.turns
+        ) {
           activity.limited++;
           continue;
         }
         reads.add(id);
         const result = await perform(request, kind);
-        if (result.ok && result.data.trim()) {
+        if (result.ok && !result.truncated && result.data.trim()) {
           used.add(request.name);
           if (kind === 'read') activity.reads++;
         }
