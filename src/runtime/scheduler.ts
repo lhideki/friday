@@ -173,7 +173,8 @@ export async function advance(runtime: Runtime, s: Run, attachments: Attachment[
   }
   if (stop) {
     const {reason, work, audit, meta} = stop;
-    const advice = runtime.advise(s, {phase: 'dispatch', stop: reason, work});
+    const budget = 'budgetAudit' in meta ? meta.budgetAudit : undefined;
+    const advice = runtime.advise(s, {phase: 'dispatch', stop: reason, work, buffer: budget?.buffer}, budget);
     s.status = reason === 'strategy' ? 'blocked' : 'limit';
     runtime.record(s, s.status, [...(audit?.violations ?? []), advice.text].join(' / '), meta);
   }

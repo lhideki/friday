@@ -276,23 +276,27 @@ export async function evaluate(
         {phase: 'repair'}
       );
   }
-  const advice = runtime.advise(s, {
-    phase,
-    reports,
-    userChecks,
-    work,
-    finding,
-    buffer: s.plan.config.finalReview && work.length ? audit.buffer : 0,
-    stop: invalidQuote
-      ? 'strategy'
-      : unavailable
-        ? 'unavailable'
-        : s.plan.config.finalReview && audit.shortfall
-          ? 'budget'
-          : s.finalReview?.correction && failed.length
-            ? 'stalled'
-            : undefined
-  });
+  const advice = runtime.advise(
+    s,
+    {
+      phase,
+      reports,
+      userChecks,
+      work,
+      finding,
+      buffer: s.plan.config.finalReview && work.length ? audit.buffer : 0,
+      stop: invalidQuote
+        ? 'strategy'
+        : unavailable
+          ? 'unavailable'
+          : s.plan.config.finalReview && audit.shortfall
+            ? 'budget'
+            : s.finalReview?.correction && failed.length
+              ? 'stalled'
+              : undefined
+    },
+    audit
+  );
   if (advice.decision === 'complete') {
     if (s.plan.config.finalReview) {
       if (
