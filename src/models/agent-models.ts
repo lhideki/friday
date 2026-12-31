@@ -95,6 +95,32 @@ export function applyFocus(task: Task, catalog: Catalog, result?: {apply?: boole
   };
 }
 
+// A local host may reserve the next read decision independently. Use
+// the same policy as a focused generation, up to one supported step
+// from the actual call. Never undo an earlier budget intervention.
+export function readRecoveryEffort(task: Task, catalog: Catalog, call: Pick<Binding, 'model' | 'effort' | 'system'>) {
+  if (task.effortLimited || !call.effort || !levels.includes(call.effort)) return;
+  const pinned = generationFor(task);
+  if (
+    pinned.model !== call.model ||
+    pinned.effort !== call.effort ||
+    pinned.system !== 'system2' ||
+    (call.system !== undefined && call.system !== 'system2')
+  )
+    return;
+  const model = catalog.models.find(m => m.id === call.model);
+  if (
+    !model?.tools ||
+    !model.structured ||
+    model.decisionOnly ||
+    !model.systems?.includes('system2') ||
+    !model.efforts?.includes(call.effort)
+  )
+    return;
+  const next = applyFocus(task, catalog, {apply: true}).effort;
+  return next && levels.indexOf(next) === levels.indexOf(call.effort) + 1 ? next : undefined;
+}
+
 // Leave room for executable output inside the original token limit. A
 // Decisions response can still change the focus but cannot raise this cap.
 export function limitOutputEffort(

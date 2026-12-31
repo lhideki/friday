@@ -76,6 +76,8 @@ export type ProposedInspection = z.infer<typeof inspection>;
 export interface ActionQuestion {
   prompt: string;
   format: ResponseFormat;
+  // Recommendation for this choice only, covered by the host's existing budget.
+  effort?: string;
 }
 export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'writer'> {
   mission: string;
@@ -93,6 +95,8 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // A fresh failure or fragment may share a previous full result's space.
   // This never adds a tool, permission, operation or decision.
   guideReads?: 'pending';
+  // Pass through only the recommendation supplied with this assignment.
+  readRecoveryEffort?: string;
   select: (
     question: ActionQuestion,
     signal: AbortSignal
@@ -870,6 +874,8 @@ export function localActions(host: LocalActions): LocalProgram {
   const {mission, writer, opening: mode} = host;
   const requireSources = host.selectReadings === 'required';
   const guidePending = host.guideReads === 'pending';
+  const suggested = host.readRecoveryEffort;
+  let recoveryEffort = suggested === 'low' || suggested === 'medium' ? suggested : undefined;
   const displayed = visibility();
   let keep: Retained[] = [];
   const limits = {...host.limits};
@@ -989,20 +995,24 @@ export function localActions(host: LocalActions): LocalProgram {
               .some(
                 e => e.kind === 'read' && (!e.result.ok || (e.result.truncated && (!e.more || e.more.shortfall)))
               )));
-      const options =
-        automatic && described && !status.pendingRequired.length
-          ? described.alternatives(
-              rows
-                .slice(seen)
-                .filter(
-                  row =>
-                    row.kind === 'read' &&
-                    row.argumentsJson !== undefined &&
-                    (row.failure || (row.truncated && (!row.more || row.more.shortfall)))
-                )
-                .map(row => row.name)
+      const difficulties = automatic
+        ? rows
+            .slice(seen)
+            .filter(
+              row =>
+                row.kind === 'read' &&
+                row.argumentsJson !== undefined &&
+                (row.failure || (row.truncated && (!row.more || row.more.shortfall)))
             )
+        : [];
+      const options =
+        described && !status.pendingRequired.length
+          ? described.alternatives(difficulties.map(row => row.name))
           : undefined;
+      // Don't trigger on an older observation, an ordinary next page, a
+      // completed minimum or a request to redisplay a previous passage.
+      const boost = recoveryEffort && status.pendingReads && difficulties.length ? {effort: recoveryEffort} : {};
+      if (boost.effort) recoveryEffort = undefined;
       const purposes = options || (discover && (readOnly ? described?.reads : described?.all));
       seen = events.length;
       // Keep a snapshot bound to its identifying arguments, including
@@ -1101,7 +1111,10 @@ export function localActions(host: LocalActions): LocalProgram {
             : canPage
               ? paged
               : later;
-      const text = await host.select({prompt, format: format(compact ? opening : !fixed ? first : followup)}, signal);
+      const text = await host.select(
+        {prompt, format: format(compact ? opening : !fixed ? first : followup), ...boost},
+        signal
+      );
       signal.throwIfAborted();
       if (text === undefined) return {kind: 'blocked', decision: 'unavailable'};
       const invalid = {kind: 'blocked', decision: 'invalid'} as const;

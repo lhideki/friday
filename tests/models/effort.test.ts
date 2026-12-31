@@ -4,6 +4,7 @@ import config from '../../config/openai.json' with {type: 'json'};
 import type {Plan} from '../../src/contracts/index.ts';
 import {taxonomy} from '../../src/fleet/taxonomy.ts';
 import {openAIModels, readOpenAICatalog} from '../../src/models/catalog.ts';
+import {readRecoveryEffort} from '../../src/models/agent-models.ts';
 import {selectEffort} from '../../src/models/effort.ts';
 import {loadProvider} from '../../src/models/provider.ts';
 import {requestFor} from '../../src/models/request.ts';
@@ -73,6 +74,42 @@ test('対応範囲内で通常作業、調査結果の統合、個別指示を�
       .system,
     'system2'
   );
+});
+
+test('復旧の提案は実際のモデルと推論量が一致する場合に限定し、予算による抑制や段階を越えません', () => {
+  const base = expectValue(plan().tasks.find(t => t.id === 'T2'));
+  const model = expectValue(openAIModels.find(m => m.efforts?.includes('none') && m.tools && m.structured));
+  const catalog = {source: 'fixture', models: [model]};
+  const task = {...base, model: model.id, system: 'system2', effort: 'low', models: undefined};
+  const call = {model: model.id, effort: 'low'};
+  assert.equal(readRecoveryEffort(task, catalog, call), 'medium');
+  assert.equal(readRecoveryEffort({...task, system: 'system1'}, catalog, call), undefined);
+  assert.equal(readRecoveryEffort(task, catalog, {...call, system: 'system1'}), undefined);
+  assert.equal(readRecoveryEffort({...task, effort: 'none'}, catalog, {...call, effort: 'none'}), 'low');
+  assert.equal(readRecoveryEffort({...task, effort: 'medium'}, catalog, {...call, effort: 'medium'}), undefined);
+  assert.equal(readRecoveryEffort({...task, effortLimited: true}, catalog, call), undefined);
+  assert.equal(readRecoveryEffort(task, catalog, {...call, model: 'other'}), undefined);
+  assert.equal(readRecoveryEffort(task, catalog, {...call, effort: 'none'}), undefined);
+  for (const modelChange of [
+    {tools: false},
+    {decisionOnly: true},
+    {systems: ['system1']},
+    {structured: false},
+    {efforts: ['medium']},
+    {efforts: ['low', 'high']},
+    {efforts: undefined}
+  ]) {
+    assert.equal(readRecoveryEffort(task, {...catalog, models: [{...model, ...modelChange}]}, call), undefined);
+  }
+  assert.equal(
+    readRecoveryEffort(
+      {...task, effort: 'none'},
+      {...catalog, models: [{...model, efforts: ['none', 'medium']}]},
+      {...call, effort: 'none'}
+    ),
+    undefined
+  );
+  assert.equal(task.effort, 'low');
 });
 
 test('同一モデルの不合格作業だけを段階的に変更し、各時点の履歴、見積もり、使用量を復元', async t => {
