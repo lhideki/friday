@@ -160,6 +160,8 @@ test('管制画面から同じ文章の計測を全構成で開始し、結果�
     assert.equal(state.plan.resolved, strategy);
     assert.equal(state.status, 'completed', strategy);
     assert.equal(state.cost, 0);
+    // The stream can finish before answer.json has rendered.
+    await page.locator('#result .answer-summary').waitFor();
     assert.match(await page.innerText('#result'), /12 文字/);
     if (!['hierarchical', 'single'].includes(strategy)) {
       assert.ok(events.some(e => e.type === 'coordination'));
