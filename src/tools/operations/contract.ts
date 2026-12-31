@@ -231,7 +231,9 @@ export interface LocalProgram {
   // operation, search for a substitute value or change of plan.
   // 'followup' shares the same one correction with additional reads
   // after the required work. Never reclaim the spent decision.
-  reconsiderRead?: 'once' | 'followup';
+  // 'through-final' also permits a source-only closing choice if a
+  // followup was discarded with exactly one decision still available.
+  reconsiderRead?: 'once' | 'followup' | 'through-final';
   // Let the selector classify a refusal after an actual read attempt.
   assessReads?: 'reasons';
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;

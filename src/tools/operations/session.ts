@@ -140,9 +140,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let openingConcern: OperationReceipt['openingConcern'];
   const assessReads = host.assessReads === 'reasons';
   let readConcern: OperationReceipt['readConcern'];
-  const allowFollowup = host.reconsiderRead === 'followup';
+  const allowClosing = host.reconsiderRead === 'through-final';
+  const allowFollowup = host.reconsiderRead === 'followup' || allowClosing;
   const allowCorrection = host.reconsiderRead === 'once' || allowFollowup;
-  let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number} | undefined;
+  let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number; closing: boolean} | undefined;
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
   let prepared = 0,
@@ -641,7 +642,16 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (!parsed.success) return finish('invalid');
     const step = parsed.data;
     review = undefined;
+    // Even a custom chooser cannot dispatch another operation or complete
+    // without sources when the only remaining turn was reserved for closing.
+    if (
+      correction?.closing &&
+      !((step.kind === 'blocked' && !step.plan) || (step.kind === 'ready' && step.sources?.length))
+    )
+      return finish('blocked', undefined, 'invalid');
     if (step.kind === 'reconsiderRead') {
+      const left = max.turns - activity.turns;
+      const closing = allowClosing && left === 1 && !neededReads() && !missing().length;
       // This proposal has consumed its decision. Keep all mandatory
       // work and the closing decision, without dispatching any part.
       if (
@@ -652,12 +662,12 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         !activity.reads ||
         (!neededReads() && (!allowFollowup || missing().length > 0)) ||
         activity.calls >= max.calls ||
-        // Even after reaching the minimum, leave room to actually
-        // perform a replacement read and to make the closing choice.
-        max.turns - activity.turns < Math.max(2, minimum().turns)
+        // A replacement read still requires its own turn and a final
+        // choice. Only the explicit close-only path has no replacement.
+        left < Math.max(closing ? 1 : 2, minimum().turns)
       )
         return finish('blocked', undefined, 'invalid');
-      correction = {reason: step.reason, turn: activity.turns + 1};
+      correction = {reason: step.reason, turn: activity.turns + 1, closing};
       continue;
     }
     if (step.kind === 'reconsider') {

@@ -1342,10 +1342,12 @@ export function localActions(host: LocalActions): LocalProgram {
             (status.readCorrection === 'focus'
               ? '保持する範囲を表示済みの原文と照合できませんでした。'
               : '追加読取に回答用の sources が含まれていました。') +
-            '追加読取では sources を空にします。保持が不要なら focus も空にします。' +
-            (status.minimum && turns > status.minimum.turns
-              ? '必要な原文をまだ見ていなければ review で範囲を確認します。'
-              : '再表示の判断枠がないため、表示した根拠に基づく読取に限ります。')
+            (final
+              ? '取得済みの原文だけで依頼の全条件を確認できる場合に限り、出典を選び直します。不足があれば見送ります。'
+              : '追加読取では sources を空にします。保持が不要なら focus も空にします。' +
+                (status.minimum && turns > status.minimum.turns
+                  ? '必要な原文をまだ見ていなければ review で範囲を確認します。'
+                  : '再表示の判断枠がないため、表示した根拠に基づく読取に限ります。'))
           : '') +
         (explicit && !final ? retainGuide : '') +
         (pair && kept.length
@@ -1489,7 +1491,7 @@ export function localActions(host: LocalActions): LocalProgram {
             // A complete, previously presented observation may need a
             // new selection. Never repair, cache or send the proposed calls.
             if (
-              (reconsiderRead === 'once' || reconsiderRead === 'followup') &&
+              (reconsiderRead === 'once' || reconsiderRead === 'followup' || reconsiderRead === 'through-final') &&
               !choice.extension.length &&
               choice.actions.length &&
               choice.actions.every(a => kinds.get(a.name) === 'read' && normalize(a)) &&
