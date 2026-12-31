@@ -41,7 +41,7 @@ import {finishRefinement} from './refinement.ts';
 import {applyChanges, checkSteeredRoles, checkToolChange, offerResearch, resumeReview} from './replan.ts';
 import {advance, recoverUnsent} from './scheduler.ts';
 import {LiveTraceBuffer} from './live-trace.ts';
-import {bindLocal, type LocalGrant} from './local-operations.ts';
+import {bindLocal, localConflict, type LocalGrant} from './local-operations.ts';
 import {createRun} from './state.ts';
 
 export class Runtime {
@@ -229,6 +229,12 @@ export class Runtime {
   }
   start(config: MissionInput = {}): string {
     return this.#start(config);
+  }
+  // For a trusted local host before it makes a paid estimate. No result is
+  // cached or reused as permission when the final plan is launched.
+  localBlocker(config: MissionInput, grant: LocalGrant) {
+    if (!this.#ephemeral || this.liveTrace) return 'environment' as const;
+    return localConflict(this.preview(config), grant);
   }
   startLocal(config: MissionInput, grant: LocalGrant): string {
     if (!this.#ephemeral || this.liveTrace || !grant)
