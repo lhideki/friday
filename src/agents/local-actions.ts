@@ -91,6 +91,7 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // Offer documentation for outstanding mandatory reads before dispatch.
   // With explicit sources, use spare space for previews and for a
   // previously seen passage that supplied a new read argument.
+  // A fresh failure or fragment may share a previous full result's space.
   // This never adds a tool, permission, operation or decision.
   guideReads?: 'pending';
   select: (
@@ -456,6 +457,83 @@ function previewReadings(
     added = true;
   }
   return added;
+}
+
+// If the existing display would hide a fresh failure or cut, share the
+// space of one complete read shown in full on the last decision. Keep
+// every other row intact. A preview never makes a fragment selectable.
+function recoveryDisplay(
+  rows: ReturnType<typeof observations>,
+  events: OperationEvent[],
+  recent: Retained[],
+  seen: number,
+  help: ReadonlyMap<string, string>,
+  request: string,
+  budget: number
+) {
+  const needs = rows.slice(seen).flatMap(row => {
+    if (row.kind !== 'read') return [];
+    const {call, result} = events[row.index - 1];
+    const note = row.more && !row.more.shortfall ? undefined : help.get(row.name);
+    const documented = !note || !!row.readHelp;
+    if (result.ok) {
+      if (!result.truncated || !result.data.trim() || !result.data.isWellFormed()) return [];
+      if (documented && (row.data || row.window)) return [];
+    } else if (!result.failure || (row.failure && documented)) return [];
+    return [{row, call, result, note}];
+  });
+  if (!needs.length) return false;
+  const prior = recent
+    .flatMap(({index, start, end}) => {
+      const row = rows[index - 1];
+      if (start || !row?.data?.isWellFormed() || row.truncated || !row.argumentsJson || row.window || row.windows)
+        return [];
+      const size = Buffer.byteLength(JSON.stringify(row.data));
+      if (size < 3072) return [];
+      const chars = Array.from(row.data);
+      return end === chars.length ? [{row, chars, size}] : [];
+    })
+    .sort((a, b) => b.size - a.size)[0];
+  if (!prior) return false;
+  const find = locateReading(request, 4);
+  const next = rows.slice();
+  next[prior.row.index - 1] = {
+    ...prior.row,
+    data: undefined,
+    omitted: true,
+    window: excerpt(prior.chars, find(prior.chars) ?? 0, 1200)
+  };
+  const room = () => budget - Buffer.byteLength(JSON.stringify(next));
+  let restored = false;
+  for (const {row, call, result, note} of needs) {
+    const i = row.index - 1;
+    const fresh = {...row, argumentsJson: call.argumentsJson, readHelp: note ?? row.readHelp};
+    next[i] = fresh;
+    if (!result.ok) {
+      fresh.failure = result.failure;
+      fresh.omitted = false;
+    } else if (!fresh.data && !fresh.window) {
+      const chars = Array.from(result.data);
+      const length = chars.length;
+      fresh.window = {start: length, end: length, length, excerpt: false, data: ''};
+      const available = Math.min(room(), 1200);
+      if (available < 128) {
+        next[i] = row;
+        continue;
+      }
+      fresh.window = excerpt(chars, find(chars) ?? 0, available);
+      if (!fresh.window.excerpt) {
+        fresh.data = fresh.window.data;
+        fresh.omitted = false;
+        fresh.window = undefined;
+      }
+    }
+    if (room() < 0) next[i] = row;
+    else restored = true;
+  }
+  if (!restored) return false;
+  for (const [i, row] of next.entries()) rows[i] = row;
+  return true;
 }
 
 // The next decision may have no transcript. Reuse spare space for the
@@ -891,10 +969,12 @@ export function localActions(host: LocalActions): LocalProgram {
       const kept = Array.from(new Set(keep.map(p => p.index))).filter(i =>
         keep.every(p => p.index !== i || present(rows, p))
       );
+      const automatic = narrow && explicit && guidePending && !keep.length && !review?.length;
       keep = [];
       const readOptions = narrow && guidePending ? pendingHelp(status.pendingRequired, help, rows, budget) : undefined;
       const available = budget - (readOptions ? Buffer.byteLength(JSON.stringify({readOptions})) : 0);
       const previews = explicit && guidePending && previewReadings(rows, events, seen, mission, available, narrow);
+      const recovered = automatic && recoveryDisplay(rows, events, displayed.recent(), seen, help, mission, available);
       const recall = explicit && guidePending && recallReadings(rows, events, displayed.recent(), seen, available);
       if (Buffer.byteLength(JSON.stringify(rows)) > available) return {kind: 'blocked', decision: 'unavailable'};
       seen = events.length;
@@ -924,6 +1004,9 @@ export function localActions(host: LocalActions): LocalProgram {
           : '') +
         (previews
           ? '新しい長文の window は依頼と一致する文字列の付近または先頭です。truncated の抜粋は必要な続きや絞り込みを選ぶ手がかりに限ります。'
+          : '') +
+        (recovered
+          ? '今回の再取得や絞り込みに必要な情報を示すため、直前に全文を表示した読取を抜粋にしました。確認済みの範囲と取得時に切れた手がかりを区別します。'
           : '') +
         (recall
           ? 'recalledFor は直前に見た原文と今回の読取引数に同じ値がある場合の読取番号です。一致だけで同一の対象や現在の状態と断定せず、両方の引数・時点・内容を照合します。'
