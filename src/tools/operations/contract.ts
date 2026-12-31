@@ -18,8 +18,10 @@ export type ReadingRequest = {index: number; from: number; find: string};
 export type ReadingPosition = {index: number; offset: number | null};
 type DecisionFailure = 'unavailable' | 'invalid' | 'declined';
 type OpeningFailure = 'syntax' | 'length';
+type ReadCorrection = 'focus' | 'sources';
 export type Choice =
   | {kind: 'reconsider'; reason: OpeningFailure}
+  | {kind: 'reconsiderRead'; reason: ReadCorrection}
   | {kind: 'plan'; plan: OperationPlan}
   | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
   | {kind: 'ready'; focus?: ReadingRequest[]; sources?: number[]}
@@ -94,6 +96,7 @@ export interface OperationReceipt extends Activity {
   checkReads?: Readonly<{before: number; after: number; final: number}>;
   decision?: DecisionFailure;
   openingFailure?: OpeningFailure;
+  readCorrection?: ReadCorrection;
   failedCheck?: 'prepare' | 'before' | 'after' | 'final';
   prepared?: number;
   preparationReads?: number;
@@ -130,6 +133,7 @@ export interface OperationContext extends Activity {
   referenceTime?: string;
   goal?: OperationPlan;
   openingFailure?: OpeningFailure;
+  readCorrection?: ReadCorrection;
   review?: ReadingPosition[];
   // Optional continuations of the latest batch after mandatory work.
   pageGroups?: {indices: number[]; pages: number}[];
@@ -188,6 +192,9 @@ export interface LocalProgram {
   // A fixed plan or the first choice declares the lower bounds. Neither
   // grants permission to change data. Only the host can do that.
   plan?: OperationPlan;
+  // Discard one rejected read proposal. No extra turn, implicit
+  // operation, search for a substitute value or change of plan.
+  reconsiderRead?: 'once';
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;
   writer?: Writer;
   invoke: (
