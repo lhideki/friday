@@ -43,7 +43,7 @@ export const readConcerns = Object.freeze([
 ] as const);
 type ReadConcern = (typeof readConcerns)[number];
 type OpeningFailure = 'syntax' | 'length';
-type ReadCorrection = 'focus' | 'sources';
+type ReadCorrection = 'focus' | 'sources' | 'proposal';
 export type Choice =
   | {kind: 'reconsider'; reason: OpeningFailure}
   | {kind: 'reconsiderRead'; reason: ReadCorrection; extend?: PlanExtension}
@@ -238,7 +238,9 @@ export interface LocalProgram {
   // 'keep-required' also permits a correction with new prerequisites
   // on a read-only plan. Commit those requirements first. Only the
   // proposed operation and the rejected source selection are discarded.
-  reconsiderRead?: 'once' | 'followup' | 'through-final' | 'keep-required';
+  // 'settled-read' shares this single correction with a host-rejected
+  // read proposal. That signal alone may not add prerequisites.
+  reconsiderRead?: 'once' | 'followup' | 'through-final' | 'keep-required' | 'settled-read';
   // Let the selector classify a refusal after an actual read attempt.
   assessReads?: 'reasons';
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;

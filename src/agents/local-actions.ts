@@ -122,6 +122,15 @@ export interface ActionQuestion {
   // This attribution stays with the host and is not a model instruction.
   comparingReadings?: true;
 }
+function discardedRead(value: object) {
+  const proto = Object.getPrototypeOf(value);
+  return (
+    (proto === Object.prototype || proto === null) &&
+    Reflect.ownKeys(value).length === 1 &&
+    Object.getOwnPropertyDescriptor(value, 'discarded')?.value === 'read-proposal'
+  );
+}
+
 export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'writer'> {
   mission: string;
   tools: readonly LocalTool[];
@@ -158,10 +167,13 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   prioritizeRead?: 'opening' | 'comparison' | 'late-comparison';
   // Compare two successive explicit review points on completed reads.
   reviewContext?: 'previous';
+  // Only the host may signal a settled, rejected read proposal. Discard
+  // the entire response before execution. Never signal for a refusal,
+  // missing reply, new obligations, unsafe request or unknown charge.
   select: (
     question: ActionQuestion,
     signal: AbortSignal
-  ) => Promise<string | {incomplete: 'max_output_tokens'} | undefined>;
+  ) => Promise<string | {incomplete: 'max_output_tokens'} | {discarded: 'read-proposal'} | undefined>;
   writer?: Omit<Writer, 'approve'> & {
     // Describe an existing host restriction. Only approve can grant it.
     inspection?: 'existing-fields';
@@ -1369,9 +1381,11 @@ export function localActions(host: LocalActions): LocalProgram {
           ? (status.extensionKept
               ? '前回の操作案は破棄し、操作は未実行です。追加の必須条件は既に計画に含みます。同じ条件を extension で再度加算しません。'
               : '前回の提案は破棄し、操作は未実行です。') +
-            (status.readCorrection === 'focus'
-              ? '保持する範囲を表示済みの原文と照合できませんでした。'
-              : '追加読取に回答用の sources が含まれていました。') +
+            (status.readCorrection === 'proposal'
+              ? '読取提案の形式が一致しませんでした。現在の必須条件と残り枠を確認して新しく選びます。'
+              : status.readCorrection === 'focus'
+                ? '保持する範囲を表示済みの原文と照合できませんでした。'
+                : '追加読取に回答用の sources が含まれていました。') +
             (final
               ? '取得済みの原文だけで依頼の全条件を確認できる場合に限り、出典を選び直します。不足があれば見送ります。'
               : '追加読取では sources を空にします。保持が不要なら focus も空にします。' +
@@ -1482,8 +1496,16 @@ export function localActions(host: LocalActions): LocalProgram {
       if (text === undefined) return {kind: 'blocked', decision: 'unavailable'};
       const invalid = {kind: 'blocked', decision: 'invalid'} as const;
       const fresh = compact && status.turns === 1;
-      if (typeof text !== 'string')
-        return fresh && text?.incomplete === 'max_output_tokens' ? {kind: 'reconsider', reason: 'length'} : invalid;
+      if (typeof text !== 'string') {
+        if (!text || typeof text !== 'object') return invalid;
+        // A string containing the marker is only model output. Do not
+        // reinterpret it as a host signal or retain any rejected action.
+        if (reconsiderRead === 'settled-read' && explicit && narrow && offer?.includes('next') && discardedRead(text))
+          return {kind: 'reconsiderRead', reason: 'proposal'};
+        return fresh && 'incomplete' in text && text.incomplete === 'max_output_tokens'
+          ? {kind: 'reconsider', reason: 'length'}
+          : invalid;
+      }
       if (Buffer.byteLength(text) > 24000 || !text.trim()) return invalid;
       let raw: unknown;
       try {
@@ -1527,7 +1549,8 @@ export function localActions(host: LocalActions): LocalProgram {
             // A complete, previously presented observation may need a
             // new selection. Never repair, cache or send the proposed calls.
             if (
-              (reconsiderRead === 'keep-required' ||
+              (reconsiderRead === 'settled-read' ||
+                reconsiderRead === 'keep-required' ||
                 (!choice.extension.length &&
                   (reconsiderRead === 'once' ||
                     reconsiderRead === 'followup' ||
