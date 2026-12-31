@@ -111,7 +111,9 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // previously seen passage that supplied a new read argument.
   // A fresh failure or fragment may share a previous full result's space.
   // This never adds a tool, permission, operation or decision.
-  guideReads?: 'pending';
+  // With 'routes', distinguish fully displayed empty lists and help
+  // the selector recheck its filters without retrying automatically.
+  guideReads?: 'pending' | 'routes';
   // Pass through only the recommendation supplied with this assignment.
   readRecoveryEffort?: string;
   // Use this same step earlier only for a visible ambiguity between reads.
@@ -253,6 +255,7 @@ function observations(
     ...(more ? {more} : {}),
     length: undefined as number | undefined,
     recalledFor: undefined as number | undefined,
+    emptyArray: undefined as true | undefined,
     failure: undefined as ReadFailure | undefined,
     readHelp: undefined as string | undefined,
     window: undefined as Window | undefined,
@@ -760,6 +763,52 @@ function pendingHelp(
   return readOptions.length ? readOptions : undefined;
 }
 
+// An empty collection is a result about this query, not a failed
+// invocation or proof of absence outside its scope. Never infer it from
+// a prefix, hidden payload, nested field or a tool description.
+function markEmptyArrays(
+  rows: ReturnType<typeof observations>,
+  after: number,
+  room: number,
+  help: ReadonlyMap<string, string>,
+  options: ReturnType<typeof pendingHelp>,
+  refine: boolean
+) {
+  let hasEmpty = false;
+  const fresh: typeof rows = [];
+  const fits = () => Buffer.byteLength(JSON.stringify(rows)) <= room;
+  for (const row of [...rows].reverse()) {
+    if (
+      row.kind !== 'read' ||
+      !row.ok ||
+      row.omitted ||
+      row.truncated ||
+      row.argumentsJson === undefined ||
+      row.data === undefined ||
+      !/^[\x20\t\n\r]*\[[\x20\t\n\r]*\][\x20\t\n\r]*$/u.test(row.data)
+    )
+      continue;
+    row.emptyArray = true;
+    if (!fits()) {
+      row.emptyArray = undefined;
+      continue;
+    }
+    hasEmpty = true;
+    if (refine && row.index > after) fresh.push(row);
+  }
+  // Never push out an existing observation, required hint or review.
+  const documented = new Set([...(options ?? []).map(r => r.name), ...rows.filter(r => r.readHelp).map(r => r.name)]);
+  for (const row of fresh) {
+    if (documented.has(row.name)) continue;
+    const hint = help.get(row.name);
+    if (!hint?.trim() || /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(hint)) continue;
+    row.readHelp = hint;
+    if (fits()) documented.add(row.name);
+    else row.readHelp = undefined;
+  }
+  return {hasEmpty, fresh};
+}
+
 // Report where an observation can be recovered. These are navigation
 // hints only. An indexed read does not by itself support any claim.
 function coverage(
@@ -944,7 +993,8 @@ export function localActions(host: LocalActions): LocalProgram {
   const {mission, writer, opening: mode} = host;
   const routedOpening = mode === 'routed' && !host.plan;
   const requireSources = host.selectReadings === 'required';
-  const guidePending = host.guideReads === 'pending';
+  const guideRoutes = host.guideReads === 'routes' && requireSources;
+  const guidePending = guideRoutes || host.guideReads === 'pending';
   const reconsiderRead = host.reconsiderRead;
   const compareInputs = host.prioritizeRead === 'opening' && guidePending && requireSources;
   const suggested = host.readRecoveryEffort;
@@ -1067,8 +1117,11 @@ export function localActions(host: LocalActions): LocalProgram {
       const recovered = automatic && recoveryDisplay(rows, events, displayed.recent(), seen, help, mission, available);
       const recall = explicit && guidePending && recallReadings(rows, events, displayed.recent(), seen, available);
       if (Buffer.byteLength(JSON.stringify(rows)) > available) return {kind: 'blocked', decision: 'unavailable'};
+      const empty =
+        explicit && guideRoutes ? markEmptyArrays(rows, seen, available, help, readOptions, automatic) : undefined;
       const discover =
         compact ||
+        !!empty?.fresh.length ||
         (narrow &&
           guidePending &&
           (status.turns === 1 ||
@@ -1089,7 +1142,7 @@ export function localActions(host: LocalActions): LocalProgram {
         : [];
       const options =
         described && !status.pendingRequired.length
-          ? described.alternatives(difficulties.map(row => row.name))
+          ? described.alternatives((difficulties.length ? difficulties : (empty?.fresh ?? [])).map(row => row.name))
           : undefined;
       // Spend the one step up front only on the first assessed opening.
       // The capability comes from the host. The request, tool replies
@@ -1159,6 +1212,12 @@ export function localActions(host: LocalActions): LocalProgram {
           : '') +
         (recall
           ? 'recalledFor は直前に見た原文と今回の読取引数に同じ値がある場合の読取番号です。一致だけで同一の対象や現在の状態と断定せず、両方の引数・時点・内容を照合します。'
+          : '') +
+        (empty?.hasEmpty
+          ? 'emptyArray はその引数で空配列を取得した印です。対象が見つかったとは限りません。範囲や時点が一致して該当なしと確認できる依頼なら、それも根拠になります。' +
+            (narrow
+              ? '不足があれば引数の意味と条件を照合し、同じ絞り込みを繰り返さず、確認できた値で有効な別の手段や範囲を選びます。必須の操作名は別の機能で代替できません。'
+              : '')
           : '') +
         (rows.some(row => row.failure) ? recoveryGuide : '') +
         (readOptions
