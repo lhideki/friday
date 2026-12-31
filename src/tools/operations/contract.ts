@@ -108,6 +108,8 @@ export interface OperationReceipt extends Activity {
   handoffFailed?: boolean;
   // Included in turns. The session advances the cursor without another selection.
   automaticPageTurns?: number;
+  // Subset of automatic turns serving more than one snapshot.
+  packedPageTurns?: number;
   requiredChanges: number;
   requiredReads: number;
 }
@@ -192,7 +194,9 @@ export interface LocalProgram {
   ) => Promise<Observation | FirstPage>;
   // Host opt-in. Finish one needed snapshot or continue checking the
   // same batch after each success. Never invoke the original tool again.
-  autoPage?: 'required' | 'batch';
+  // In read-only plans, packed may finish multiple observations from
+  // the latest batch within the same three-page allowance.
+  autoPage?: 'required' | 'batch' | 'packed';
   // Serve only the next page of the original result. Do not reissue
   // the operation or fetch new data. Offsets count Unicode code points.
   readPage?: (request: PageRequest, signal: AbortSignal) => Promise<(PageRequest & {data: string}) | undefined>;
