@@ -24,6 +24,7 @@ import type {
   Operation,
   OperationEvent,
   OperationPlan,
+  PlanExtension,
   OperationReceipt,
   Outcome,
   ReadingPosition,
@@ -58,7 +59,11 @@ const focus = z
 const pagePosition = z.strictObject({index: nonnegative.min(1).max(16), from: nonnegative.min(1).max(16000)});
 const choice = z.union([
   z.strictObject({kind: z.literal('reconsider'), reason: z.enum(['syntax', 'length'])}),
-  z.strictObject({kind: z.literal('reconsiderRead'), reason: z.enum(['focus', 'sources'])}),
+  z.strictObject({
+    kind: z.literal('reconsiderRead'),
+    reason: z.enum(['focus', 'sources']),
+    extend: extension.optional()
+  }),
   z.strictObject({kind: z.literal('plan'), plan}),
   z.strictObject({
     kind: z.literal('blocked'),
@@ -140,10 +145,14 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let openingConcern: OperationReceipt['openingConcern'];
   const assessReads = host.assessReads === 'reasons';
   let readConcern: OperationReceipt['readConcern'];
-  const allowClosing = host.reconsiderRead === 'through-final';
-  const allowFollowup = host.reconsiderRead === 'followup' || allowClosing;
-  const allowCorrection = host.reconsiderRead === 'once' || allowFollowup;
-  let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number; closing: boolean} | undefined;
+  const reconsiderRead = host.reconsiderRead;
+  const keepRequired = reconsiderRead === 'keep-required';
+  const allowClosing = reconsiderRead === 'through-final' || keepRequired;
+  const allowFollowup = reconsiderRead === 'followup' || allowClosing;
+  const allowCorrection = reconsiderRead === 'once' || allowFollowup;
+  let correction:
+    | {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number; closing: boolean; extended: boolean}
+    | undefined;
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
   let prepared = 0,
@@ -316,6 +325,28 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     // original primary reason and report any other independent limits.
     if (deficits.length) additionalShortfalls = Object.freeze(deficits.map(x => Object.freeze(x)));
     return primary;
+  }
+  // No operation is executed here. Ordinary replanning and a fresh
+  // selection must count additions from the same committed lower bound.
+  function extendGoal(extra: PlanExtension) {
+    const prior = goal;
+    if (
+      !prior ||
+      !events.length ||
+      checks.length ||
+      (!extra.reads && !extra.required.length) ||
+      extra.required.some(id => used.has(id) || prior.required.includes(id) || allowed.get(id) === 'change')
+    )
+      return false;
+    const updated = plan.safeParse({
+      changes: prior.changes,
+      reads: Math.max(prior.reads, activity.reads) + extra.reads,
+      required: [...prior.required, ...extra.required]
+    });
+    if (!updated.success) return false;
+    goal = updated.data;
+    revisions++;
+    return true;
   }
   if (host.plan !== undefined) {
     const fixed = plan.safeParse(host.plan);
@@ -624,7 +655,9 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
             ...(referenceTime ? {referenceTime} : {}),
             ...(review ? {review: structuredClone(review)} : {}),
             ...(openingFailure ? {openingFailure} : {}),
-            ...(correction?.turn === activity.turns ? {readCorrection: correction.reason} : {}),
+            ...(correction?.turn === activity.turns
+              ? {readCorrection: correction.reason, ...(correction.extended ? {extensionKept: true as const} : {})}
+              : {}),
             ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
             ...(goal?.changes ? {reservation: reservation()} : {}),
             remaining: max.calls - activity.calls,
@@ -651,23 +684,23 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       return finish('blocked', undefined, 'invalid');
     if (step.kind === 'reconsiderRead') {
       const left = max.turns - activity.turns;
-      const closing = allowClosing && left === 1 && !neededReads() && !missing().length;
-      // This proposal has consumed its decision. Keep all mandatory
-      // work and the closing decision, without dispatching any part.
+      if (!allowCorrection || correction || !goal || goal.changes || !activity.reads)
+        return finish('blocked', undefined, 'invalid');
+      if (step.extend) {
+        if (!keepRequired || !extendGoal(step.extend)) return finish('blocked', undefined, 'invalid');
+        // No credit for the discarded batch. The repair and the final
+        // choice must both fit in the decisions that actually remain.
+        const issue = checkPlan();
+        if (issue) return finish('infeasible', issue);
+      }
+      const closing = allowClosing && !step.extend && left === 1 && !neededReads() && !missing().length;
       if (
-        !allowCorrection ||
-        correction ||
-        !goal ||
-        goal.changes ||
-        !activity.reads ||
-        (!neededReads() && (!allowFollowup || missing().length > 0)) ||
+        (!step.extend && !neededReads() && (!allowFollowup || missing().length > 0)) ||
         activity.calls >= max.calls ||
-        // A replacement read still requires its own turn and a final
-        // choice. Only the explicit close-only path has no replacement.
         left < Math.max(closing ? 1 : 2, minimum().turns)
       )
         return finish('blocked', undefined, 'invalid');
-      correction = {reason: step.reason, turn: activity.turns + 1, closing};
+      correction = {reason: step.reason, turn: activity.turns + 1, closing, extended: !!step.extend};
       continue;
     }
     if (step.kind === 'reconsider') {
@@ -831,23 +864,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     } else if (step.extend) {
       // Replanning can require more information before a change. It may
       // never overwrite a commitment, widen the grant or replay an effect.
-      const extra = step.extend;
-      if (
-        !events.length ||
-        checks.length ||
-        (!extra.reads && !extra.required.length) ||
-        extra.required.some(id => used.has(id) || goal!.required.includes(id) || allowed.get(id) === 'change') ||
-        step.actions.some(a => allowed.get(a.name) === 'change')
-      )
+      if (step.actions.some(a => allowed.get(a.name) === 'change') || !extendGoal(step.extend))
         return finish('invalid');
-      const updated = plan.safeParse({
-        changes: goal.changes,
-        reads: Math.max(goal.reads, activity.reads) + extra.reads,
-        required: [...goal.required, ...extra.required]
-      });
-      if (!updated.success) return finish('invalid');
-      goal = updated.data;
-      revisions++;
     }
     const batch = step.actions.map(normalize);
     const issue = checkPlan(true, step.plan ? batch : undefined);

@@ -1352,7 +1352,9 @@ export function localActions(host: LocalActions): LocalProgram {
           : '') +
         (explicit ? sourceGuide : '') +
         (status.readCorrection
-          ? '前回の提案は破棄し、操作は未実行です。' +
+          ? (status.extensionKept
+              ? '前回の操作案は破棄し、操作は未実行です。追加の必須条件は既に計画に含みます。同じ条件を extension で再度加算しません。'
+              : '前回の提案は破棄し、操作は未実行です。') +
             (status.readCorrection === 'focus'
               ? '保持する範囲を表示済みの原文と照合できませんでした。'
               : '追加読取に回答用の sources が含まれていました。') +
@@ -1506,13 +1508,20 @@ export function localActions(host: LocalActions): LocalProgram {
             // A complete, previously presented observation may need a
             // new selection. Never repair, cache or send the proposed calls.
             if (
-              (reconsiderRead === 'once' || reconsiderRead === 'followup' || reconsiderRead === 'through-final') &&
-              !choice.extension.length &&
+              (reconsiderRead === 'keep-required' ||
+                (!choice.extension.length &&
+                  (reconsiderRead === 'once' ||
+                    reconsiderRead === 'followup' ||
+                    reconsiderRead === 'through-final'))) &&
               choice.actions.length &&
               choice.actions.every(a => kinds.get(a.name) === 'read' && normalize(a)) &&
               [...ids, ...sources].every(displayed.seen)
             )
-              return {kind: 'reconsiderRead', reason: sources.length ? 'sources' : 'focus'};
+              return {
+                kind: 'reconsiderRead',
+                reason: sources.length ? 'sources' : 'focus',
+                ...(choice.extension.length ? {extend: choice.extension[0]} : {})
+              };
             return invalid;
           }
           keep = Array.from(spans, ([index, parts]) => parts.map(p => ({index, ...p}))).flat();
