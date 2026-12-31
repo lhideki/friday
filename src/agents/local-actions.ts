@@ -1035,6 +1035,7 @@ export function localActions(host: LocalActions): LocalProgram {
     plan: fixed,
     invoke: host.invoke.bind(host),
     autoPage: host.autoPage,
+    additionalPages: host.additionalPages,
     reconsiderRead,
     readPage: host.readPage?.bind(host),
     writer: writer && {
