@@ -3,6 +3,7 @@ import {parseSelection} from './selection-json.ts';
 import {planReadSizes} from './read-sizing.ts';
 import {readLoop} from './read-loop.ts';
 import {readFunctions, type ReadFunctions} from './read-functions.ts';
+import {handoffName, readHandoff, type ReadHandoff} from './read-handoff.ts';
 import {readBoundsFor, readMenu, type LocalTool} from './read-menu.ts';
 import {openingConcerns, readConcerns} from '../tools/operations/contract.ts';
 import {normalize} from '../tools/operations/checks.ts';
@@ -133,6 +134,8 @@ export interface ActionQuestion {
   // Optional replacement for the read menu on this decision only.
   // Use encode on a complete set of returned read calls before selecting.
   readFunctions?: ReadFunctions;
+  // Optional terminal proposal. It cannot be combined with a read operation.
+  readHandoff?: ReadHandoff;
   prompt: string;
   format: ResponseFormat;
   // Recommendation for this choice only, covered by the host's existing budget.
@@ -175,6 +178,8 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // For a strictly typed read-only menu, null means omit an optional input.
   // Hosts still authorize every request. No change to the opening or closing.
   readInterface?: 'functions';
+  // Offer a source-only proposal for an eligible, explicitly grounded read.
+  readHandoff?: 'function';
   // Offer documentation for outstanding mandatory reads before dispatch.
   // With explicit sources, use spare space for previews and for a
   // previously seen passage that supplied a new read argument.
@@ -1172,6 +1177,7 @@ export function localActions(host: LocalActions): LocalProgram {
   const splitForecast = routedOpening && filterReads && host.readForecast === 'separate';
   let forecast: ReadForecast | undefined;
   const anchorReads = filterReads && host.readAnchors === 'displayed';
+  const useHandoff = filterReads && host.readHandoff === 'function' && !host.tools.some(t => t.name === handoffName);
   const guideRoutes = host.guideReads === 'routes' && requireSources;
   const guidePending = guideRoutes || host.guideReads === 'pending';
   const reconsiderRead = host.reconsiderRead;
@@ -1587,16 +1593,42 @@ export function localActions(host: LocalActions): LocalProgram {
         host.readInterface === 'functions' && explicit && narrow && offer?.includes('next')
           ? readFunctions(menu, readBounds, readDefaults, readSizing)
           : undefined;
-      const text = await host.select(
-        {
-          prompt,
-          format: format(decisionSchema()),
-          ...(functions ? {readFunctions: functions} : {}),
-          ...boost,
-          ...(weigh ? {comparingReadings: true} : {})
-        },
-        signal
-      );
+      const handoff =
+        useHandoff && explicit && offer?.includes('ready')
+          ? readHandoff({
+              turn: status.turns,
+              current: displayed.current,
+              events,
+              quotes: !!quote,
+              final,
+              room:
+                18000 -
+                Math.max(
+                  Buffer.byteLength(JSON.stringify(menu)) +
+                    (readBounds && ranges ? ranges.bytes : 0) +
+                    (readDefaults && ranges ? ranges.defaultBytes : 0) +
+                    (readSizing ? Buffer.byteLength(JSON.stringify({readSizing})) : 0),
+                  functions?.bytes ?? 0
+                ),
+              signal
+            })
+          : undefined;
+      let text: Awaited<ReturnType<LocalActions['select']>>;
+      try {
+        text = await host.select(
+          {
+            prompt,
+            format: format(decisionSchema()),
+            ...(functions ? {readFunctions: functions} : {}),
+            ...(handoff ? {readHandoff: handoff.question} : {}),
+            ...boost,
+            ...(weigh ? {comparingReadings: true} : {})
+          },
+          signal
+        );
+      } finally {
+        handoff?.close();
+      }
       signal.throwIfAborted();
       if (text === undefined) return {kind: 'blocked', decision: 'unavailable'};
       const invalid = {kind: 'blocked', decision: 'invalid'} as const;
