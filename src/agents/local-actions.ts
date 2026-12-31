@@ -88,6 +88,7 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // Opt in only when the assigned author may receive complete read results.
   selectReadings?: 'required';
   // Offer documentation for outstanding mandatory reads before dispatch.
+  // With explicit sources, also preview new readings in unused space.
   // This never adds a tool, permission, operation or decision.
   guideReads?: 'pending';
   select: (
@@ -363,6 +364,89 @@ function observations(
     }
   }
   return rows;
+}
+
+// Use spare display space to identify new observations. Keep manual
+// windows, complete results and pending guidance intact.
+// A fragment can guide a narrower call but is never recorded as evidence.
+function previewReadings(
+  rows: ReturnType<typeof observations>,
+  events: OperationEvent[],
+  seen: number,
+  request: string,
+  budget: number,
+  canRead: boolean
+) {
+  const candidates = rows
+    .slice(seen)
+    .filter(
+      row =>
+        row.kind === 'read' &&
+        row.ok &&
+        row.omitted &&
+        row.argumentsJson !== undefined &&
+        !row.window &&
+        !row.windows &&
+        (!row.truncated || canRead)
+    );
+  if (!candidates.length) return false;
+  const find = locateReading(request, 4);
+  const targets = candidates
+    .flatMap(row => {
+      const {result} = events[row.index - 1];
+      if (!result.ok || !result.data.trim() || !result.data.isWellFormed()) return [];
+      const chars = Array.from(result.data);
+      return [{row, chars, at: find(chars)}];
+    })
+    .sort(
+      (a, b) =>
+        Number(a.row.truncated) - Number(b.row.truncated) || Number(b.at !== undefined) - Number(a.at !== undefined)
+    );
+  let added = false;
+  const remaining = () => budget - Buffer.byteLength(JSON.stringify(rows));
+  // If one new fragment consumes the available display and hides a
+  // literal match, share only that fragment's space. Never shrink a
+  // complete result, a previous observation or a matching fragment.
+  if (canRead && remaining() < targets.length * 384 && targets.some(t => t.at !== undefined)) {
+    for (const row of rows.slice(seen)) {
+      if (
+        row.kind !== 'read' ||
+        !row.truncated ||
+        !row.argumentsJson ||
+        !row.data?.isWellFormed() ||
+        Buffer.byteLength(row.data) < 3072
+      )
+        continue;
+      const chars = Array.from(row.data);
+      if (find(chars) !== undefined) continue;
+      row.window = excerpt(chars, 0, 768);
+      row.data = undefined;
+      row.omitted = true;
+      break;
+    }
+  }
+  for (const [i, {row, chars, at}] of targets.entries()) {
+    const length = chars.length;
+    const before = remaining();
+    row.window = {start: length, end: length, length, excerpt: false, data: ''};
+    const overhead = before - remaining();
+    const share = Math.floor(before / (targets.length - i));
+    // If equally divided slots are too small, prefer an identified
+    // complete read to losing every excerpt to metadata.
+    const room = Math.min(1800, (share >= overhead + 128 ? share : before) - overhead);
+    if (room < 128) {
+      row.window = undefined;
+      continue;
+    }
+    row.window = excerpt(chars, at ?? 0, room);
+    if (!row.window.excerpt) {
+      row.data = row.window.data;
+      row.omitted = false;
+      row.window = undefined;
+    }
+    added = true;
+  }
+  return added;
 }
 
 // A page retrieved before the next choice can first appear as a tail
@@ -685,9 +769,11 @@ export function localActions(host: LocalActions): LocalProgram {
         keep.every(p => p.index !== i || present(rows, p))
       );
       keep = [];
-      seen = events.length;
-      if (Buffer.byteLength(JSON.stringify(rows)) > budget) return {kind: 'blocked', decision: 'unavailable'};
       const readOptions = narrow && guidePending ? pendingHelp(status.pendingRequired, help, rows, budget) : undefined;
+      const available = budget - (readOptions ? Buffer.byteLength(JSON.stringify({readOptions})) : 0);
+      const previews = explicit && guidePending && previewReadings(rows, events, seen, mission, available, narrow);
+      if (Buffer.byteLength(JSON.stringify(rows)) > available) return {kind: 'blocked', decision: 'unavailable'};
+      seen = events.length;
       const canWrite =
         !readOnly &&
         !!writer?.principal?.trim() &&
@@ -703,6 +789,9 @@ export function localActions(host: LocalActions): LocalProgram {
         (explicit && !final ? retainGuide : '') +
         (aligned
           ? '自動取得後の windows は同じ原文内の依頼と文字列が一致する付近と末尾です。一致だけで対象や結論を確定せず、引数と原文を照合します。'
+          : '') +
+        (previews
+          ? '新しい長文の window は依頼と一致する文字列の付近または先頭です。truncated の抜粋は必要な続きや絞り込みを選ぶ手がかりに限ります。'
           : '') +
         (rows.some(row => row.failure) ? recoveryGuide : '') +
         (readOptions
