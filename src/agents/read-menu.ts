@@ -8,6 +8,9 @@ export interface LocalTool {
   readHelp?: string;
   // Short host description, charged to the existing menu allowance.
   readPurpose?: string;
+  // Optional public explanation of required inputs for the first
+  // selection. Do not promote post-failure help to this audience.
+  readInputs?: string;
   // Explicit opt-in for showing argument help for nearby reads. This key
   // is local to the host and never part of a model or dispatcher request.
   readGroup?: string;
@@ -45,6 +48,12 @@ export function readMenu(tools: readonly LocalTool[], directory: string[][], roo
   const size = (list: string[][]) => Buffer.byteLength(JSON.stringify(list));
   const left = Math.min(4096, room) - (size(all) - size(directory));
   if (left < 0) return;
+  const details = all.map((row, i) => {
+    const hint = row.length === 4 && row[0] === 'read' && note(tools[i].readInputs, 512);
+    return hint ? [...row, hint] : row;
+  });
+  const extra = size(details) - size(all);
+  const opening = extra > 0 && extra <= left ? details : undefined;
   const reads = all.filter(([kind]) => kind !== 'change');
   function alternatives(source: string[]) {
     if (left <= 0 || !source.length) return;
@@ -58,5 +67,5 @@ export function readMenu(tools: readonly LocalTool[], directory: string[][], roo
     const extra = size(view) - size(reads);
     return extra > 0 && extra <= Math.min(left, 1200) ? view : undefined;
   }
-  return {all, reads, alternatives};
+  return {all, opening, reads, alternatives};
 }
