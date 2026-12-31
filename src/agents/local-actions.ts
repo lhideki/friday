@@ -153,7 +153,9 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   readRecoveryEffort?: string;
   // Spend the same step on an ambiguous opening or on comparing
   // visible results. No additional step remains for later recovery.
-  prioritizeRead?: 'opening' | 'comparison';
+  // Late comparison reserves that step for an eligible closing choice,
+  // unless a mandatory read needs earlier recovery.
+  prioritizeRead?: 'opening' | 'comparison' | 'late-comparison';
   // Compare two successive explicit review points on completed reads.
   reviewContext?: 'previous';
   select: (
@@ -1081,6 +1083,7 @@ export function localActions(host: LocalActions): LocalProgram {
   const assessReads = requireSources && host.assessReads === 'reasons';
   const compareInputs = host.prioritizeRead === 'opening' && guidePending && requireSources;
   const compareReadings = host.prioritizeRead === 'comparison' && guidePending && requireSources;
+  const compareLate = host.prioritizeRead === 'late-comparison' && guidePending && filterReads;
   const suggested = host.readRecoveryEffort;
   let recoveryEffort = suggested === 'low' || suggested === 'medium' ? suggested : undefined;
   const displayed = visibility();
@@ -1263,9 +1266,6 @@ export function localActions(host: LocalActions): LocalProgram {
       // During recovery only a fresh eligible failure counts. Old
       // observations and ordinary continuations do not trigger a step.
       const retry = status.pendingReads && difficulties.length;
-      const weigh = recoveryEffort && !retry && compareReadings && narrow && canCompareReadings(rows);
-      const boost = recoveryEffort && (compare || retry || weigh) ? {effort: recoveryEffort} : {};
-      if (boost.effort) recoveryEffort = undefined;
       const inputs = compact && described?.opening;
       const purposes = inputs || options || (discover && (readOnly ? described?.reads : described?.all));
       seen = events.length;
@@ -1321,6 +1321,13 @@ export function localActions(host: LocalActions): LocalProgram {
               report
             })
           : undefined;
+      // With two choices left, only one more batch can precede the final
+      // answer. Reuse the actual closing offer, not the planned read count.
+      // A late step may go unused when the host stops earlier.
+      const close = compareLate && (turns <= 2 || status.remaining === 0) && offer?.includes('ready');
+      const weigh = recoveryEffort && !retry && ((compareReadings && narrow) || close) && canCompareReadings(rows);
+      const boost = recoveryEffort && (compare || retry || weigh) ? {effort: recoveryEffort} : {};
+      if (boost.effort) recoveryEffort = undefined;
       const prompt =
         (readHistory
           ? continuousGuide(report, final)

@@ -17,7 +17,7 @@ const replies = {
 };
 async function exercise(
   strategy: 'single' | 'hierarchical',
-  enabled: boolean | 'plan-first' | 'compare-reads',
+  enabled: boolean | 'plan-first' | 'compare-reads' | 'compare-late',
   discloseReads = true
 ) {
   const {provider, chats} = await fakeProvider(undefined, replies);
@@ -28,7 +28,7 @@ async function exercise(
   let suggested: string | undefined;
   let priority: string | undefined;
   const compare = enabled === 'plan-first';
-  const compareReads = enabled === 'compare-reads';
+  const compareReads = enabled === 'compare-reads' || enabled === 'compare-late';
   const plan = {reads: 1, changes: 0, required: ['amount']};
   const amount = {
     kind: 'read' as const,
@@ -52,7 +52,8 @@ async function exercise(
         mission,
         opening: compare ? 'assessed' : undefined,
         plan: compare ? undefined : plan,
-        limits: {calls: 3, turns: 4, changes: 0},
+        limits: {calls: 3, turns: enabled === 'compare-late' ? 5 : 4, changes: 0},
+        ...(enabled === 'compare-late' ? {offerRead: 'feasible'} : {}),
         selectReadings: 'required',
         guideReads: 'pending',
         readRecoveryEffort: suggested,
@@ -137,6 +138,17 @@ for (const strategy of ['single', 'hierarchical'] as const) {
     assert.deepEqual(hidden.efforts, Array(4).fill(undefined));
     assert.equal(hidden.priority, undefined);
     assert.equal(hidden.suggested, undefined);
+  });
+  test(strategy + ' で最後の読取照合を優先しても予算や証拠へのアクセスを増やしません', async () => {
+    const late = await exercise(strategy, 'compare-late');
+    const hidden = await exercise(strategy, 'compare-late', false);
+    assert.equal(late.priority, 'late-comparison');
+    assert.equal(late.suggested, 'medium');
+    assert.deepEqual(late.efforts, [undefined, undefined, undefined, 'medium']);
+    assert.equal(late.receipt?.outcome, 'observed');
+    assert.equal(hidden.priority, undefined);
+    assert.equal(hidden.suggested, undefined);
+    assert.deepEqual(hidden.efforts, Array(4).fill(undefined));
   });
   test(strategy + ' で初回優先の提案を受け取るにはホストの指定と開示許可を必要とします', async () => {
     const allowed = await exercise(strategy, 'plan-first');
