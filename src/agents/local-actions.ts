@@ -4,7 +4,7 @@ import {openingConcerns} from '../tools/operations/contract.ts';
 import {normalize} from '../tools/operations/checks.ts';
 import {matchesPageGroup} from '../tools/operations/pages.ts';
 import {openingCapacity} from '../tools/operations/plan.ts';
-import {excerpt, locateReading, selectedRanges} from '../tools/operations/readings.ts';
+import {excerpt, locateReading, positions as readingPositions, selectedRanges} from '../tools/operations/readings.ts';
 import type {ResponseFormat} from '../contracts/index.ts';
 import type {
   Choice,
@@ -108,6 +108,8 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   readRecoveryEffort?: string;
   // Use this same step earlier only for a visible ambiguity between reads.
   prioritizeRead?: 'opening';
+  // Compare two successive explicit review points on completed reads.
+  reviewContext?: 'previous';
   select: (
     question: ActionQuestion,
     signal: AbortSignal
@@ -227,7 +229,7 @@ function observations(
   budget = 12600,
   help: ReadonlyMap<string, string>,
   narrow?: {request: string; after: number},
-  retained?: {keep: Retained[]; room: number}
+  retained?: {keep: Retained[]; room: number; compare?: boolean}
 ) {
   const rows = events.map(({kind, call, result, more}, i) => ({
     index: i + 1,
@@ -252,10 +254,12 @@ function observations(
   // its entire original request, including when the arguments are large.
   // Reserve a bounded part of this same display for previously seen
   // evidence. A requested review or a new page always owns its own row.
+  const compare = retained?.compare;
   const pins = (retained?.keep ?? [])
-    .filter(k => !review.some(p => p.index === k.index))
+    .filter(k => compare || !review.some(p => p.index === k.index))
     .map(({index, start}) => ({index, offset: start}));
-  const points = [...pins, ...review];
+  // A supplementary point on the same read comes last in the display.
+  const points = compare ? [...review, ...pins] : [...pins, ...review];
   const beforeSlots = remaining();
   const slots = points.map(({index, offset}, i) => {
     const row = rows[index - 1];
@@ -266,12 +270,30 @@ function observations(
       else (row.windows ??= [])[slot] = value;
     };
     assign(offset === null ? 'not_found' : 'no_room');
-    return {index, offset, assign, pin: i < pins.length};
+    return {index, offset, assign, pin: compare ? i >= review.length : i < pins.length};
   });
   const hits = slots.filter(p => p.offset !== null);
+  // Charge the bounded carry-over first, then give all remaining room
+  // to the newly requested passage, regardless of presentation order.
+  if (compare) hits.sort((a, b) => Number(b.pin) - Number(a.pin));
   // Placeholders are already in rows when computing each excerpt's cost.
   // Charge them once, including the array for multiple excerpts per read.
-  const pinRoom = Math.max(0, Math.min(1800, retained?.room ?? 0) - (beforeSlots - remaining()));
+  let pinRoom = Math.max(0, Math.min(1800, retained?.room ?? 0) - (beforeSlots - remaining()));
+  // A compact read may already hold a third reference. Share the same
+  // carry-over allowance with complete results before sizing the clips.
+  if (compare) {
+    const cap = pinRoom / 2;
+    for (const row of rows.toReversed()) {
+      if (row.kind !== 'read' || row.window || row.windows) continue;
+      const {result, call} = events[row.index - 1];
+      if (!result.ok || result.truncated || !result.data.trim()) continue;
+      const full = {...row, argumentsJson: call.argumentsJson, data: result.data, omitted: false};
+      const cost = Buffer.byteLength(JSON.stringify(full)) - Buffer.byteLength(JSON.stringify(row));
+      if (pinRoom - cost < cap) continue;
+      pinRoom -= cost;
+      Object.assign(row, full);
+    }
+  }
   for (const [j, {index, offset, assign, pin}] of hits.entries()) {
     const row = rows[index - 1];
     const {result, call} = events[index - 1];
@@ -307,7 +329,7 @@ function observations(
     const {result, call} = events[i];
     if (!result.ok) continue;
     const row = rows[i];
-    if (row.window || row.windows) continue;
+    if (row.window || row.windows || row.data !== undefined) continue;
     row.argumentsJson = call.argumentsJson;
     row.data = result.data;
     row.omitted = false;
@@ -900,6 +922,8 @@ export function localActions(host: LocalActions): LocalProgram {
   let recoveryEffort = suggested === 'low' || suggested === 'medium' ? suggested : undefined;
   const displayed = visibility();
   let keep: Retained[] = [];
+  const compareReviews = host.reviewContext === 'previous' && guidePending && requireSources;
+  let requested: Retained | undefined;
   const limits = {...host.limits};
   const routes = writer?.readbacks && structuredClone(writer.readbacks);
   const readbacks = groupChecks(routes);
@@ -961,11 +985,15 @@ export function localActions(host: LocalActions): LocalProgram {
       if (status.turns === 1) {
         displayed.clear();
         keep = [];
+        requested = undefined;
       }
       const final = explicit && turns === 1 && !status.pendingReads && !status.pendingRequired.length;
       const narrow = readOnly && status.remaining > 0 && turns > 1;
       const hints = narrow ? {request: mission, after: seen} : undefined;
       let rows = observations(events, review, budget, help, hints);
+      const point = requested;
+      requested = undefined;
+      const pair = !!point && !!keep.length;
       if (keep.some(p => !present(rows, p))) {
         // Share only what is left after the log and the new full results.
         // A smaller window can still preserve a prior, exact anchor.
@@ -984,18 +1012,18 @@ export function localActions(host: LocalActions): LocalProgram {
               }
         );
         const room = Math.max(0, budget - Buffer.byteLength(JSON.stringify(protectedRows)));
-        const next = observations(events, review, budget, help, hints, {keep, room});
+        const next = observations(events, review, budget, help, hints, {keep, room, compare: pair});
         // Do not replace a fully visible new result with an omission.
         const preserved = rows.every((row, i) => {
-          if (i < seen) return true;
+          if (i < seen && !pair) return true;
           const other = next[i];
           if (row.argumentsJson !== undefined && row.argumentsJson !== other.argumentsJson) return false;
           if (row.failure && !other.failure) return false;
           if (row.readHelp && !other.readHelp) return false;
-          if (typeof row.window === 'object' && typeof other.window !== 'object') return false;
+          if (typeof row.window === 'object' && typeof (other.window ?? other.windows?.[0]) !== 'object') return false;
           return row.omitted || !other.omitted;
         });
-        if (preserved && keep.every(p => present(next, p))) rows = next;
+        if (preserved && keep.every(p => present(next, p)) && (!point || present(next, point))) rows = next;
       }
       const aligned = explicit && host.autoPage && review && alignPages(rows, events, seen, mission);
       const kept = Array.from(new Set(keep.map(p => p.index))).filter(i =>
@@ -1087,6 +1115,9 @@ export function localActions(host: LocalActions): LocalProgram {
               : '再表示の判断枠がないため、表示した根拠に基づく読取に限ります。')
           : '') +
         (explicit && !final ? retainGuide : '') +
+        (pair && kept.length
+          ? 'coverage.kept は直前の再表示箇所も見えている読取です。同じ読取の windows が2件なら今回、直前の順です。引数と原文を照合し、未表示の範囲を推測しません。'
+          : '') +
         (aligned
           ? '自動取得後の windows は同じ原文内の依頼と文字列が一致する付近と末尾です。一致だけで対象や結論を確定せず、引数と原文を照合します。'
           : '') +
@@ -1222,6 +1253,21 @@ export function localActions(host: LocalActions): LocalProgram {
       const parsed = parse(raw, !!fixed, canPage, kinds, readOnly, status.pageGroups);
       if (!parsed) return {kind: 'blocked', decision: 'invalid'};
       if (parsed.choice.kind === 'next' && parsed.choice.plan) fixed = parsed.choice.plan;
+      // Only a single explicit review may supply the next comparison.
+      // Save coordinates, never the query or a generated quotation.
+      if (compareReviews && explicit && parsed.choice.kind === 'review' && parsed.choice.focus.length === 1) {
+        const [query] = parsed.choice.focus;
+        const hit = readingPositions(events, [query])?.[0];
+        const result = events[query.index - 1]?.result;
+        if (hit && hit.offset !== null && result?.ok && !result.truncated && result.data.isWellFormed()) {
+          requested = {
+            index: hit.index,
+            start: hit.offset,
+            end: hit.offset + Math.max(1, Array.from(query.find).length)
+          };
+          if (point && present(rows, point)) keep = [point];
+        }
+      }
       pending = parsed.proposal;
       return parsed.choice;
     }
