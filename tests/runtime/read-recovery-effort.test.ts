@@ -15,7 +15,11 @@ const replies = {
   T3: {points: ['原文を確認します。']},
   T4: {title, summary, sections}
 };
-async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 'plan-first', discloseReads = true) {
+async function exercise(
+  strategy: 'single' | 'hierarchical',
+  enabled: boolean | 'plan-first' | 'compare-reads',
+  discloseReads = true
+) {
   const {provider, chats} = await fakeProvider(undefined, replies);
   const runtime = new Runtime({dir: ':memory:', provider});
   const efforts: (string | undefined)[] = [];
@@ -24,6 +28,7 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 
   let suggested: string | undefined;
   let priority: string | undefined;
   const compare = enabled === 'plan-first';
+  const compareReads = enabled === 'compare-reads';
   const plan = {reads: 1, changes: 0, required: ['amount']};
   const amount = {
     kind: 'read' as const,
@@ -38,7 +43,7 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 
   const grant: LocalGrant = {
     mission,
     discloseReads,
-    readRecovery: enabled === 'plan-first' ? 'plan-first' : enabled ? 'step' : undefined,
+    readRecovery: typeof enabled === 'string' ? enabled : enabled ? 'step' : undefined,
     onIncompleteRead: 'stop',
     open(assignment) {
       suggested = assignment.readRecoveryEffort;
@@ -59,7 +64,13 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 
           const i = efforts.length;
           const data = {focus: [], extension: [], sources: [], actions: []};
           if (i === 4) return JSON.stringify({...data, outcome: 'ready', sources: [3]});
-          const args = i === 1 ? {key: '34'} : i === 2 ? {key: 34} : {key: 34, detail: '数量'};
+          const args = compareReads
+            ? {key: 34, detail: ['識別子', '状態', '数量'][i - 1]}
+            : i === 1
+              ? {key: '34'}
+              : i === 2
+                ? {key: 34}
+                : {key: 34, detail: '数量'};
           return JSON.stringify({
             ...(compare && i === 1 ? {plan} : data),
             outcome: 'next',
@@ -71,6 +82,7 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 
           attempts.push(Number(args.key));
           if (typeof args.key !== 'number') return {ok: false, failure: 'arguments'};
           if (!args.detail) return {ok: true, truncated: true, data: '不足した断片'};
+          if (args.detail !== '数量') return {ok: true, truncated: false, data: args.detail + 'を確認しました。'};
           return {ok: true, truncated: false, data: '確定数量は12個です。'};
         }
       });
@@ -86,7 +98,7 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 
     assert.equal(state.reserved, 0);
     assert.deepEqual(attempts, [34, 34, 34]);
     const outcome = state.localOperations?.receipt;
-    assert.equal(outcome?.failures, 1);
+    assert.equal(outcome?.failures, compareReads ? 0 : 1);
     assert.equal(outcome?.calls, 3);
     assert.equal(outcome?.turns, 4);
     assert.doesNotMatch(JSON.stringify(chats), /不足した断片/);
@@ -115,6 +127,16 @@ for (const strategy of ['single', 'hierarchical'] as const) {
     assert.deepEqual(recovery.efforts, [undefined, 'medium', undefined, undefined]);
     assert.deepEqual(regular.sizes, recovery.sizes);
     assert.deepEqual(regular.receipt, recovery.receipt);
+  });
+  test(strategy + ' で開示を許可した読取同士の照合に限り同じ一段を割り当てます', async () => {
+    const allowed = await exercise(strategy, 'compare-reads');
+    const hidden = await exercise(strategy, 'compare-reads', false);
+    assert.equal(allowed.priority, 'comparison');
+    assert.equal(allowed.suggested, 'medium');
+    assert.deepEqual(allowed.efforts, [undefined, undefined, 'medium', undefined]);
+    assert.deepEqual(hidden.efforts, Array(4).fill(undefined));
+    assert.equal(hidden.priority, undefined);
+    assert.equal(hidden.suggested, undefined);
   });
   test(strategy + ' で初回優先の提案を受け取るにはホストの指定と開示許可を必要とします', async () => {
     const allowed = await exercise(strategy, 'plan-first');

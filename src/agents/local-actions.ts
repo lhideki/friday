@@ -95,6 +95,9 @@ export interface ActionQuestion {
   format: ResponseFormat;
   // Recommendation for this choice only, covered by the host's existing budget.
   effort?: string;
+  // For opt-in comparison, distinguish spending the step before a failure.
+  // This attribution stays with the host and is not a model instruction.
+  comparingReadings?: true;
 }
 export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'writer'> {
   mission: string;
@@ -116,8 +119,9 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   guideReads?: 'pending' | 'routes';
   // Pass through only the recommendation supplied with this assignment.
   readRecoveryEffort?: string;
-  // Use this same step earlier only for a visible ambiguity between reads.
-  prioritizeRead?: 'opening';
+  // Spend the same step on an ambiguous opening or on comparing
+  // visible results. No additional step remains for later recovery.
+  prioritizeRead?: 'opening' | 'comparison';
   // Compare two successive explicit review points on completed reads.
   reviewContext?: 'previous';
   select: (
@@ -766,6 +770,18 @@ function pendingHelp(
 // An empty collection is a result about this query, not a failed
 // invocation or proof of absence outside its scope. Never infer it from
 // a prefix, hidden payload, nested field or a tool description.
+function showsEmptyArray(row: ReturnType<typeof observations>[number]) {
+  return (
+    row.kind === 'read' &&
+    row.ok &&
+    !row.omitted &&
+    !row.truncated &&
+    row.argumentsJson !== undefined &&
+    row.data !== undefined &&
+    /^[\x20\t\n\r]*\[[\x20\t\n\r]*\][\x20\t\n\r]*$/u.test(row.data)
+  );
+}
+
 function markEmptyArrays(
   rows: ReturnType<typeof observations>,
   after: number,
@@ -778,16 +794,7 @@ function markEmptyArrays(
   const fresh: typeof rows = [];
   const fits = () => Buffer.byteLength(JSON.stringify(rows)) <= room;
   for (const row of [...rows].reverse()) {
-    if (
-      row.kind !== 'read' ||
-      !row.ok ||
-      row.omitted ||
-      row.truncated ||
-      row.argumentsJson === undefined ||
-      row.data === undefined ||
-      !/^[\x20\t\n\r]*\[[\x20\t\n\r]*\][\x20\t\n\r]*$/u.test(row.data)
-    )
-      continue;
+    if (!showsEmptyArray(row)) continue;
     row.emptyArray = true;
     if (!fits()) {
       row.emptyArray = undefined;
@@ -845,6 +852,22 @@ function coverage(
     extraCalls: Math.max(0, status.remaining - (status.minimum?.calls ?? 0)),
     extraDecisions: Math.max(0, turns - (status.minimum?.turns ?? 1))
   };
+}
+
+// Only count observations that can be compared in this decision.
+// A fragment may guide the next read. It never qualifies as a source.
+function canCompareReadings(rows: ReturnType<typeof observations>) {
+  let count = 0;
+  let complete = false;
+  for (const row of rows) {
+    if (row.kind !== 'read' || !row.ok || row.argumentsJson === undefined || showsEmptyArray(row)) continue;
+    const visible = row.data?.trim() || (row.windows ?? [row.window]).some(w => typeof w === 'object' && w.data.trim());
+    if (!visible) continue;
+    count++;
+    if (!row.truncated) complete = true;
+    if (count > 1 && complete) return true;
+  }
+  return false;
 }
 
 // Bind a choice to what the selector actually saw, including the complete
@@ -997,6 +1020,7 @@ export function localActions(host: LocalActions): LocalProgram {
   const guidePending = guideRoutes || host.guideReads === 'pending';
   const reconsiderRead = host.reconsiderRead;
   const compareInputs = host.prioritizeRead === 'opening' && guidePending && requireSources;
+  const compareReadings = host.prioritizeRead === 'comparison' && guidePending && requireSources;
   const suggested = host.readRecoveryEffort;
   let recoveryEffort = suggested === 'low' || suggested === 'medium' ? suggested : undefined;
   const displayed = visibility();
@@ -1161,7 +1185,8 @@ export function localActions(host: LocalActions): LocalProgram {
       // During recovery only a fresh eligible failure counts. Old
       // observations and ordinary continuations do not trigger a step.
       const retry = status.pendingReads && difficulties.length;
-      const boost = recoveryEffort && (compare || retry) ? {effort: recoveryEffort} : {};
+      const weigh = recoveryEffort && !retry && compareReadings && narrow && canCompareReadings(rows);
+      const boost = recoveryEffort && (compare || retry || weigh) ? {effort: recoveryEffort} : {};
       if (boost.effort) recoveryEffort = undefined;
       const inputs = compact && described?.opening;
       const purposes = inputs || options || (discover && (readOnly ? described?.reads : described?.all));
@@ -1303,7 +1328,8 @@ export function localActions(host: LocalActions): LocalProgram {
         {
           prompt,
           format: format(route ? routed : assess ? assessed : compact ? opening : !fixed ? first : followup),
-          ...boost
+          ...boost,
+          ...(weigh ? {comparingReadings: true} : {})
         },
         signal
       );
