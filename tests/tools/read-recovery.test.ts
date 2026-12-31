@@ -327,3 +327,119 @@ test('取得中に観測が変わったページ自体を新たな復旧対象�
   assert(!prompts[1].prompt.includes('異常'));
   assert.deepEqual(view(prompts[1]).coverage.complete, [1]);
 });
+
+const compareResults = {
+  guideReads: 'routes',
+  readRecoveryEffort: 'medium',
+  prioritizeRead: 'comparison'
+} as const;
+
+test('異なる引数の結果が同時に見えた判断に一度だけ推論量を配分し、選択や操作枠は変えません', async () => {
+  const run = async (priority: LocalActions['prioritizeRead']) => {
+    const {result, prompts} = execute(
+      [() => next(find(27)), () => next(find(28)), () => next(find(29)), () => done(2)],
+      async call => ({ok: true, data: '記録 ' + JSON.parse(call.argumentsJson).id, truncated: false}),
+      {...compareResults, prioritizeRead: priority, plan: {reads: 3, changes: 0, required: ['find']}}
+    );
+    const {receipt} = await result;
+    return {
+      receipt,
+      choices: prompts.map(({prompt, format}) => ({prompt, format})),
+      efforts: prompts.map(q => q.effort)
+    };
+  };
+  const old = await run(undefined);
+  const current = await run('comparison');
+  assert.deepEqual(old.efforts, Array(4).fill(undefined));
+  assert.deepEqual(current.efforts, [undefined, undefined, 'medium', undefined]);
+  assert.deepEqual(current.choices, old.choices);
+  assert.deepEqual(current.receipt, old.receipt);
+  assert.equal(current.receipt.outcome, 'observed');
+  assert.deepEqual([current.receipt.calls, current.receipt.turns], [3, 4]);
+});
+
+test('完全な取得と断片を見比べて次の調査を選べますが、途中で切れた取得は根拠にできません', async () => {
+  for (const source of [1, 2]) {
+    const {result, prompts} = execute(
+      [() => next(find(28), find(29)), () => done(source)],
+      async call => ({ok: true, data: '原文', truncated: call.argumentsJson === find(29).argumentsJson}),
+      compareResults
+    );
+    const {receipt, events} = await result;
+    assert.equal(view(prompts[1]).coverage.minimumMet, true);
+    assert.equal(prompts[1].comparingReadings, true);
+    assert.deepEqual(
+      prompts.map(q => q.effort),
+      [undefined, 'medium']
+    );
+    assert.equal(receipt.outcome === 'observed', source === 1);
+    assert.deepEqual(
+      collectReadings(events).pages.map(p => p.index),
+      [1]
+    );
+  }
+});
+
+test('一段上げられる場面が二度あっても最初の復旧または比較だけに使います', async () => {
+  for (const firstError of [true, false]) {
+    const {result, prompts} = execute(
+      [() => next(find(27), find(28)), () => next(find(29), find(30)), () => stop],
+      async call => {
+        if (call.argumentsJson === find(firstError ? 27 : 29).argumentsJson) return {ok: false, failure: 'execution'};
+        return {ok: true, truncated: false, data: '記録'};
+      },
+      {...compareResults, plan: {reads: 4, changes: 0, required: ['find']}, limits: {calls: 6, turns: 5, changes: 0}}
+    );
+    const {receipt} = await result;
+    assert.equal(receipt.outcome, 'blocked');
+    assert.equal(receipt.decision, 'declined');
+    assert.deepEqual(
+      prompts.map(q => q.effort),
+      [undefined, 'medium', undefined]
+    );
+    assert.deepEqual(
+      prompts.map(q => q.comparingReadings),
+      [undefined, firstError ? undefined : true, undefined]
+    );
+    assert.equal(receipt.calls, 4);
+  }
+});
+
+test('推論量の指定、読取の開示、表示中の根拠、操作や判断の余裕がない場合は比較の配分をしません', async () => {
+  const reply = (data: string) => async (call: Parameters<LocalActions['invoke']>[0]) => ({
+    ok: true as const,
+    data: call.argumentsJson === find(28).argumentsJson ? '記録' : data,
+    truncated: false
+  });
+  for (const other of [
+    {readRecoveryEffort: undefined},
+    {readRecoveryEffort: 'high'},
+    {guideReads: undefined},
+    {selectReadings: undefined},
+    {limits: {calls: 2, turns: 4, changes: 0}},
+    {limits: {calls: 4, turns: 2, changes: 0}},
+    {invoke: reply(' [ ] ')},
+    {guideReads: 'pending', invoke: reply(' [ ] ')},
+    {invoke: reply('  ')},
+    {invoke: reply('')},
+    {invoke: async () => ({ok: false as const})}
+  ] satisfies Partial<LocalActions>[]) {
+    const first = next(find(28), find(29));
+    const output = (value: string) => {
+      if (!('selectReadings' in other)) return value;
+      const decision = JSON.parse(value);
+      delete decision.sources;
+      return JSON.stringify(decision);
+    };
+    const {result, prompts} = execute([() => output(first), () => output(stop)], reply('記録'), {
+      ...compareResults,
+      ...other
+    });
+    await result;
+    assert.equal(prompts.length, 2);
+    assert.deepEqual(
+      prompts.map(q => q.effort),
+      [undefined, undefined]
+    );
+  }
+});
