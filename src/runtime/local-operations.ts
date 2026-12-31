@@ -135,6 +135,20 @@ export function explainOperations(receipt?: OperationReceipt): string {
         declined: '操作担当が続行を見送りました。'
       }[decision]
     );
+  if (receipt.outcome === 'blocked' && decision === 'declined' && receipt.readConcern) {
+    const reason = {
+      stop_target: '対象または時点を特定できない',
+      stop_coverage: '必要な範囲を網羅できない',
+      stop_detail: '必要な値を裏付けられない',
+      stop_conflict: '取得した記録が食い違う',
+      stop_tool: '必要な機能を見つけられない',
+      stop_capacity: '残りの枠で調査を終えられない',
+      stop_access: 'アクセス権を確認できない',
+      stop_safety: '安全な続行を確認できない',
+      stop_other: 'その他の理由で調査を続けられない'
+    }[receipt.readConcern];
+    if (typeof reason === 'string') parts.push('調査担当の申告では「' + reason + '」とのことです。');
+  }
   if (failedCheck)
     parts.push(
       {prepare: '変更案の事前照合', before: '変更前の確認', after: '変更後の確認', final: '最後の再照合'}[failedCheck] +
