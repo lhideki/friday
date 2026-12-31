@@ -343,3 +343,88 @@ test('取得の上限と表示文字数で拡張幅を抑え、引数や原文�
   const earlier = {...event, call: normalize(call(28))!, result: {...event.result, truncated: true}};
   assert(!planReadSizes([count], [earlier, event], [earlier.call, row], 1000)?.expand);
 });
+
+test('幾何平均より小さい件数の公開既定値があれば、その値から始めます', async () => {
+  for (const value of [2, 5, 9, 10, 28, 50]) {
+    const form = await survey([{...tool, readIntegerRanges: [{...scope, publicDefault: value}]}]);
+    assert.deepEqual(form.readSizing.probe, [['catalog', 'width', Math.min(10, value)]]);
+    assert.deepEqual(form.readBounds, [['catalog', 'width', 2, 50]]);
+    assert.deepEqual(form.readDefaults, [['catalog', 'width', value]]);
+  }
+});
+
+test('別の引数の既定値、範囲外、継承、アクセサーから件数を作りません', async () => {
+  const secondary = {argument: 'size', minimum: 1, maximum: 16, publicDefault: 1};
+  const primary = {argument: 'width', minimum: 2, maximum: 50};
+  const inherited = Object.assign(Object.create({publicDefault: 3}), primary);
+  const accessor = Object.defineProperty({...primary}, 'publicDefault', {
+    get() {
+      throw Error('getter');
+    }
+  });
+  for (const item of [
+    primary,
+    inherited,
+    accessor,
+    ...[1, 51, Number.NaN, Infinity, 2.2, '4', null].map(publicDefault => ({...primary, publicDefault}))
+  ]) {
+    for (const options of [
+      [secondary, item],
+      [item, secondary]
+    ]) {
+      const view = await survey([{...tool, signature: 'width?:integer,size?:int', readIntegerRanges: options}]);
+      assert.deepEqual(view.readDefaults, [['catalog', 'size', 1]]);
+      assert.deepEqual(view.readSizing.probe, [['catalog', 'width', 10]]);
+    }
+  }
+});
+
+test('初回を抑えたあとに小さな一覧が揃っても直ちにその件数を超える提案をしません', async () => {
+  for (const width of [2, 5, 8]) {
+    const seen: ReturnType<typeof parse>[] = [];
+    const requests: string[] = [];
+    const selected = {...tool, readIntegerRanges: [{...scope, publicDefault: 5}], readPageCharacters: 500};
+    const {receipt} = await run({
+      tools: [selected],
+      async select({prompt}) {
+        const view = parse(prompt);
+        seen.push(view);
+        return JSON.stringify(
+          !view.events.length ? {plan, outcome: 'next', actions: [call(width)]} : {...closed, outcome: 'blocked'}
+        );
+      },
+      async invoke(q) {
+        requests.push(q.argumentsJson);
+        return {ok: true, data: JSON.stringify(Array(width).fill('札')), truncated: false};
+      }
+    });
+    assert.equal(receipt.calls, 1);
+    assert.deepEqual(JSON.parse(requests[0]), {zone: 'U', width});
+    assert.deepEqual(seen[0].readSizing.probe, [['catalog', 'width', 5]]);
+    assert.deepEqual(
+      seen[1].readSizing?.expand,
+      width === 2 ? [[1, 'width', 5]] : width === 5 ? undefined : [[1, 'width', 20]]
+    );
+  }
+});
+
+test('件数を省略した呼出に候補値を挿入せず、結果から指定件数を推測しません', async () => {
+  const seen: ReturnType<typeof parse>[] = [];
+  const {receipt} = await run({
+    tools: [{...tool, readIntegerRanges: [{...scope, publicDefault: 4}], readPageCharacters: 500}],
+    async select({prompt}) {
+      const view = parse(prompt);
+      seen.push(view);
+      return JSON.stringify(
+        !view.events.length ? {plan, outcome: 'next', actions: [call(undefined)]} : {...closed, outcome: 'blocked'}
+      );
+    },
+    async invoke(q) {
+      assert.deepEqual(JSON.parse(q.argumentsJson), {zone: 'U'});
+      return {ok: true, data: '[1,2,3,4]', truncated: false};
+    }
+  });
+  assert.equal(receipt.calls, 1);
+  assert.equal(receipt.failures, 0);
+  assert.equal(seen[1].readSizing, undefined);
+});

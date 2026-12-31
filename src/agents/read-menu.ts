@@ -58,8 +58,10 @@ function publicRanges(tool: LocalTool) {
         if (typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0) page.characters = limit;
       }
       const value: unknown = Object.getOwnPropertyDescriptor(item, 'publicDefault')?.value;
-      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum)
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum) {
         defaults.push([tool.name, argument, value]);
+        if (page && page.argument === argument) page.publicDefault = value;
+      }
     }
     integer.delete(argument);
   }
