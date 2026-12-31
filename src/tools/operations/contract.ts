@@ -208,7 +208,9 @@ export interface LocalProgram {
   plan?: OperationPlan;
   // Discard one rejected read proposal. No extra turn, implicit
   // operation, search for a substitute value or change of plan.
-  reconsiderRead?: 'once';
+  // 'followup' shares the same one correction with additional reads
+  // after the required work. Never reclaim the spent decision.
+  reconsiderRead?: 'once' | 'followup';
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;
   writer?: Writer;
   invoke: (
