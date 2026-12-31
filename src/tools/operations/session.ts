@@ -10,7 +10,7 @@ import {
 } from './checks.ts';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {openingConcerns} from './contract.ts';
+import {openingConcerns, readConcerns} from './contract.ts';
 import {continuation, firstPage, matchesPageGroup} from './pages.ts';
 import {collectReadings, positions, selectedRanges} from './readings.ts';
 import {demandFor, sessionLimits, minimumFor, requirements, shortage, shortages, type Routes} from './plan.ts';
@@ -64,6 +64,7 @@ const choice = z.union([
     kind: z.literal('blocked'),
     decision: z.enum(['unavailable', 'invalid', 'declined']).optional(),
     openingConcern: z.enum(openingConcerns).optional(),
+    readConcern: z.enum(readConcerns).optional(),
     plan: plan.optional()
   }),
   z.strictObject({
@@ -137,6 +138,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let revisions = 0;
   let openingFailure: OperationReceipt['openingFailure'];
   let openingConcern: OperationReceipt['openingConcern'];
+  const assessReads = host.assessReads === 'reasons';
+  let readConcern: OperationReceipt['readConcern'];
   const allowFollowup = host.reconsiderRead === 'followup';
   const allowCorrection = host.reconsiderRead === 'once' || allowFollowup;
   let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number} | undefined;
@@ -183,6 +186,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(demand ? {demand: Object.freeze(demand)} : {}),
         ...(decision ? {decision} : {}),
         ...(openingConcern ? {openingConcern} : {}),
+        ...(readConcern ? {readConcern} : {}),
         ...(openingFailure ? {openingFailure} : {}),
         ...(correction ? {readCorrection: correction.reason} : {}),
         ...(failedCheck ? {failedCheck} : {}),
@@ -675,6 +679,18 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     }
     if (step.kind === 'blocked') {
       if (step.plan && goal) return finish('invalid');
+      if (step.readConcern) {
+        if (
+          !assessReads ||
+          step.plan ||
+          step.openingConcern ||
+          step.decision !== 'declined' ||
+          goal?.changes !== 0 ||
+          !events.some(e => e.kind === 'read')
+        )
+          return finish('invalid');
+        readConcern = step.readConcern;
+      }
       if (step.openingConcern) {
         if (!step.plan || step.decision !== 'declined') return finish('invalid');
         openingConcern = step.openingConcern;

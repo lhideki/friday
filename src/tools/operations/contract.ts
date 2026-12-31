@@ -28,13 +28,33 @@ export const openingConcerns = Object.freeze([
   'blocked_safety'
 ] as const);
 type OpeningConcern = (typeof openingConcerns)[number];
+// An optional account of a read-only decision, not a measured shortfall.
+// Never retain free-form explanations from a selector.
+export const readConcerns = Object.freeze([
+  'stop_target',
+  'stop_coverage',
+  'stop_detail',
+  'stop_conflict',
+  'stop_tool',
+  'stop_capacity',
+  'stop_access',
+  'stop_safety',
+  'stop_other'
+] as const);
+type ReadConcern = (typeof readConcerns)[number];
 type OpeningFailure = 'syntax' | 'length';
 type ReadCorrection = 'focus' | 'sources';
 export type Choice =
   | {kind: 'reconsider'; reason: OpeningFailure}
   | {kind: 'reconsiderRead'; reason: ReadCorrection}
   | {kind: 'plan'; plan: OperationPlan}
-  | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan; openingConcern?: OpeningConcern}
+  | {
+      kind: 'blocked';
+      decision?: DecisionFailure;
+      plan?: OperationPlan;
+      openingConcern?: OpeningConcern;
+      readConcern?: ReadConcern;
+    }
   | {kind: 'ready'; focus?: ReadingRequest[]; sources?: number[]}
   | {kind: 'review'; focus: ReadingRequest[]}
   | {kind: 'more'; index: number; from: number; also?: Pick<ReadingRequest, 'index' | 'from'>[]}
@@ -107,6 +127,7 @@ export interface OperationReceipt extends Activity {
   checkReads?: Readonly<{before: number; after: number; final: number}>;
   decision?: DecisionFailure;
   openingConcern?: OpeningConcern;
+  readConcern?: ReadConcern;
   openingFailure?: OpeningFailure;
   readCorrection?: ReadCorrection;
   failedCheck?: 'prepare' | 'before' | 'after' | 'final';
@@ -211,6 +232,8 @@ export interface LocalProgram {
   // 'followup' shares the same one correction with additional reads
   // after the required work. Never reclaim the spent decision.
   reconsiderRead?: 'once' | 'followup';
+  // Let the selector classify a refusal after an actual read attempt.
+  assessReads?: 'reasons';
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;
   writer?: Writer;
   invoke: (
