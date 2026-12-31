@@ -64,6 +64,13 @@ const routed = assessed.extend({
     changeTools: z.array(name).max(6).describe('すべての必須変更の操作名。変更なしなら空配列。')
   })
 });
+const projected = routed.extend({
+  estimate: z.strictObject({
+    extraReads: z.int().min(0).max(sessionLimits.calls),
+    possibleReads: z.array(name).max(sessionLimits.calls)
+  })
+});
+type ReadForecast = {totalReads: number; possibleReads: string[]};
 const later = reply.extend({
   outcome: z.enum(['next', 'ready', 'blocked', 'review']),
   extension: z.array(declared.pick({reads: true, required: true})).max(1),
@@ -151,6 +158,9 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // each selection independently. Return undefined on refusal, missing
   // response or exhausted allowance. Throw on uncertain settlement.
   opening?: 'compact' | 'assessed' | 'routed';
+  // Only at a routed opening with explicit sources and feasible choices.
+  // Keep an initial forecast outside the accepted plan and its extensions.
+  readForecast?: 'separate';
   // Opt in only when the assigned author may receive complete read results.
   selectReadings?: 'required';
   // With required sources, omit choices known to be unusable on this turn.
@@ -1083,6 +1093,37 @@ function parse(
   };
 }
 
+// Split only a forecast declared before the first commitment. Never
+// subtract a count or remove a name from an existing plan.
+function separateForecast(
+  raw: unknown,
+  tools: Map<string, ToolKind>
+): {opening: unknown; forecast?: ReadForecast} | undefined {
+  const parsed = projected.safeParse(raw);
+  if (!parsed.success) return;
+  const {estimate, ...opening} = parsed.data;
+  const {plan, outcome, actions} = opening;
+  const {extraReads, possibleReads} = estimate;
+  if (outcome !== 'next' || plan.changes || plan.changeTools.length) {
+    return extraReads || possibleReads.length ? undefined : {opening};
+  }
+  const totalReads = plan.reads + extraReads;
+  const names = [...plan.fixedLookups, ...possibleReads];
+  if (
+    !plan.reads ||
+    totalReads > sessionLimits.calls ||
+    names.length > sessionLimits.calls ||
+    new Set(names).size !== names.length ||
+    possibleReads.some(n => tools.get(n) !== 'read') ||
+    plan.fixedLookups.filter(n => tools.get(n) === 'read').length > plan.reads ||
+    names.filter(n => tools.get(n) === 'read').length > totalReads ||
+    !actions.length ||
+    !tools.has(actions[0].name)
+  )
+    return;
+  return {opening, forecast: {totalReads, possibleReads}};
+}
+
 function initial(raw: unknown, tools: Map<string, ToolKind>, assess: boolean, route: boolean): Choice | undefined {
   if (route) {
     const selected = routed.safeParse(raw);
@@ -1128,6 +1169,8 @@ export function localActions(host: LocalActions): LocalProgram {
   const routedOpening = mode === 'routed' && !host.plan;
   const requireSources = host.selectReadings === 'required';
   const filterReads = requireSources && host.offerRead === 'feasible';
+  const splitForecast = routedOpening && filterReads && host.readForecast === 'separate';
+  let forecast: ReadForecast | undefined;
   const anchorReads = filterReads && host.readAnchors === 'displayed';
   const guideRoutes = host.guideReads === 'routes' && requireSources;
   const guidePending = guideRoutes || host.guideReads === 'pending';
@@ -1208,6 +1251,7 @@ export function localActions(host: LocalActions): LocalProgram {
       const report = explicit && assessReads && events.some(e => e.kind === 'read');
       if (status.turns === 1) {
         displayed.clear();
+        forecast = undefined;
         loop?.clear();
         keep = [];
         requested = undefined;
@@ -1381,6 +1425,16 @@ export function localActions(host: LocalActions): LocalProgram {
       const weigh = recoveryEffort && !retry && ((compareReadings && narrow) || close) && canCompareReadings(rows);
       const boost = recoveryEffort && (compare || retry || weigh) ? {effort: recoveryEffort} : {};
       if (boost.effort) recoveryEffort = undefined;
+      const progress = readOnly ? coverage(events, rows, status, turns) : undefined;
+      const workEstimate =
+        forecast && progress
+          ? {
+              totalReads: forecast.totalReads,
+              outstandingLookups: forecast.possibleReads.filter(
+                name => !progress.complete.some(i => events[i - 1].call.name === name)
+              ).length
+            }
+          : undefined;
       const prompt =
         (readHistory
           ? continuousGuide(report, final)
@@ -1392,6 +1446,12 @@ export function localActions(host: LocalActions): LocalProgram {
                 ? researchGuide(report)
                 : guide) +
         (assess ? assessmentGuide : '') +
+        (route && splitForecast
+          ? '依頼で必須の件数、手順、必要な根拠と必須か不明な条件は plan に残します。調査の最低読取は1件以上です。早く根拠が揃えば不要になる分だけ estimate.extraReads に追加の見込み件数、possibleReads に代替可能な読取名を指定します。必須名と重複させません。変更や見送りでは0件と空配列です。'
+          : '') +
+        (workEstimate
+          ? 'workEstimate の totalReads は初回の見込み総数、outstandingLookups は想定先のうち未取得の数です。現在の必須条件は plan と status を確認します。依頼の全条件を原文で確認できれば、見込みを使い切る必要はありません。'
+          : '') +
         (readBounds
           ? 'readBounds は読取名、引数名、整数の最小値、最大値の順です。両端を含む範囲を守り、必要な分に絞ります。範囲の記載は操作の許可や取得結果を示しません。'
           : '') +
@@ -1500,9 +1560,8 @@ export function localActions(host: LocalActions): LocalProgram {
               )
             : undefined,
           readbacks: readOnly ? undefined : readbacks,
-          coverage: readOnly
-            ? {...coverage(events, rows, status, turns), ...(visible && {...visible, kept})}
-            : undefined,
+          coverage: progress ? {...progress, ...(visible && {...visible, kept})} : undefined,
+          workEstimate,
           plan: goal ?? fixed,
           remainingDecisions: turns,
           status,
@@ -1513,7 +1572,7 @@ export function localActions(host: LocalActions): LocalProgram {
       const endSchema = quote ? quotedEnd : closing;
       const readSchema = quote ? quotedRead : linked;
       function decisionSchema() {
-        if (route) return routed;
+        if (route) return splitForecast ? projected : routed;
         if (assess) return assessed;
         if (compact) return opening;
         if (!fixed) return first;
@@ -1555,13 +1614,18 @@ export function localActions(host: LocalActions): LocalProgram {
       if (Buffer.byteLength(text) > 24000 || !text.trim()) return invalid;
       let raw: unknown;
       try {
-        raw = anchorReads && explicit ? parseSelection(text) : JSON.parse(text);
+        raw = splitForecast || (anchorReads && explicit) ? parseSelection(text) : JSON.parse(text);
       } catch {
         return fresh ? {kind: 'reconsider', reason: 'syntax'} : invalid;
       }
       if (compact) {
-        const step = initial(raw, kinds, assess, route);
-        if (step?.kind === 'next' || step?.kind === 'plan') fixed = step.plan;
+        const entry = splitForecast ? separateForecast(raw, kinds) : {opening: raw};
+        if (!entry) return invalid;
+        const step = initial(entry.opening, kinds, assess, route);
+        if (step?.kind === 'next' || step?.kind === 'plan') {
+          fixed = step.plan;
+          forecast = entry.forecast;
+        }
         return step ?? invalid;
       }
       if (explicit) {
