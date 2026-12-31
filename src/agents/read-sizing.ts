@@ -1,7 +1,14 @@
 import type {OperationEvent} from '../tools/operations/contract.ts';
 import {key, normalize} from '../tools/operations/checks.ts';
 
-export type PageSize = {name: string; argument: string; minimum: number; maximum: number; characters?: number};
+export type PageSize = {
+  name: string;
+  argument: string;
+  minimum: number;
+  maximum: number;
+  publicDefault?: number;
+  characters?: number;
+};
 
 // With no estimate of item weight, start near the geometric mean. This
 // balances the two possible size ratios without guessing an item count
@@ -41,10 +48,20 @@ export function planReadSizes(
   const probe: [string, string, number][] = [];
   const narrow: [number, string, number][] = [];
   const expand: [number, string, number][] = [];
-  for (const {name, argument, minimum, maximum, characters} of limits) {
+  for (const {name, argument, minimum, maximum, publicDefault, characters} of limits) {
+    // The host's admissible range may exceed what a given target serves.
+    // A smaller public default is a starting point, never a service limit.
+    const middle = between(minimum, maximum);
+    const initial =
+      publicDefault !== undefined &&
+      Number.isSafeInteger(publicDefault) &&
+      publicDefault >= minimum &&
+      publicDefault < middle
+        ? publicDefault
+        : middle;
     const indices = events.flatMap((e, i) => (e.kind === 'read' && e.call.name === name ? [i] : []));
     if (!indices.length) {
-      probe.push([name, argument, between(minimum, maximum)]);
+      probe.push([name, argument, initial]);
       continue;
     }
     // No comparison with a hidden set of arguments or an inferred default.
@@ -69,7 +86,12 @@ export function planReadSizes(
         )
           continue;
         const larger = expansion(result.data, used, maximum, characters);
-        if (larger) expand.push([i + 1, argument, larger]);
+        // Do not immediately undo the precaution on a short page. An
+        // explicit, successful larger read is stronger evidence of capacity.
+        if (larger) {
+          const next = initial < middle && used <= initial ? Math.min(initial, larger) : larger;
+          if (next > used) expand.push([i + 1, argument, next]);
+        }
         continue;
       }
       if (used === minimum) continue;
