@@ -128,6 +128,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     pagedReads = 0,
     automaticPageTurns = 0,
     packedPageTurns = 0,
+    additionalPageTurns = 0,
     manualPageGroups = 0;
   function discardPages() {
     for (const event of pages.keys()) delete event.more;
@@ -192,6 +193,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(selectedReads ? {selectedReads} : {}),
         ...(automaticPageTurns ? {automaticPageTurns} : {}),
         ...(packedPageTurns ? {packedPageTurns} : {}),
+        ...(additionalPageTurns ? {additionalPageTurns} : {}),
         ...(manualPageGroups ? {manualPageGroups} : {}),
         ...(reviewed.size ? {reviews: reviewed.size} : {}),
         requiredChanges: goal?.changes ?? 0,
@@ -208,7 +210,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const max = scope.data;
   const allowed = new Map(catalog.data.map(t => [t.name, t.kind]));
   if (allowed.size !== catalog.data.length) return finish('invalid');
-  const {choose, invoke, readPage, autoPage} = host;
+  const {choose, invoke, readPage, autoPage, additionalPages} = host;
   const writer = host.writer && {...host.writer};
   if (writer?.preflight !== undefined && !['all', 'shared'].includes(writer.preflight)) return finish('invalid');
   const shared = writer?.preflight === 'shared';
@@ -517,6 +519,21 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       )
       .sort((a, b) => b.mandatory - a.mandatory || b.group.length - a.group.length || a.count - b.count)[0]?.group;
   }
+  // Only a new, wholly optional batch of two or three independent
+  // reads. Do not infer which subset matters, or spend a turn on behalf
+  // of an older request. A partial fit leaves the choice to the caller.
+  function additionalTails(first: number, requested: number) {
+    const group = events.slice(first);
+    if (
+      group.length !== requested ||
+      group.length < 2 ||
+      pages.size !== group.length ||
+      group.some(e => e.kind !== 'read' || !e.more || !pages.has(e))
+    )
+      return;
+    const {count, issue} = pageBudget(group, max.turns - activity.turns);
+    return !issue && count <= 3 ? group : undefined;
+  }
   function tailOptions(first: number) {
     // At most three independent reads in the latest batch, hence at
     // most seven nonempty subsets. Never mix batches or group changes.
@@ -694,7 +711,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           ...demandFor(goal.changes, pending(), information, false, shared),
           pages: count
         });
-      if (tails) automaticPageTurns++;
+      if (tails) {
+        automaticPageTurns++;
+        if (!neededReads()) additionalPageTurns++;
+      }
       const visible = tails ? [...recovered] : [];
       let advance = false;
       for (const entry of group) {
@@ -807,6 +827,14 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (batch.some(x => !x || !allowed.has(x.name))) return finish('denied');
     if (batch.length > 1 && batch.some(x => x && allowed.get(x.name) === 'change')) return finish('denied');
     const first = events.length;
+    const finishTogether =
+      additionalPages === 'together' &&
+      autoPage === 'packed' &&
+      !goal.changes &&
+      !neededReads() &&
+      !missing().length &&
+      !pages.size &&
+      !step.extend;
     for (const request of batch) {
       if (!request) return finish('invalid');
       const kind = allowed.get(request.name)!;
@@ -867,7 +895,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (after) return finish('infeasible', after);
     recovered.length = 0;
     batchStart = first;
-    tails = selectTails(first);
+    tails = finishTogether ? additionalTails(first, batch.length) : selectTails(first);
     stagnant = !drafts.length && activity.calls === previous ? stagnant + 1 : 0;
     if (stagnant >= 2) return finish('stalled');
   }

@@ -125,6 +125,8 @@ export interface OperationReceipt extends Activity {
   automaticPageTurns?: number;
   // Subset of automatic turns serving more than one snapshot.
   packedPageTurns?: number;
+  // Automatic turns for an entire additional batch after the minimum.
+  additionalPageTurns?: number;
   // Manual turns that actually reached a second snapshot.
   manualPageGroups?: number;
   requiredChanges: number;
@@ -220,6 +222,9 @@ export interface LocalProgram {
   // In read-only plans, packed may finish multiple observations from
   // the latest batch within the same three-page allowance.
   autoPage?: 'required' | 'batch' | 'packed';
+  // With packed, finish an optional read-only batch together only when
+  // all its cursors fit in one turn and a closing choice is still possible.
+  additionalPages?: 'together';
   // Serve only the next page of the original result. Do not reissue
   // the operation or fetch new data. Offsets count Unicode code points.
   readPage?: (request: PageRequest, signal: AbortSignal) => Promise<(PageRequest & {data: string}) | undefined>;
