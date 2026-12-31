@@ -512,7 +512,9 @@ function recoveryDisplay(
     if (!result.ok) {
       fresh.failure = result.failure;
       fresh.omitted = false;
-    } else if (!fresh.data && !fresh.window) {
+    } else if (!fresh.data && (!fresh.window || (note && !row.readHelp))) {
+      // A provisional preview built before its documentation fit may
+      // contain the prefix alone. Locate it again in the recovered space.
       const chars = Array.from(result.data);
       const length = chars.length;
       fresh.window = {start: length, end: length, length, excerpt: false, data: ''};
@@ -521,7 +523,10 @@ function recoveryDisplay(
         next[i] = row;
         continue;
       }
-      fresh.window = excerpt(chars, find(chars) ?? 0, available);
+      // Match the ordinary narrowing hint. A short term can locate a
+      // fragment for another read. It cannot establish a fact.
+      const offset = note ? locateReading(request)(chars) : find(chars);
+      fresh.window = excerpt(chars, offset ?? 0, available);
       if (!fresh.window.excerpt) {
         fresh.data = fresh.window.data;
         fresh.omitted = false;

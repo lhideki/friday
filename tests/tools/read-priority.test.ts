@@ -14,7 +14,9 @@ const fragment = '行'.repeat(1300) + ' ' + lookup + ' 〔' + ref + '〕 ' + '�
 const next = (id: string) =>
   JSON.stringify({outcome: 'next', actions: [read(id)], extension: [], focus: [], sources: []});
 const stop = JSON.stringify({outcome: 'blocked', actions: [], extension: [], focus: [], sources: []});
-async function experiment(mode: 'cut' | 'miss' | 'failed' | 'full' | 'off' | 'pin' | 'forged' | 'fresh' | 'cost') {
+async function experiment(
+  mode: 'cut' | 'miss' | 'failed' | 'full' | 'off' | 'pin' | 'forged' | 'fresh' | 'cost' | 'brief'
+) {
   const actions: string[] = [],
     views: string[] = [];
   const large = mode === 'cost' ? '😀'.repeat(650) : 'range';
@@ -24,7 +26,7 @@ async function experiment(mode: 'cut' | 'miss' | 'failed' | 'full' | 'off' | 'pi
       mission:
         area +
         ' と ' +
-        lookup +
+        (mode === 'brief' ? '情報' : lookup) +
         ' を照合します。' +
         (mode === 'miss' || mode === 'failed' ? '再照会には「' + ref + '」を使います。' : ''),
       guideReads: mode === 'off' ? undefined : 'pending',
@@ -106,6 +108,11 @@ test('直前に全文を見た記録が表示枠を占めても、新しい断�
     assert(!collectReadings(events).pages.some(p => p.index === 2));
     assert.equal(collectReadings(events).pages[0].text, original);
   }
+});
+test('絞り込み用の断片では短い語句も位置の手がかりに使い、絞り込んだ原文で確かめます', async () => {
+  const {r, post} = await experiment('brief');
+  assert(post.events[1].truncated && post.events[1].window?.data.includes(ref));
+  assert.deepEqual([r.outcome, r.reads, r.selectedReads], ['observed', 2, 2]);
 });
 test('取得失敗と引数の不一致を伝え、失敗した読取を再送せず別の取得で確認します', async () => {
   for (const mode of ['miss', 'failed'] as const) {
