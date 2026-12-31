@@ -122,7 +122,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const pages = new Map<OperationEvent, NonNullable<ReturnType<typeof continuation>>>();
   let pageCalls = 0,
     pagedReads = 0,
-    automaticPageTurns = 0;
+    automaticPageTurns = 0,
+    packedPageTurns = 0;
   function discardPages() {
     for (const event of pages.keys()) delete event.more;
     pages.clear();
@@ -180,6 +181,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(pageCalls ? {pageCalls, pagedReads} : {}),
         ...(selectedReads ? {selectedReads} : {}),
         ...(automaticPageTurns ? {automaticPageTurns} : {}),
+        ...(packedPageTurns ? {packedPageTurns} : {}),
         ...(reviewed.size ? {reviews: reviewed.size} : {}),
         requiredChanges: goal?.changes ?? 0,
         requiredReads: goal?.reads ?? 0
@@ -467,43 +469,80 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     drafts.length = 0;
     return;
   }
-  // A complete snapshot satisfies at most one pending read. Both manual
-  // and host-directed paging must be able to finish the whole tail.
-  function pageBudget(event: OperationEvent, turns: number, preparation = 0) {
-    const count = event.more!.pages;
-    const information = neededReads(event.call.name) + remaining('describe');
+  // A complete snapshot satisfies at most one pending read. Grouping
+  // multiple observations must also respect distinct mandatory tools.
+  function pageBudget(group: OperationEvent[], turns: number, preparation = 0) {
+    const count = group.reduce((sum, e) => sum + e.more!.pages, 0);
+    const names = new Set(group.map(e => e.call.name));
+    const required = missing().filter(id => allowed.get(id) === 'read');
+    const mandatory = required.filter(id => names.has(id)).length;
+    const reads = Math.max(goal!.reads - activity.reads - group.length, required.length - mandatory);
+    const information = reads + remaining('describe');
     const rest = minimumFor(goal!.changes, pending(), information, false, shared);
     const issue = shortage(
       {calls: count + rest.calls + preparation, turns: Math.ceil(count / 3) + rest.turns, changes: pending()},
       {calls: max.calls - activity.calls, turns, changes: max.changes - activity.changes}
     );
-    return {count, information, issue};
+    return {count, information, issue, mandatory, reads};
   }
-  function selectTail(first: number) {
+  function selectTails(first: number) {
     if (
-      (autoPage !== 'required' && autoPage !== 'batch') ||
+      (autoPage !== 'required' && autoPage !== 'batch' && autoPage !== 'packed') ||
       !readPage ||
       checks.length ||
       drafts.length ||
       !neededReads()
     )
       return;
-    const required = new Set(missing());
+    // At most three independent reads in the latest batch, hence at
+    // most seven nonempty subsets. Never mix batches or group changes.
+    const options: OperationEvent[][] = [];
+    for (const event of events.slice(first)) {
+      if (!event.more || !pages.has(event)) continue;
+      if (autoPage === 'packed' && goal?.changes === 0) options.push(...options.map(group => [...group, event]));
+      options.push([event]);
+    }
     // Leave room for all later targets, even if matching reads might
     // eventually reduce their preparation cost.
     const probes = writer?.preflight === 'all' ? Math.max(0, pending() - 1) : 0;
-    return events
-      .slice(first)
+    return options
+      .map(group => ({group, ...pageBudget(group, max.turns - activity.turns, probes)}))
       .filter(
-        e =>
-          e.more &&
-          pages.has(e) &&
-          neededReads(e.call.name) < neededReads() &&
-          !pageBudget(e, max.turns - activity.turns, probes).issue
+        ({group, count, reads, issue}) =>
+          !issue && (group.length === 1 || count <= 3) && neededReads() - reads === group.length
       )
-      .sort(
-        (a, b) => Number(required.has(b.call.name)) - Number(required.has(a.call.name)) || a.more!.pages - b.more!.pages
-      )[0];
+      .sort((a, b) => b.mandatory - a.mandatory || b.group.length - a.group.length || a.count - b.count)[0]?.group;
+  }
+  // Each observation keeps its own cursor, budget charge and completion.
+  async function fetchTail(entry: OperationEvent, readPage: NonNullable<LocalProgram['readPage']>) {
+    const cursor = pages.get(entry)!;
+    const size = Math.min(entry.more!.pages, 3);
+    for (let i = 0; i < size; i++) {
+      signal.throwIfAborted();
+      activity.calls++;
+      pageCalls++;
+      let ok = false;
+      try {
+        ok = cursor.accept(await readPage(cursor.request(), signal));
+      } catch {
+        // Never repeat a failed page, even if the host lost its reply.
+      }
+      signal.throwIfAborted();
+      if (!ok) {
+        activity.failures++;
+        pages.delete(entry);
+        delete entry.more;
+        break;
+      }
+      if (entry.result.ok && !entry.result.truncated) {
+        pages.delete(entry);
+        if (entry.result.data.trim()) {
+          used.add(entry.call.name);
+          activity.reads++;
+          pagedReads++;
+        }
+      }
+    }
   }
   // Tell the selector which tails cannot fit even before any optional
   // probes. Do not consume the cursor or persist a temporary shortfall.
@@ -511,12 +550,12 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     const visible = structuredClone(events);
     for (const event of visible) {
       if (!event.more || !goal) continue;
-      const {issue} = pageBudget(event, max.turns - activity.turns + 1);
+      const {issue} = pageBudget([event], max.turns - activity.turns + 1);
       if (issue) event.more.shortfall = issue;
     }
     return visible;
   }
-  let tail: OperationEvent | undefined;
+  let tails: OperationEvent[] | undefined;
   let batchStart = 0;
   const recovered: ReadingPosition[] = [];
   let stagnant = 0;
@@ -526,6 +565,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     activity.turns++;
     // Drive exactly the same validated 'more' action. Each batch of up
     // to three pages consumes a turn even when no model is called.
+    const tail = tails?.[0];
     const value: Choice = tail?.more
       ? {kind: 'more', index: events.indexOf(tail) + 1, from: tail.more.from}
       : await choose(
@@ -585,56 +625,39 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       return finish('incomplete');
     if (step.kind === 'more') {
       const event = events[step.index - 1];
-      const cursor = pages.get(event);
-      if (!goal || !readPage || !cursor || !event.more || event.more.from !== step.from) return finish('denied');
-      if (tail) automaticPageTurns++;
-      const {count, information, issue} = pageBudget(event, max.turns - activity.turns + 1);
+      if (!goal || !readPage || !event?.more || event.more.from !== step.from) return finish('denied');
+      const group = tails ?? [event];
+      if (group.some(e => !e.more || !pages.has(e))) return finish('denied');
+      const {count, information, issue} = pageBudget(group, max.turns - activity.turns + 1);
+      if (group.length > 1 && (goal.changes || count > 3 || autoPage !== 'packed')) return finish('denied');
       if (issue)
         return finish('infeasible', issue, undefined, {
           ...demandFor(goal.changes, pending(), information, false, shared),
           pages: count
         });
-      for (let i = 0; i < Math.min(count, 3); i++) {
-        signal.throwIfAborted();
-        activity.calls++;
-        pageCalls++;
-        let ok = false;
-        try {
-          ok = cursor.accept(await readPage(cursor.request(), signal));
-        } catch {
-          // Never repeat a failed page, even if the host lost its reply.
-        }
-        signal.throwIfAborted();
-        if (!ok) {
-          activity.failures++;
-          pages.delete(event);
-          delete event.more;
-          break;
-        }
-        if (event.result.ok && !event.result.truncated) {
-          pages.delete(event);
-          if (event.result.data.trim()) {
-            used.add(event.call.name);
-            activity.reads++;
-            pagedReads++;
-          }
-        }
+      if (tails) automaticPageTurns++;
+      const visible = tails ? [...recovered] : [];
+      let advance = false;
+      for (const entry of group) {
+        if (entry === group[1]) packedPageTurns++;
+        await fetchTail(entry, readPage);
+        const position =
+          entry.result.ok && entry.result.data.trim()
+            ? {index: events.indexOf(entry) + 1, offset: Array.from(entry.result.data).length - 1}
+            : undefined;
+        if (position) visible.push(position);
+        if (entry.more) break; // A single long tail continues next turn.
+        // Stop immediately on a broken or empty page. No other cursor
+        // may substitute for this observation.
+        advance = false;
+        if (!tails || !position || !entry.result.ok || entry.result.truncated || autoPage === 'required') break;
+        recovered.push(position);
+        advance = true;
       }
       const after = checkPlan();
       if (after) return finish('infeasible', after);
-      const position =
-        event.result.ok && event.result.data.trim()
-          ? {index: step.index, offset: Array.from(event.result.data).length - 1}
-          : undefined;
-      if (position) review = [...(tail ? recovered : []), position];
-      if (!event.more) {
-        // Only a fully recovered, nonempty tail can trigger another one.
-        // A broken cursor or a manual request gives control back immediately.
-        if (autoPage === 'batch' && tail && position && event.result.ok && !event.result.truncated) {
-          recovered.push(position);
-          tail = selectTail(batchStart);
-        } else tail = undefined;
-      }
+      if (visible.length) review = visible;
+      if (!event.more) tails = advance ? selectTails(batchStart) : undefined;
       stagnant = 0;
       continue;
     }
@@ -780,7 +803,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (after) return finish('infeasible', after);
     recovered.length = 0;
     batchStart = first;
-    tail = selectTail(first);
+    tails = selectTails(first);
     stagnant = !drafts.length && activity.calls === previous ? stagnant + 1 : 0;
     if (stagnant >= 2) return finish('stalled');
   }
