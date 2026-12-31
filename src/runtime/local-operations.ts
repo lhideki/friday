@@ -1,6 +1,6 @@
 import type {Check, ReservedCall, Run, Task} from '../contracts/index.ts';
 import {primaryRole} from '../shared/roles.ts';
-import type {LocalProgram, OperationReceipt, Outcome, Shortfall} from '../tools/operations/contract.ts';
+import type {LocalProgram, OperationEvent, OperationReceipt, Outcome, Shortfall} from '../tools/operations/contract.ts';
 import {collectReadings, readingNotice} from '../tools/operations/readings.ts';
 import {fulfilled, runOperations} from '../tools/operations/session.ts';
 import type {Runtime} from './runtime.ts';
@@ -22,6 +22,9 @@ export interface LocalGrant {
   // Opt in to a local failure report before drafting when there is no
   // completed read or possible effect. This is not a retry policy.
   onUnavailable?: 'stop';
+  // A read-only assignment may require a verified result instead of a
+  // partial report. Never treat this as authority to retry or to write.
+  onIncompleteRead?: 'stop';
 }
 
 interface Session {
@@ -70,7 +73,8 @@ export function bindLocal(s: Run, grant: LocalGrant) {
       mission: grant.mission,
       open: grant.open.bind(grant),
       discloseReads: grant.discloseReads,
-      onUnavailable: grant.onUnavailable
+      onUnavailable: grant.onUnavailable,
+      onIncompleteRead: grant.onIncompleteRead
     },
     started: false
   });
@@ -139,6 +143,10 @@ export function explainOperations(receipt?: OperationReceipt): string {
       );
     }
   } else if (!decision) parts.push(labels[receipt.outcome]);
+  if (receipt.requiredReads && !receipt.requiredChanges)
+    parts.push(
+      `完全な読取 ${receipt.reads} 件、計画の最低 ${receipt.requiredReads} 件。必要な根拠が揃ったことは確認できていません。`
+    );
   if (unavailable)
     parts.push(`読取の途中切れ ${unavailable.truncated}、空 ${unavailable.empty}、失敗 ${unavailable.failed}。`);
   parts.push(`変更の試行 ${changes}、照合済み ${confirmed}、変更不要 ${already}。`);
@@ -177,6 +185,22 @@ function notice(receipt: OperationReceipt | undefined) {
     (receipt && fulfilled(receipt) ? counts : '') +
     '実行と観測を区別し、未確認の操作を完了したと報告しないでください。'
   );
+}
+
+// Only an established, read-only shortfall can skip a partial report.
+// A lost reply, a bad cursor or an unclassified error is not covered
+// by a host classification of a settled read failure.
+function incompleteRead(receipt: OperationReceipt, events: OperationEvent[]) {
+  if (!receipt.requiredReads || receipt.requiredChanges || receipt.changes || receipt.already || receipt.selectedReads)
+    return false;
+  if (
+    receipt.outcome !== 'infeasible' &&
+    receipt.outcome !== 'incomplete' &&
+    !(receipt.outcome === 'blocked' && receipt.decision === 'declined')
+  )
+    return false;
+  const classified = events.filter(e => e.kind === 'read' && !e.result.ok && e.result.failure).length;
+  return classified === receipt.failures && events.every(e => e.kind !== 'change');
 }
 
 export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: ReservedCall, signal: AbortSignal) {
@@ -219,7 +243,9 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
           !events.some(e => e.kind === 'read' && e.result.ok && !e.result.truncated)
         )
           session.halt = Error('ローカル操作が成立しなかったため原稿作成を開始しません。');
-        if (live && session.grant.discloseReads === true)
+        else if (session.grant.onIncompleteRead === 'stop' && incompleteRead(receipt, events))
+          session.halt = Error('調査の成立を確認できないため原稿作成を開始しません。');
+        if (!session.halt && live && session.grant.discloseReads === true)
           session.reader = {
             role,
             model: call.model,
