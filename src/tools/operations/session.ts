@@ -10,6 +10,7 @@ import {
 } from './checks.ts';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import {openingConcerns} from './contract.ts';
 import {continuation, firstPage, matchesPageGroup} from './pages.ts';
 import {collectReadings, positions, selectedRanges} from './readings.ts';
 import {demandFor, sessionLimits, minimumFor, requirements, shortage, shortages, type Routes} from './plan.ts';
@@ -62,6 +63,7 @@ const choice = z.union([
   z.strictObject({
     kind: z.literal('blocked'),
     decision: z.enum(['unavailable', 'invalid', 'declined']).optional(),
+    openingConcern: z.enum(openingConcerns).optional(),
     plan: plan.optional()
   }),
   z.strictObject({
@@ -133,6 +135,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   }
   let revisions = 0;
   let openingFailure: OperationReceipt['openingFailure'];
+  let openingConcern: OperationReceipt['openingConcern'];
   const allowCorrection = host.reconsiderRead === 'once';
   let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number} | undefined;
   let review: ReadingPosition[] | undefined;
@@ -177,6 +180,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(checkReads.before ? {checkReads: Object.freeze({...checkReads})} : {}),
         ...(demand ? {demand: Object.freeze(demand)} : {}),
         ...(decision ? {decision} : {}),
+        ...(openingConcern ? {openingConcern} : {}),
         ...(openingFailure ? {openingFailure} : {}),
         ...(correction ? {readCorrection: correction.reason} : {}),
         ...(failedCheck ? {failedCheck} : {}),
@@ -651,6 +655,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     }
     if (step.kind === 'blocked') {
       if (step.plan && goal) return finish('invalid');
+      if (step.openingConcern) {
+        if (!step.plan || step.decision !== 'declined') return finish('invalid');
+        openingConcern = step.openingConcern;
+      }
       // A selector's refusal does not establish that a tool is absent.
       // Check only a newly declared plan against the actual host limits.
       if (step.plan) goal = step.plan;

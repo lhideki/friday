@@ -17,13 +17,24 @@ export type PlanExtension = Pick<OperationPlan, 'reads' | 'required'>;
 export type ReadingRequest = {index: number; from: number; find: string};
 export type ReadingPosition = {index: number; offset: number | null};
 type DecisionFailure = 'unavailable' | 'invalid' | 'declined';
+// A selector's assessment, never evidence of a host capability or
+// permission. Keep these finite codes out of the independent checks.
+export const openingConcerns = Object.freeze([
+  'blocked_input',
+  'blocked_tool',
+  'blocked_permission',
+  'blocked_check',
+  'blocked_capacity',
+  'blocked_safety'
+] as const);
+type OpeningConcern = (typeof openingConcerns)[number];
 type OpeningFailure = 'syntax' | 'length';
 type ReadCorrection = 'focus' | 'sources';
 export type Choice =
   | {kind: 'reconsider'; reason: OpeningFailure}
   | {kind: 'reconsiderRead'; reason: ReadCorrection}
   | {kind: 'plan'; plan: OperationPlan}
-  | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
+  | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan; openingConcern?: OpeningConcern}
   | {kind: 'ready'; focus?: ReadingRequest[]; sources?: number[]}
   | {kind: 'review'; focus: ReadingRequest[]}
   | {kind: 'more'; index: number; from: number; also?: Pick<ReadingRequest, 'index' | 'from'>[]}
@@ -95,6 +106,7 @@ export interface OperationReceipt extends Activity {
   // Actual read attempts, not the estimated cost or successful matches.
   checkReads?: Readonly<{before: number; after: number; final: number}>;
   decision?: DecisionFailure;
+  openingConcern?: OpeningConcern;
   openingFailure?: OpeningFailure;
   readCorrection?: ReadCorrection;
   failedCheck?: 'prepare' | 'before' | 'after' | 'final';
