@@ -1,3 +1,4 @@
+import {parseSelection} from './selection-json.ts';
 import {normalize, operationName} from '../tools/operations/checks.ts';
 import type {Operation} from '../tools/operations/contract.ts';
 
@@ -48,46 +49,18 @@ function parameters(signature: string, bounds: Bound[]) {
   return fields;
 }
 
-// Compare decimal value, allowing equivalent exponent notation and trailing
-// zeroes. A rounded number must not turn an out-of-range input into a valid one.
-function decimal(text: string) {
-  const [part, power = '0'] = text.toLowerCase().split('e');
-  const [integer, fraction = ''] = part.replace(/^-/u, '').split('.');
-  const digits = (integer + fraction).replace(/^0+/u, '');
-  if (!digits) return '0';
-  const significant = digits.replace(/0+$/u, '');
-  return (
-    (part.startsWith('-') ? '-' : '') +
-    significant +
-    'e' +
-    (Number(power) - fraction.length + digits.length - significant.length)
-  );
-}
-
-// Flat, explicitly typed parameters only. Inspect the original JSON before
-// canonicalizing, since a repeated key (including an escaped one) would be
-// lost by JSON.parse. A colon inside a string is not a member separator.
+// Only flat, explicitly typed parameters can be proposed.
 function readArguments(raw: string, fields: Fields) {
   if (typeof raw !== 'string' || raw.length > 3400 || Buffer.byteLength(raw) > 7000) return;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw, (_key, value: unknown, context?: {source?: string}) => {
-      if (
-        typeof value === 'number' &&
-        (!context?.source || !Number.isFinite(value) || decimal(context.source) !== decimal(JSON.stringify(value)))
-      )
-        throw Error();
-      return value;
-    });
+    parsed = parseSelection(raw);
   } catch {
     return;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
   const entries = Object.entries(parsed);
   if (entries.length !== Object.keys(fields).length) return;
-  let members = 0;
-  for (const token of raw.matchAll(/"(?:[^"\\]|\\.)*"\s*:?/gu)) if (token[0].endsWith(':')) members++;
-  if (members !== entries.length) return;
   const args: Record<string, unknown> = Object.create(null);
   for (const [key, value] of entries) {
     if (!Object.hasOwn(fields, key)) return;

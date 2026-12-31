@@ -50,7 +50,8 @@ async function run(answers: unknown[], extra: Partial<LocalActions> = {}, first 
           12600
       );
       questions.push(q);
-      return JSON.stringify(answers.shift());
+      const reply = answers.shift();
+      return typeof reply === 'string' ? reply : JSON.stringify(reply);
     },
     async invoke(call, _signal, ticket, snapshot) {
       assert(!ticket);
@@ -297,4 +298,27 @@ test('変更を含む計画では取得後も表示内の指定を提供しま�
   assert.deepEqual([r.turns, r.changes, questions.length], [2, 0, 2]);
   assert(questions[1].prompt.includes(mark));
   assert(questions.every(q => !supports(q)));
+});
+
+test('判断番号や観測番号を重複や数値の丸めで書き換えた指定を受け付けません', async () => {
+  const request = JSON.stringify(next('B', [pick(2)]));
+  const config = {limits: {calls: 2, changes: 0, turns: 3}};
+  for (const tampered of [
+    request.replace('"turn":2', '"turn":1,"tu\\u0072n":2'),
+    request.replace('"turn":2', '"turn":2.0000000000000001'),
+    request.replace('"index":1', '"index":2,"index":1'),
+    request.replace('"find":', '"find":"無効","find":')
+  ]) {
+    assert.notEqual(tampered, request);
+    const {sent, receipt: r} = await run([next('A'), tampered, ready([pick(3)])], config, mark);
+    assert.deepEqual([sent, r.turns, r.decision], [['A'], 2, 'invalid']);
+  }
+  const exact = request.replace('"turn":2', '"turn":2e0');
+  const first = '欄内の "turn": 1 ' + mark;
+  const {receipt: r} = await run([next('A'), exact, ready([pick(3)])], config, first);
+  assert.equal(r.outcome, 'observed');
+  const duplicate = JSON.stringify(ready([pick(3)])).replace('"sources":', '"sources":[2],"sources":');
+  const last = await run([next('A'), exact, duplicate], config, first);
+  assert.equal(last.receipt.decision, 'invalid');
+  assert(!last.events.some(e => e.selection));
 });

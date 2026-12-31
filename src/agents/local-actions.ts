@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {parseSelection} from './selection-json.ts';
 import {planReadSizes} from './read-sizing.ts';
 import {readLoop} from './read-loop.ts';
 import {readFunctions, type ReadFunctions} from './read-functions.ts';
@@ -1554,7 +1555,7 @@ export function localActions(host: LocalActions): LocalProgram {
       if (Buffer.byteLength(text) > 24000 || !text.trim()) return invalid;
       let raw: unknown;
       try {
-        raw = JSON.parse(text);
+        raw = anchorReads && explicit ? parseSelection(text) : JSON.parse(text);
       } catch {
         return fresh ? {kind: 'reconsider', reason: 'syntax'} : invalid;
       }
