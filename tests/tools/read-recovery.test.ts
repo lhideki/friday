@@ -206,3 +206,124 @@ test('失敗の説明で取得済みの原文と引数を押し出さず、表�
   assert.ok(Buffer.byteLength(JSON.stringify(events)) <= 12600);
   assert.equal(receipt.outcome, 'observed');
 });
+
+async function alongsidePage(
+  issue: 'arguments' | 'execution' | 'partial' | 'unknown' | 'none',
+  extra: Partial<LocalActions> = {},
+  reverse = false,
+  decline = false
+) {
+  const sent: unknown[] = [];
+  const batch = [find('28'), find(29)];
+  if (reverse) batch.reverse();
+  const {prompts, result} = execute(
+    [() => next(...batch), () => (decline ? stop : next(find(28))), () => done(3)],
+    async (call, _, ticket, snapshot) => {
+      assert.equal(ticket, undefined);
+      const {id} = JSON.parse(call.argumentsJson);
+      sent.push(id);
+      if (id === 29) return {ok: true, data: '照合', truncated: true, page: {snapshot: snapshot!, length: 4}};
+      if (id === 28 || issue === 'none') return {ok: true, data: '残り3個', truncated: false};
+      if (issue === 'partial') return {ok: true, data: '断片', truncated: true};
+      return issue === 'unknown' ? {ok: false} : {ok: false, failure: issue};
+    },
+    {
+      guideReads: 'pending',
+      readRecoveryEffort: 'medium',
+      limits: {calls: 6, changes: 0, turns: 5},
+      plan: {reads: 2, changes: 0, required: ['find']},
+      autoPage: 'packed',
+      readPage: async q => {
+        assert.deepEqual(q.call, find(29));
+        assert.equal(q.from, 2);
+        return {...q, data: '完了'};
+      },
+      ...extra
+    }
+  );
+  const {receipt, events} = await result;
+  return {receipt, events, sent, prompts, efforts: prompts.map(q => q.effort)};
+}
+
+test('一方の続きを自動で取得しても、同時に失敗した別の読取の復旧に一段を使えます', async () => {
+  for (const issue of ['arguments', 'execution', 'partial'] as const)
+    for (const autoPage of ['required', 'batch', 'packed'] as const)
+      for (const reverse of [false, true]) {
+        const current = await alongsidePage(issue, {autoPage}, reverse);
+        const original = await alongsidePage(issue, {autoPage, readRecoveryEffort: undefined}, reverse);
+        const {receipt: r, sent, prompts, events} = current;
+        assert.deepEqual(current.efforts, [undefined, 'medium', undefined]);
+        assert.deepEqual(original.efforts, [undefined, undefined, undefined]);
+        assert.deepEqual(
+          current.prompts.map(q => q.prompt),
+          original.prompts.map(q => q.prompt)
+        );
+        assert.deepEqual(
+          [r.outcome, r.turns, r.calls, r.automaticPageTurns, r.pagedReads, r.changes],
+          ['observed', 4, 4, 1, 1, 0]
+        );
+        assert.deepEqual(sent, reverse ? [29, '28', 28] : ['28', 29, 28]);
+        const choice = view(prompts[1]);
+        assert.equal(choice.status.pendingReads, 1);
+        const row = choice.events[reverse ? 1 : 0];
+        assert.equal(row.argumentsJson, find('28').argumentsJson);
+        assert.equal(row.readHelp, help);
+        assert.equal(issue === 'partial' ? row.truncated : row.failure, issue === 'partial' ? true : issue);
+        const {pages} = collectReadings(events);
+        assert.deepEqual(
+          pages.map(p => p.index),
+          [reverse ? 1 : 2, 3]
+        );
+        assert.deepEqual(
+          pages.filter(p => p.selection).map(p => p.index),
+          [3]
+        );
+      }
+});
+
+test('自動ページの取得自体、分類のない失敗、充足済みや許可のない復旧で推論量を上げません', async () => {
+  for (const issue of ['unknown', 'none'] as const) {
+    const {receipt, efforts} = await alongsidePage(issue, {plan: {reads: 3, changes: 0, required: []}}, false, true);
+    assert.equal(receipt.automaticPageTurns, 1);
+    assert.deepEqual(efforts, [undefined, undefined]);
+  }
+  for (const options of [
+    {guideReads: undefined},
+    {readRecoveryEffort: undefined},
+    {readRecoveryEffort: 'high'},
+    {plan: {reads: 1, changes: 0, required: []}}
+  ]) {
+    const {receipt, efforts} = await alongsidePage('execution', options, false, true);
+    assert.equal(receipt.automaticPageTurns, 1);
+    assert.deepEqual(efforts, [undefined, undefined]);
+  }
+});
+
+test('自動取得の後の辞退を上書きせず、失敗した読取や追加ページを再送しません', async () => {
+  const {receipt, efforts, sent} = await alongsidePage('arguments', {readRecoveryEffort: 'low'}, false, true);
+  assert.deepEqual(efforts, [undefined, 'low']);
+  assert.deepEqual(sent, ['28', 29]);
+  assert.deepEqual(
+    [receipt.decision, receipt.calls, receipt.turns, receipt.pageCalls, receipt.selectedReads],
+    ['declined', 3, 3, 1, undefined]
+  );
+});
+
+test('取得中に観測が変わったページ自体を新たな復旧対象にせず、操作判断で再取得しません', async () => {
+  const {receipt, efforts, sent, prompts} = await alongsidePage(
+    'none',
+    {
+      readPage: async q => ({...q, snapshot: 'other', data: '異常'})
+    },
+    false,
+    true
+  );
+  assert.deepEqual(efforts, [undefined, undefined]);
+  assert.deepEqual(sent, ['28', 29]);
+  assert.deepEqual(
+    [receipt.failures, receipt.pageCalls, receipt.calls, receipt.turns, receipt.decision],
+    [1, 1, 3, 3, 'declined']
+  );
+  assert(!prompts[1].prompt.includes('異常'));
+  assert.deepEqual(view(prompts[1]).coverage.complete, [1]);
+});
