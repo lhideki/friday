@@ -1,4 +1,5 @@
 import type {Check, ReservedCall, Run, Task} from '../contracts/index.ts';
+import {readRecoveryEffort} from '../models/agent-models.ts';
 import {primaryRole} from '../shared/roles.ts';
 import type {LocalProgram, OperationEvent, OperationReceipt, Outcome, Shortfall} from '../tools/operations/contract.ts';
 import {collectReadings, readingNotice} from '../tools/operations/readings.ts';
@@ -9,6 +10,7 @@ export interface LocalAssignment {
   role: string;
   model: string;
   effort?: string | null;
+  readRecoveryEffort?: string;
 }
 
 // Explicit capability from the local process, never a MissionInput field.
@@ -19,6 +21,8 @@ export interface LocalGrant {
   open: (assignment: LocalAssignment) => LocalProgram;
   // Only opt in for information approved for the assigned author.
   discloseReads?: boolean;
+  // Optional guidance to the host, never a new reservation or permission.
+  readRecovery?: 'step';
   // Opt in to a local failure report before drafting when there is no
   // completed read or possible effect. This is not a retry policy.
   onUnavailable?: 'stop';
@@ -73,6 +77,7 @@ export function bindLocal(s: Run, grant: LocalGrant) {
       mission: grant.mission,
       open: grant.open.bind(grant),
       discloseReads: grant.discloseReads,
+      readRecovery: grant.readRecovery,
       onUnavailable: grant.onUnavailable,
       onIncompleteRead: grant.onIncompleteRead
     },
@@ -228,7 +233,16 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
     if (allowed) {
       signal.throwIfAborted();
       try {
-        const host = session.grant.open({role, model: call.model, effort: call.effort});
+        const step =
+          session.grant.discloseReads === true && session.grant.readRecovery === 'step'
+            ? readRecoveryEffort(task, s.plan.catalog, call)
+            : undefined;
+        const host = session.grant.open({
+          role,
+          model: call.model,
+          effort: call.effort,
+          ...(step ? {readRecoveryEffort: step} : {})
+        });
         const {receipt, events, referenceTime} = await runOperations(host, signal);
         signal.throwIfAborted();
         session.receipt = Object.freeze(receipt);

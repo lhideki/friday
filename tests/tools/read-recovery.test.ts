@@ -72,6 +72,74 @@ test('引数が不適合なら依頼と引数説明に照らして違う読取�
   assert.doesNotMatch(JSON.stringify([receipt, collectReadings(events)]), /arguments|表示名/);
 });
 
+test('新たな読取の失敗や続きのない断片に限り、未達の復旧に一度だけ推論量の候補を渡します', async () => {
+  for (const failure of ['arguments', 'execution', 'partial'] as const) {
+    const {result, prompts} = execute(
+      [() => next(find('28')), () => next(find(28)), () => done(2)],
+      async request =>
+        request.argumentsJson === find(28).argumentsJson
+          ? {ok: true, data: '原文', truncated: false}
+          : failure === 'partial'
+            ? {ok: true, data: '断片', truncated: true}
+            : {ok: false, failure},
+      {guideReads: 'pending', readRecoveryEffort: 'medium'}
+    );
+    const {receipt} = await result;
+    assert.equal(receipt.outcome, 'observed');
+    assert.deepEqual(
+      prompts.map(q => q.effort),
+      [undefined, 'medium', undefined]
+    );
+    assert.equal(receipt.calls, 2);
+    assert.equal(receipt.turns, 3);
+    assert(!prompts.some(q => q.prompt.includes('medium')));
+  }
+});
+
+test('判別できない失敗、未許可の設定、充足済みの最低数や取得可能な続きで推論量を変更しません', async () => {
+  const active = {guideReads: 'pending', readRecoveryEffort: 'medium'} as const;
+  const fail = async () => ({ok: false, failure: 'execution'}) as const;
+  const examples: Partial<LocalActions>[] = [
+    {invoke: async () => ({ok: false})},
+    {guideReads: undefined},
+    {readRecoveryEffort: undefined},
+    {readRecoveryEffort: 'high'},
+    {readRecoveryEffort: 'invalid'},
+    {selectReadings: undefined},
+    {
+      invoke: async (_call, _signal, _ticket, snapshot) => ({
+        ok: true,
+        data: '頭',
+        truncated: true,
+        page: {snapshot: snapshot!, length: 2}
+      }),
+      readPage: async () => {
+        throw Error('取得を依頼していません');
+      }
+    }
+  ];
+  for (const extra of examples) {
+    function answer(text: string) {
+      if (!Object.hasOwn(extra, 'selectReadings')) return text;
+      const body = JSON.parse(text);
+      delete body.sources;
+      return JSON.stringify(body);
+    }
+    const {result, prompts} = execute([() => answer(next(find(28))), () => answer(stop)], fail, {...active, ...extra});
+    assert.equal((await result).receipt.decision, 'declined', Object.keys(extra).join(','));
+    assert.equal(prompts.length, 2);
+    if (extra.readPage) assert.equal(view(prompts[1]).coverage.paging.length, 1);
+    assert(prompts.every(q => q.effort === undefined));
+  }
+  const {result, prompts} = execute(
+    [() => next(find(28), find('別項目')), () => done(1)],
+    async call => (call.argumentsJson === find(28).argumentsJson ? {ok: true, data: '原文', truncated: false} : fail()),
+    active
+  );
+  assert.equal((await result).receipt.outcome, 'observed');
+  assert(prompts.every(q => q.effort === undefined));
+});
+
 test('実行失敗を対象不存在や根拠と見なさず、同じ要求の再送と無確認の完了を拒みます', async () => {
   const {prompts, result} = execute([() => next(find(28)), () => next(find(28)), () => done(1)], async () => ({
     ok: false,
