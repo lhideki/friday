@@ -4,6 +4,10 @@ export interface LocalTool {
   name: string;
   kind: ToolKind;
   signature: string;
+  // Public inclusive bounds on read inputs, for the selector only. Use
+  // comma-separated signatures with name:int or name?:integer fields.
+  // The host remains responsible for validating each request.
+  readIntegerRanges?: readonly {argument: string; minimum: number; maximum: number}[];
   // Only for correcting or narrowing a read. No additional permission.
   readHelp?: string;
   // Short host description, charged to the existing menu allowance.
@@ -14,6 +18,36 @@ export interface LocalTool {
   // Explicit opt-in for showing argument help for nearby reads. This key
   // is local to the host and never part of a model or dispatcher request.
   readGroup?: string;
+}
+
+// Copy just the primitive fields of an explicit declaration. A malformed
+// group cannot make one of its ranges look like the only constraint.
+function publicRanges(tool: LocalTool) {
+  const ranges = tool.readIntegerRanges;
+  if (tool.kind !== 'read' || !Array.isArray(ranges) || !ranges.length || typeof tool.signature !== 'string') return;
+  const integer = new Map<string, boolean>();
+  for (const field of tool.signature.split(',').map(s => s.trim())) {
+    const name = field.split(/[?:]/, 1)[0].trim();
+    integer.set(name, !integer.has(name) && /^[A-Za-z_][A-Za-z0-9_]*\??:int(?:eger)?$/.test(field));
+  }
+  if (ranges.length > integer.size) return;
+  const result: [string, string, number, number][] = [];
+  for (const item of ranges) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+    const {argument, minimum, maximum} = item;
+    if (!integer.get(argument) || !Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum) || minimum > maximum)
+      return;
+    integer.delete(argument);
+    result.push([tool.name, argument, minimum, maximum]);
+  }
+  return result;
+}
+
+export function readBoundsFor(tools: readonly LocalTool[]) {
+  const readBounds = tools.flatMap(tool => publicRanges(tool) ?? []);
+  if (!readBounds.length) return;
+  const bytes = Buffer.byteLength(JSON.stringify({readBounds}));
+  return {readBounds, bytes};
 }
 
 function note(value: string | undefined, bytes: number) {

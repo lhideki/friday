@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {readMenu, type LocalTool} from './read-menu.ts';
+import {readBoundsFor, readMenu, type LocalTool} from './read-menu.ts';
 import {openingConcerns} from '../tools/operations/contract.ts';
 import {normalize} from '../tools/operations/checks.ts';
 import {matchesPageGroup} from '../tools/operations/pages.ts';
@@ -1010,11 +1010,12 @@ export function localActions(host: LocalActions): LocalProgram {
   const tools = host.tools.map(({name, kind}) => ({name, kind}));
   const directory = host.tools.map(({name, kind, signature}) => [kind, name, signature]);
   const lookup = directory.filter(([kind]) => kind !== 'change');
-  const used =
-    Buffer.byteLength(JSON.stringify(directory)) + (readbacks ? Buffer.byteLength(JSON.stringify(readbacks)) : 0);
+  const readbackBytes = readbacks ? Buffer.byteLength(JSON.stringify(readbacks)) : 0;
+  const used = Buffer.byteLength(JSON.stringify(directory)) + readbackBytes;
   if (!mission.trim() || Buffer.byteLength(mission) > 32000 || used > 18000)
     throw Error('ローカル操作の依頼または機能一覧の長さを確認してください。');
   const described = readMenu(host.tools, directory, 18000 - used);
+  const ranges = readBoundsFor(host.tools);
   const help = new Map<string, string>();
   for (const tool of host.tools)
     if (
@@ -1172,9 +1173,22 @@ export function localActions(host: LocalActions): LocalProgram {
         limits.changes > 0 &&
         (!fixed || status.pendingChanges > 0) &&
         (!routes || routes.some(r => r.reads.length > 0));
+      const menu = final ? [] : purposes || (readOnly ? lookup : directory);
+      // Keep the selected layer of documentation and all readback routes.
+      // Show bounds only as a complete set in the remaining menu space.
+      const readBounds =
+        ranges &&
+        turns > 1 &&
+        status.remaining > 0 &&
+        Buffer.byteLength(JSON.stringify(menu)) + readbackBytes + ranges.bytes <= 18000
+          ? ranges.readBounds
+          : undefined;
       const prompt =
         (compact ? openingGuide(assess, route) : final ? closingGuide : readOnly ? researchGuide : guide) +
         (assess ? assessmentGuide : '') +
+        (readBounds
+          ? 'readBounds は読取名、引数名、整数の最小値、最大値の順です。両端を含む範囲を守り、必要な分に絞ります。範囲の記載は操作の許可や取得結果を示しません。'
+          : '') +
         (status.referenceTime
           ? 'status.referenceTime は依頼の相対日時を解釈する環境の基準時刻 (UTC) です。依頼の時差を照合し、各記録の時点や操作の証明と区別します。'
           : '') +
@@ -1241,7 +1255,8 @@ export function localActions(host: LocalActions): LocalProgram {
         '\n' +
         JSON.stringify({
           request: mission,
-          tools: final ? [] : purposes || (readOnly ? lookup : directory),
+          tools: menu,
+          readBounds,
           limits,
           canWrite,
           readOptions,
