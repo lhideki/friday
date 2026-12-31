@@ -24,7 +24,7 @@ export type Choice =
   | {kind: 'blocked'; decision?: DecisionFailure; plan?: OperationPlan}
   | {kind: 'ready'; focus?: ReadingRequest[]; sources?: number[]}
   | {kind: 'review'; focus: ReadingRequest[]}
-  | {kind: 'more'; index: number; from: number}
+  | {kind: 'more'; index: number; from: number; also?: Pick<ReadingRequest, 'index' | 'from'>[]}
   | {kind: 'next'; plan?: OperationPlan; extend?: PlanExtension; actions: Operation[]};
 export type LimitShortfall = {kind: 'calls' | 'turns' | 'changes'; required: number; available: number};
 export type Shortfall = {kind: 'tool' | 'permission' | 'readback' | 'plan'} | LimitShortfall;
@@ -110,6 +110,8 @@ export interface OperationReceipt extends Activity {
   automaticPageTurns?: number;
   // Subset of automatic turns serving more than one snapshot.
   packedPageTurns?: number;
+  // Manual turns that actually reached a second snapshot.
+  manualPageGroups?: number;
   requiredChanges: number;
   requiredReads: number;
 }
@@ -129,6 +131,8 @@ export interface OperationContext extends Activity {
   goal?: OperationPlan;
   openingFailure?: OpeningFailure;
   review?: ReadingPosition[];
+  // Optional continuations of the latest batch after mandatory work.
+  pageGroups?: {indices: number[]; pages: number}[];
   // Remaining calls and decisions, including final verification.
   minimum?: {calls: number; turns: number};
   // The maximum extra preparations depend on the actual targets and arguments.

@@ -10,7 +10,7 @@ import {
 } from './checks.ts';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {continuation, firstPage} from './pages.ts';
+import {continuation, firstPage, matchesPageGroup} from './pages.ts';
 import {collectReadings, positions, selectedRanges} from './readings.ts';
 import {demandFor, sessionLimits, minimumFor, requirements, shortage, shortages, type Routes} from './plan.ts';
 import type {
@@ -54,6 +54,7 @@ const focus = z
   )
   .min(1)
   .max(3);
+const pagePosition = z.strictObject({index: nonnegative.min(1).max(16), from: nonnegative.min(1).max(16000)});
 const choice = z.union([
   z.strictObject({kind: z.literal('reconsider'), reason: z.enum(['syntax', 'length'])}),
   z.strictObject({kind: z.literal('plan'), plan}),
@@ -68,7 +69,7 @@ const choice = z.union([
     sources: z.array(nonnegative.min(1).max(16)).min(1).max(16).optional()
   }),
   z.strictObject({kind: z.literal('review'), focus}),
-  z.strictObject({kind: z.literal('more'), index: nonnegative.min(1).max(16), from: nonnegative.min(1).max(16000)}),
+  pagePosition.extend({kind: z.literal('more'), also: z.array(pagePosition).min(1).max(2).optional()}),
   z.strictObject({
     kind: z.literal('next'),
     plan: plan.optional(),
@@ -123,7 +124,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let pageCalls = 0,
     pagedReads = 0,
     automaticPageTurns = 0,
-    packedPageTurns = 0;
+    packedPageTurns = 0,
+    manualPageGroups = 0;
   function discardPages() {
     for (const event of pages.keys()) delete event.more;
     pages.clear();
@@ -182,6 +184,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(selectedReads ? {selectedReads} : {}),
         ...(automaticPageTurns ? {automaticPageTurns} : {}),
         ...(packedPageTurns ? {packedPageTurns} : {}),
+        ...(manualPageGroups ? {manualPageGroups} : {}),
         ...(reviewed.size ? {reviews: reviewed.size} : {}),
         requiredChanges: goal?.changes ?? 0,
         requiredReads: goal?.reads ?? 0
@@ -494,14 +497,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       !neededReads()
     )
       return;
-    // At most three independent reads in the latest batch, hence at
-    // most seven nonempty subsets. Never mix batches or group changes.
-    const options: OperationEvent[][] = [];
-    for (const event of events.slice(first)) {
-      if (!event.more || !pages.has(event)) continue;
-      if (autoPage === 'packed' && goal?.changes === 0) options.push(...options.map(group => [...group, event]));
-      options.push([event]);
-    }
+    const options = tailOptions(first);
     // Leave room for all later targets, even if matching reads might
     // eventually reduce their preparation cost.
     const probes = writer?.preflight === 'all' ? Math.max(0, pending() - 1) : 0;
@@ -512,6 +508,27 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
           !issue && (group.length === 1 || count <= 3) && neededReads() - reads === group.length
       )
       .sort((a, b) => b.mandatory - a.mandatory || b.group.length - a.group.length || a.count - b.count)[0]?.group;
+  }
+  function tailOptions(first: number) {
+    // At most three independent reads in the latest batch, hence at
+    // most seven nonempty subsets. Never mix batches or group changes.
+    const options: OperationEvent[][] = [];
+    for (const event of events.slice(first)) {
+      if (!event.more || !pages.has(event)) continue;
+      if (autoPage === 'packed' && goal?.changes === 0) options.push(...options.map(group => [...group, event]));
+      options.push([event]);
+    }
+    return options;
+  }
+  function pageGroups(first: number) {
+    if (autoPage !== 'packed' || goal?.changes !== 0 || neededReads() || missing().length) return;
+    const result = tailOptions(first).flatMap(group => {
+      if (group.length < 2) return [];
+      const {count, issue} = pageBudget(group, max.turns - activity.turns + 1);
+      if (issue || count > 3) return [];
+      return [{indices: group.map(e => events.indexOf(e) + 1), pages: count}];
+    });
+    return result.length ? result : undefined;
   }
   // Each observation keeps its own cursor, budget charge and completion.
   async function fetchTail(entry: OperationEvent, readPage: NonNullable<LocalProgram['readPage']>) {
@@ -566,11 +583,13 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     // Drive exactly the same validated 'more' action. Each batch of up
     // to three pages consumes a turn even when no model is called.
     const tail = tails?.[0];
+    const groups = tail ? undefined : pageGroups(batchStart);
     const value: Choice = tail?.more
       ? {kind: 'more', index: events.indexOf(tail) + 1, from: tail.more.from}
       : await choose(
           {
             ...activity,
+            ...(groups ? {pageGroups: structuredClone(groups)} : {}),
             ...(referenceTime ? {referenceTime} : {}),
             ...(review ? {review: structuredClone(review)} : {}),
             ...(openingFailure ? {openingFailure} : {}),
@@ -627,6 +646,16 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const event = events[step.index - 1];
       if (!goal || !readPage || !event?.more || event.more.from !== step.from) return finish('denied');
       const group = tails ?? [event];
+      if (step.also) {
+        // The proposal can select a displayed group, never authorize it.
+        // Check every index and offset before requesting even the first page.
+        if (tails || !matchesPageGroup(groups, [step.index, ...step.also.map(p => p.index)])) return finish('denied');
+        for (const {index, from} of step.also) {
+          const entry = events[index - 1];
+          if (entry?.more?.from !== from) return finish('denied');
+          group.push(entry);
+        }
+      }
       if (group.some(e => !e.more || !pages.has(e))) return finish('denied');
       const {count, information, issue} = pageBudget(group, max.turns - activity.turns + 1);
       if (group.length > 1 && (goal.changes || count > 3 || autoPage !== 'packed')) return finish('denied');
@@ -639,7 +668,10 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const visible = tails ? [...recovered] : [];
       let advance = false;
       for (const entry of group) {
-        if (entry === group[1]) packedPageTurns++;
+        if (entry === group[1]) {
+          if (tails) packedPageTurns++;
+          else manualPageGroups++;
+        }
         await fetchTail(entry, readPage);
         const position =
           entry.result.ok && entry.result.data.trim()
@@ -650,9 +682,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         // Stop immediately on a broken or empty page. No other cursor
         // may substitute for this observation.
         advance = false;
-        if (!tails || !position || !entry.result.ok || entry.result.truncated || autoPage === 'required') break;
-        recovered.push(position);
-        advance = true;
+        if (!position || !entry.result.ok || entry.result.truncated || autoPage === 'required') break;
+        if (tails) {
+          recovered.push(position);
+          advance = true;
+        }
       }
       const after = checkPlan();
       if (after) return finish('infeasible', after);

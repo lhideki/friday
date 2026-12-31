@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import type {OperationEvent, ReadSnapshot} from './contract.ts';
+import type {OperationContext, OperationEvent, ReadSnapshot} from './contract.ts';
 
 const reference = z.strictObject({snapshot: z.string(), length: z.int().min(1).max(16000)});
 const page = reference.extend({
@@ -13,6 +13,16 @@ export const firstPage = z.strictObject({
   data: z.string().min(1).max(16000),
   page: reference
 });
+
+// Match the full unordered set, including cardinality. The selector
+// may see fewer groups than the session if any argument was omitted.
+export function matchesPageGroup(groups: OperationContext['pageGroups'], indices: number[]) {
+  const unique = new Set(indices);
+  return (
+    unique.size === indices.length &&
+    !!groups?.some(g => g.indices.length === indices.length && g.indices.every(i => unique.has(i)))
+  );
+}
 
 // A cursor belongs to one observation in one session. It never enters the
 // decision context. Identical calls at a different instant are not substitutes.
