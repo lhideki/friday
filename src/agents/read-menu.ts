@@ -54,6 +54,18 @@ export function readMenu(tools: readonly LocalTool[], directory: string[][], roo
   });
   const extra = size(details) - size(all);
   const opening = extra > 0 && extra <= left ? details : undefined;
+  // Only use differences in public, displayed notes for otherwise
+  // identical signatures in the same host-defined group. Group keys
+  // and hidden argument descriptions never enter the selection.
+  const meanings = new Map<string, string>();
+  const ambiguous = opening?.some(([kind, name, signature, , inputs]) => {
+    const group = groups.get(name);
+    if (kind !== 'read' || !group || !inputs || typeof signature !== 'string' || !signature.trim()) return false;
+    const key = JSON.stringify([group, signature]);
+    const previous = meanings.get(key);
+    meanings.set(key, inputs);
+    return previous !== undefined && previous !== inputs;
+  });
   const reads = all.filter(([kind]) => kind !== 'change');
   function alternatives(source: string[]) {
     if (left <= 0 || !source.length) return;
@@ -67,5 +79,5 @@ export function readMenu(tools: readonly LocalTool[], directory: string[][], roo
     const extra = size(view) - size(reads);
     return extra > 0 && extra <= Math.min(left, 1200) ? view : undefined;
   }
-  return {all, opening, reads, alternatives};
+  return {all, opening, ambiguous, reads, alternatives};
 }
