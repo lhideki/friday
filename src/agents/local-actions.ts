@@ -89,7 +89,8 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // Opt in only when the assigned author may receive complete read results.
   selectReadings?: 'required';
   // Offer documentation for outstanding mandatory reads before dispatch.
-  // With explicit sources, also preview new readings in unused space.
+  // With explicit sources, use spare space for previews and for a
+  // previously seen passage that supplied a new read argument.
   // This never adds a tool, permission, operation or decision.
   guideReads?: 'pending';
   select: (
@@ -214,6 +215,7 @@ function observations(
     truncated: result.ok && result.truncated,
     ...(more ? {more} : {}),
     length: undefined as number | undefined,
+    recalledFor: undefined as number | undefined,
     failure: undefined as ReadFailure | undefined,
     readHelp: undefined as string | undefined,
     window: undefined as Window | undefined,
@@ -456,6 +458,94 @@ function previewReadings(
   return added;
 }
 
+// The next decision may have no transcript. Reuse spare space for the
+// literal that connected a newly completed read to a previously visible
+// source. This is only a navigation hint; it never selects evidence.
+function recallReadings(
+  rows: ReturnType<typeof observations>,
+  events: OperationEvent[],
+  recent: Retained[],
+  seen: number,
+  budget: number
+) {
+  const previous = recent.flatMap(({index, start, end}) => {
+    const row = rows[index - 1],
+      event = events[index - 1];
+    if (
+      !row ||
+      !event ||
+      event.kind !== 'read' ||
+      !event.result.ok ||
+      event.result.truncated ||
+      !event.result.data.isWellFormed()
+    )
+      return [];
+    const chars = Array.from(event.result.data);
+    if (end > chars.length || end - start < 4) return [];
+    return [{row, start, length: chars.length, data: chars.slice(start, end).join('')}];
+  });
+  if (!previous.length) return false;
+  const remaining = () => budget - Buffer.byteLength(JSON.stringify(rows));
+  let changed = false;
+  const word = /[\p{L}\p{M}\p{N}_-]/u;
+  for (const source of rows.slice(seen)) {
+    if (source.kind !== 'read' || source.truncated || !source.argumentsJson || !source.data?.trim()) continue;
+    let args: unknown;
+    try {
+      args = JSON.parse(source.argumentsJson);
+    } catch {
+      continue;
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) continue;
+    const values: unknown[] = Object.values(args);
+    const keys = new Set(
+      values.filter(
+        (v): v is string =>
+          typeof v === 'string' &&
+          v.length <= 96 &&
+          v.isWellFormed() &&
+          v.trim() === v &&
+          Array.from(v).length >= 4 &&
+          /[\p{L}\p{N}]/u.test(v)
+      )
+    );
+    if (!keys.size || keys.size > 12) continue;
+    const hits = previous.flatMap(item =>
+      Array.from(keys).flatMap(key => {
+        const at = item.data.indexOf(key);
+        return at < 0 ? [] : [{...item, key, at}];
+      })
+    );
+    if (hits.length !== 1) continue;
+    const {row, data, start, length, key, at} = hits[0];
+    if (!row.omitted || row.window || row.windows || !row.argumentsJson || data.lastIndexOf(key) !== at) continue;
+    const chars = Array.from(data),
+      offset = Array.from(data.slice(0, at)).length;
+    const end = offset + Array.from(key).length;
+    if (word.test(chars[offset - 1] ?? '') || word.test(chars[end] ?? '')) continue;
+    // Do not infer a word boundary just beyond a previously displayed window.
+    if ((!offset && start) || (end === chars.length && start + end < length)) continue;
+    row.recalledFor = source.index;
+    row.window = {start: length, end: length, length, excerpt: false, data: ''};
+    const room = Math.min(1200, remaining());
+    const part = room >= 256 ? excerpt(chars, offset, room) : undefined;
+    if (!part || part.start > offset || part.end < end) {
+      row.window = undefined;
+      row.recalledFor = undefined;
+      continue;
+    }
+    if (part.end - part.start === length) {
+      row.window = undefined;
+      row.omitted = false;
+      row.data = part.data;
+    } else {
+      row.window = {...part, start: start + part.start, end: start + part.end, length, excerpt: true};
+    }
+    changed = true;
+  }
+  return changed;
+}
+
 // A page retrieved before the next choice can first appear as a tail
 // window. Share that window's own bytes with a literal request match.
 // Explicit review or manual paging can only reference an older event.
@@ -574,18 +664,25 @@ function coverage(
 // completes it, until the complete observation has itself been presented.
 function visibility() {
   const visible = new Map<number, {start: number; end: number}[]>();
+  let recent: Retained[] = [];
   function record(events: OperationEvent[], rows: ReturnType<typeof observations>) {
     const whole: number[] = [];
+    recent = [];
     for (const row of rows) {
       const event = events[row.index - 1];
       if (event.kind !== 'read' || !event.result.ok || event.result.truncated || !event.result.data.trim()) continue;
       const length = Array.from(event.result.data).length;
       const prior = visible.get(row.index) ?? [];
+      const before = prior.length;
       if (row.argumentsJson === event.call.argumentsJson) {
         if (row.data === event.result.data) prior.push({start: 0, end: length});
         for (const part of row.windows ?? [row.window]) {
           if (part && typeof part === 'object' && part.data) prior.push({start: part.start, end: part.end});
         }
+      }
+      // Don't let an automatic hint keep itself alive across decisions.
+      if (!row.recalledFor) {
+        for (const range of prior.slice(before)) recent.push({index: row.index, ...range});
       }
       if (prior.length) visible.set(row.index, prior);
       if (prior.some(p => p.start === 0 && p.end === length)) whole.push(row.index);
@@ -599,7 +696,15 @@ function visibility() {
     }
     return true;
   }
-  return {record, covers, clear: () => visible.clear()};
+  return {
+    record,
+    covers,
+    recent: () => recent,
+    clear: () => {
+      visible.clear();
+      recent = [];
+    }
+  };
 }
 
 function parse(
@@ -790,6 +895,7 @@ export function localActions(host: LocalActions): LocalProgram {
       const readOptions = narrow && guidePending ? pendingHelp(status.pendingRequired, help, rows, budget) : undefined;
       const available = budget - (readOptions ? Buffer.byteLength(JSON.stringify({readOptions})) : 0);
       const previews = explicit && guidePending && previewReadings(rows, events, seen, mission, available, narrow);
+      const recall = explicit && guidePending && recallReadings(rows, events, displayed.recent(), seen, available);
       if (Buffer.byteLength(JSON.stringify(rows)) > available) return {kind: 'blocked', decision: 'unavailable'};
       seen = events.length;
       // Keep a snapshot bound to its identifying arguments, including
@@ -818,6 +924,9 @@ export function localActions(host: LocalActions): LocalProgram {
           : '') +
         (previews
           ? '新しい長文の window は依頼と一致する文字列の付近または先頭です。truncated の抜粋は必要な続きや絞り込みを選ぶ手がかりに限ります。'
+          : '') +
+        (recall
+          ? 'recalledFor は直前に見た原文と今回の読取引数に同じ値がある場合の読取番号です。一致だけで同一の対象や現在の状態と断定せず、両方の引数・時点・内容を照合します。'
           : '') +
         (rows.some(row => row.failure) ? recoveryGuide : '') +
         (readOptions
