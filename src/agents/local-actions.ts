@@ -6,7 +6,7 @@ import {readBoundsFor, readMenu, type LocalTool} from './read-menu.ts';
 import {openingConcerns, readConcerns} from '../tools/operations/contract.ts';
 import {normalize} from '../tools/operations/checks.ts';
 import {matchesPageGroup} from '../tools/operations/pages.ts';
-import {openingCapacity} from '../tools/operations/plan.ts';
+import {openingCapacity, sessionLimits} from '../tools/operations/plan.ts';
 import {excerpt, locateReading, positions as readingPositions, selectedRanges} from '../tools/operations/readings.ts';
 import type {ResponseFormat} from '../contracts/index.ts';
 import type {
@@ -19,6 +19,7 @@ import type {
   OperationPlan,
   ReadFailure,
   ReadingPosition,
+  ReadingRequest,
   ToolKind,
   Writer
 } from '../tools/operations/contract.ts';
@@ -82,6 +83,16 @@ const closing = linked.pick({focus: true, sources: true}).extend({outcome: z.enu
 const assessedRead = linked.extend({outcome: z.enum(['next', 'ready', 'review', ...readConcerns])});
 const assessedPages = linkedPages.extend({outcome: z.enum(['next', 'ready', 'review', 'more', ...readConcerns])});
 const assessedEnd = closing.extend({outcome: z.enum(['ready', ...readConcerns])});
+// A turn-scoped quotation has no fallback offset. Absolute positions keep
+// their original meaning, including for paging and explicit re-display.
+const quotation = later.shape.focus.element.omit({from: true}).extend({
+  turn: z.int().min(1).max(sessionLimits.turns),
+  find: z.string().min(1).max(96)
+});
+const anchored = {focus: z.array(z.union([later.shape.focus.element, quotation])).max(3)};
+const quotedRead = linked.extend(anchored);
+const quotedPages = linkedPages.extend(anchored);
+const quotedEnd = closing.extend(anchored);
 const stopEnd = z.strictObject({outcome: z.enum(readConcerns), focus: z.tuple([]), sources: z.tuple([])});
 const stopRead = stopEnd.extend({actions: z.tuple([]), extension: z.tuple([])});
 function readChoices(available: {next: boolean; ready: boolean; review: boolean; more: boolean; report: boolean}) {
@@ -147,6 +158,9 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // One continuing read-only dialogue over the same authorized session.
   // Requires explicit sources. No change to planning or writing.
   readLoop?: 'continuous';
+  // Resolve a unique quotation only within the current, fully acquired
+  // read display. Requires explicit sources and feasible choices.
+  readAnchors?: 'displayed';
   // For a strictly typed read-only menu, null means omit an optional input.
   // Hosts still authorize every request. No change to the opening or closing.
   readInterface?: 'functions';
@@ -941,14 +955,34 @@ function canCompareReadings(rows: ReturnType<typeof observations>) {
   return false;
 }
 
+// A match must fit in one displayed span. Overlapping windows can show
+// the same position twice, or distinct positions with identical text.
+function visibleOffset(event: OperationEvent, spans: {start: number; end: number}[], find: string) {
+  if (event.kind !== 'read' || !event.result.ok || event.result.truncated || !event.result.data.isWellFormed()) return;
+  const chars = Array.from(event.result.data);
+  let found: number | undefined;
+  for (const {start, end} of spans) {
+    const body = chars.slice(start, end).join('');
+    const at = body.indexOf(find);
+    if (at < 0) continue;
+    if (body.indexOf(find, at + 1) >= 0) return;
+    const offset = start + Array.from(body.slice(0, at)).length;
+    if (found !== undefined && found !== offset) return;
+    found = offset;
+  }
+  return found;
+}
+
 // Bind a choice to what the selector actually saw, including the complete
 // arguments. A partial result is never eligible, even after a later page
 // completes it, until the complete observation has itself been presented.
 function visibility() {
   const visible = new Map<number, {start: number; end: number}[]>();
+  const current = new Map<number, {start: number; end: number}[]>();
   let recent: Retained[] = [];
   function record(events: OperationEvent[], rows: ReturnType<typeof observations>) {
     const whole: number[] = [];
+    current.clear();
     recent = [];
     for (const row of rows) {
       const event = events[row.index - 1];
@@ -962,9 +996,11 @@ function visibility() {
           if (part && typeof part === 'object' && part.data) prior.push({start: part.start, end: part.end});
         }
       }
+      const shown = prior.slice(before);
+      if (shown.length) current.set(row.index, shown);
       // Don't let an automatic hint keep itself alive across decisions.
       if (!row.recalledFor) {
-        for (const range of prior.slice(before)) recent.push({index: row.index, ...range});
+        for (const range of shown) recent.push({index: row.index, ...range});
       }
       if (prior.length) visible.set(row.index, prior);
       if (prior.some(p => p.start === 0 && p.end === length)) whole.push(row.index);
@@ -980,12 +1016,14 @@ function visibility() {
   }
   return {
     record,
+    current,
     covers,
     seen: (index: number) => visible.has(index),
     recent: () => recent,
     ranges: (index: number) => visible.get(index) ?? [],
     clear: () => {
       visible.clear();
+      current.clear();
       recent = [];
     }
   };
@@ -1089,6 +1127,7 @@ export function localActions(host: LocalActions): LocalProgram {
   const routedOpening = mode === 'routed' && !host.plan;
   const requireSources = host.selectReadings === 'required';
   const filterReads = requireSources && host.offerRead === 'feasible';
+  const anchorReads = filterReads && host.readAnchors === 'displayed';
   const guideRoutes = host.guideReads === 'routes' && requireSources;
   const guidePending = guideRoutes || host.guideReads === 'pending';
   const reconsiderRead = host.reconsiderRead;
@@ -1333,6 +1372,7 @@ export function localActions(host: LocalActions): LocalProgram {
               report
             })
           : undefined;
+      const quote = anchorReads && displayed.current.size > 0 && offer?.some(k => k === 'next' || k === 'ready');
       // With two choices left, only one more batch can precede the final
       // answer. Reuse the actual closing offer, not the planned read count.
       // A late step may go unused when the host stops earlier.
@@ -1394,6 +1434,9 @@ export function localActions(host: LocalActions): LocalProgram {
                   : '再表示の判断枠がないため、表示した根拠に基づく読取に限ります。'))
           : '') +
         (explicit && !final ? retainGuide : '') +
+        (quote
+          ? '追加読取 next の保持と回答 ready の出典では、focus に from の代わりに今回の status.turns を turn として指定できます。index の今回表示中の原文で一箇所だけに一致する語句を find に指定します。再表示や続きの取得には from を使います。'
+          : '') +
         (pair && kept.length
           ? 'coverage.kept は直前の再表示箇所も見えている読取です。同じ読取の windows が2件なら今回、直前の順です。引数と原文を照合し、未表示の範囲を推測しません。'
           : '') +
@@ -1466,12 +1509,14 @@ export function localActions(host: LocalActions): LocalProgram {
           events: rows
         });
       signal.throwIfAborted();
+      const endSchema = quote ? quotedEnd : closing;
+      const readSchema = quote ? quotedRead : linked;
       function decisionSchema() {
         if (route) return routed;
         if (assess) return assessed;
         if (compact) return opening;
         if (!fixed) return first;
-        if (offer) return (final ? closing : linked).extend({outcome: z.enum(offer)});
+        if (offer) return (final ? endSchema : readSchema).extend({outcome: z.enum(offer)});
         if (final) return report ? assessedEnd : closing;
         if (report) return canPage ? assessedPages : assessedRead;
         if (explicit) return canPage ? linkedPages : linked;
@@ -1526,25 +1571,49 @@ export function localActions(host: LocalActions): LocalProgram {
         // Continue accepting a legacy empty action/extension on the final
         // response. The last decision may never initiate an operation.
         if (final) {
-          const simple = closing.safeParse(raw);
+          const simple = endSchema.safeParse(raw);
           if (simple.success) raw = {...simple.data, actions: [], extension: []};
         }
-        const decision = (canPage ? linkedPages : linked).safeParse(raw);
+        const pageSchema = quote ? quotedPages : linkedPages;
+        const decision = (canPage ? pageSchema : readSchema).safeParse(raw);
         if (!decision.success) return invalid;
-        const {sources, ...choice} = decision.data;
+        const {sources, focus, ...proposal} = decision.data;
+        const choice = {...proposal, focus: [] as ReadingRequest[]};
+        // Resolve only the explicit turn-based form. A single miss rejects
+        // the entire selection, including any absolute positions alongside it.
+        let missed = false;
+        for (const p of focus) {
+          if ('from' in p) {
+            choice.focus.push(p);
+            continue;
+          }
+          if (
+            (choice.outcome !== 'next' && choice.outcome !== 'ready') ||
+            p.turn !== status.turns ||
+            !p.find.isWellFormed() ||
+            !p.find.trim()
+          )
+            return invalid;
+          const spans = displayed.current.get(p.index);
+          if (!spans) return invalid;
+          const from = visibleOffset(events[p.index - 1], spans, p.find);
+          if (from === undefined) missed = true;
+          else choice.focus.push({index: p.index, from, find: p.find});
+        }
         if (final && choice.outcome !== 'ready' && choice.outcome !== 'blocked') return invalid;
         if (choice.outcome === 'ready') {
           if (
             choice.actions.length ||
             choice.extension.length ||
+            missed ||
             !displayed.covers(selectedRanges(events, sources, choice.focus))
           )
             return invalid;
           return {kind: 'ready', sources, ...(choice.focus.length ? {focus: choice.focus} : {})};
         }
-        if (choice.outcome === 'next' && (choice.focus.length || sources.length)) {
-          const ids = Array.from(new Set(choice.focus.map(p => p.index)));
-          const spans = selectedRanges(events, ids, choice.focus);
+        if (choice.outcome === 'next' && (focus.length || sources.length)) {
+          const ids = Array.from(new Set(focus.map(p => p.index)));
+          const spans = missed ? undefined : selectedRanges(events, ids, choice.focus);
           if (sources.length || !spans || !displayed.covers(spans)) {
             // A complete, previously presented observation may need a
             // new selection. Never repair, cache or send the proposed calls.
