@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {readMenu, type LocalTool} from './read-menu.ts';
+import {normalize} from '../tools/operations/checks.ts';
 import {matchesPageGroup} from '../tools/operations/pages.ts';
 import {openingCapacity} from '../tools/operations/plan.ts';
 import {excerpt, locateReading, selectedRanges} from '../tools/operations/readings.ts';
@@ -785,6 +786,7 @@ function visibility() {
   return {
     record,
     covers,
+    seen: (index: number) => visible.has(index),
     recent: () => recent,
     clear: () => {
       visible.clear();
@@ -874,6 +876,7 @@ export function localActions(host: LocalActions): LocalProgram {
   const {mission, writer, opening: mode} = host;
   const requireSources = host.selectReadings === 'required';
   const guidePending = host.guideReads === 'pending';
+  const reconsiderRead = host.reconsiderRead;
   const suggested = host.readRecoveryEffort;
   let recoveryEffort = suggested === 'low' || suggested === 'medium' ? suggested : undefined;
   const displayed = visibility();
@@ -910,6 +913,7 @@ export function localActions(host: LocalActions): LocalProgram {
     plan: fixed,
     invoke: host.invoke.bind(host),
     autoPage: host.autoPage,
+    reconsiderRead,
     readPage: host.readPage?.bind(host),
     writer: writer && {
       principal: writer.principal,
@@ -1041,6 +1045,16 @@ export function localActions(host: LocalActions): LocalProgram {
           ? '5列目は同じグループの別の読取の引数説明です。同じ対象を確認できるとは限りません。依頼と確認済みの値を照合し、不足分だけを取得します。'
           : '') +
         (explicit ? sourceGuide : '') +
+        (status.readCorrection
+          ? '前回の提案は破棄し、操作は未実行です。' +
+            (status.readCorrection === 'focus'
+              ? '保持する範囲を表示済みの原文と照合できませんでした。'
+              : '追加読取に回答用の sources が含まれていました。') +
+            '追加読取では sources を空にします。保持が不要なら focus も空にします。' +
+            (status.minimum && turns > status.minimum.turns
+              ? '必要な原文をまだ見ていなければ review で範囲を確認します。'
+              : '再表示の判断枠がないため、表示した根拠に基づく読取に限ります。')
+          : '') +
         (explicit && !final ? retainGuide : '') +
         (aligned
           ? '自動取得後の windows は同じ原文内の依頼と文字列が一致する付近と末尾です。一致だけで対象や結論を確定せず、引数と原文を照合します。'
@@ -1153,14 +1167,25 @@ export function localActions(host: LocalActions): LocalProgram {
             return invalid;
           return {kind: 'ready', sources, ...(choice.focus.length ? {focus: choice.focus} : {})};
         }
-        if (sources.length) return invalid;
-        if (choice.outcome === 'next' && choice.focus.length) {
+        if (choice.outcome === 'next' && (choice.focus.length || sources.length)) {
           const ids = Array.from(new Set(choice.focus.map(p => p.index)));
           const spans = selectedRanges(events, ids, choice.focus);
-          if (!spans || !displayed.covers(spans)) return invalid;
+          if (sources.length || !spans || !displayed.covers(spans)) {
+            // A complete, previously presented observation may need a
+            // new selection. Never repair, cache or send the proposed calls.
+            if (
+              reconsiderRead === 'once' &&
+              !choice.extension.length &&
+              choice.actions.length &&
+              choice.actions.every(a => kinds.get(a.name) === 'read' && normalize(a)) &&
+              [...ids, ...sources].every(displayed.seen)
+            )
+              return {kind: 'reconsiderRead', reason: sources.length ? 'sources' : 'focus'};
+            return invalid;
+          }
           keep = Array.from(spans, ([index, parts]) => parts.map(p => ({index, ...p}))).flat();
           choice.focus = [];
-        }
+        } else if (sources.length) return invalid;
         raw = choice;
       }
       const parsed = parse(raw, !!fixed, canPage, kinds, readOnly, status.pageGroups);

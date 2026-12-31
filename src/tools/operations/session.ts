@@ -57,6 +57,7 @@ const focus = z
 const pagePosition = z.strictObject({index: nonnegative.min(1).max(16), from: nonnegative.min(1).max(16000)});
 const choice = z.union([
   z.strictObject({kind: z.literal('reconsider'), reason: z.enum(['syntax', 'length'])}),
+  z.strictObject({kind: z.literal('reconsiderRead'), reason: z.enum(['focus', 'sources'])}),
   z.strictObject({kind: z.literal('plan'), plan}),
   z.strictObject({
     kind: z.literal('blocked'),
@@ -132,6 +133,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   }
   let revisions = 0;
   let openingFailure: OperationReceipt['openingFailure'];
+  const allowCorrection = host.reconsiderRead === 'once';
+  let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number} | undefined;
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
   let prepared = 0,
@@ -175,6 +178,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         ...(demand ? {demand: Object.freeze(demand)} : {}),
         ...(decision ? {decision} : {}),
         ...(openingFailure ? {openingFailure} : {}),
+        ...(correction ? {readCorrection: correction.reason} : {}),
         ...(failedCheck ? {failedCheck} : {}),
         ...(prepared ? {prepared, preparationReads} : {}),
         ...(preparationAtFirst ? {preparationAtFirst} : {}),
@@ -593,6 +597,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
             ...(referenceTime ? {referenceTime} : {}),
             ...(review ? {review: structuredClone(review)} : {}),
             ...(openingFailure ? {openingFailure} : {}),
+            ...(correction?.turn === activity.turns ? {readCorrection: correction.reason} : {}),
             ...(goal ? {goal: structuredClone(goal), minimum: minimum()} : {}),
             ...(goal?.changes ? {reservation: reservation()} : {}),
             remaining: max.calls - activity.calls,
@@ -610,6 +615,23 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
     if (!parsed.success) return finish('invalid');
     const step = parsed.data;
     review = undefined;
+    if (step.kind === 'reconsiderRead') {
+      // This proposal has consumed its decision. Keep all mandatory
+      // work and the closing decision, without dispatching any part.
+      if (
+        !allowCorrection ||
+        correction ||
+        !goal ||
+        goal.changes ||
+        !activity.reads ||
+        !neededReads() ||
+        activity.calls >= max.calls ||
+        max.turns - activity.turns < minimum().turns
+      )
+        return finish('blocked', undefined, 'invalid');
+      correction = {reason: step.reason, turn: activity.turns + 1};
+      continue;
+    }
     if (step.kind === 'reconsider') {
       // The failed decision has already consumed a turn. Only a fresh
       // opening can follow, with room to act and make a final decision.
