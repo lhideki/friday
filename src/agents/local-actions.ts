@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {planReadSizes} from './read-sizing.ts';
 import {readLoop} from './read-loop.ts';
 import {readBoundsFor, readMenu, type LocalTool} from './read-menu.ts';
 import {openingConcerns, readConcerns} from '../tools/operations/contract.ts';
@@ -1286,6 +1287,12 @@ export function localActions(host: LocalActions): LocalProgram {
       // Public defaults have lower priority than the complete range list.
       const readDefaults =
         ranges?.defaultBytes && ranges.bytes + ranges.defaultBytes <= roomForRanges ? ranges.readDefaults : undefined;
+      // Keep the same directory and observation limits, even when a host
+      // offers count estimates. Do not spend space on an unusable read.
+      const readSizing =
+        ranges && readBounds && requireSources && (route || narrow)
+          ? planReadSizes(ranges.sizes, events, rows, roomForRanges - ranges.bytes - ranges.defaultBytes)
+          : undefined;
       const visible = explicit ? displayed.record(events, rows) : undefined;
       // Restrict only the advertised outcomes, never infer which optional step
       // is useful or treat an offered outcome as proof of completion.
@@ -1323,6 +1330,13 @@ export function localActions(host: LocalActions): LocalProgram {
           : '') +
         (readDefaults
           ? 'readDefaults は読取名、引数名、省略時の公開既定値の順です。依頼に適する場合は引数を省略できます。既定値や範囲内の値も取得先によっては使えません。失敗時は省略と同じ値の再送を避け、条件を確認して必要な範囲に絞ります。'
+          : '') +
+        (readSizing
+          ? 'readSizing は1件あたりの長さが不明なときの取得件数案です。probe は未使用の読取名、件数の引数名、初回の候補値です。narrow は続きがない途中切れの読取番号、件数の引数名、縮小候補値です。' +
+            (readSizing.expand
+              ? 'expand は完全な一覧の読取番号、件数の引数名、次の区間の拡張候補値です。件数、対象、時点、順序を確認し、同程度の長さで続く場合に限り範囲の重複や抜けを避けて使います。'
+              : '') +
+            '必要な範囲を覆えるよう残りの操作と判断を配分し、使う場合は引数に明記します。別の読取は新しい観測です。取得範囲と残りを照合し、先頭の結果だけで全件と判断しません。'
           : '') +
         (status.referenceTime
           ? 'status.referenceTime は依頼の相対日時を解釈する環境の基準時刻 (UTC) です。依頼の時差を照合し、各記録の時点や操作の証明と区別します。'
@@ -1398,6 +1412,7 @@ export function localActions(host: LocalActions): LocalProgram {
           tools: menu,
           readBounds,
           readDefaults,
+          readSizing,
           limits,
           canWrite,
           readOptions,
