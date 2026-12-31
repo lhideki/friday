@@ -1111,7 +1111,8 @@ export function localActions(host: LocalActions): LocalProgram {
       const kept = Array.from(new Set(keep.map(p => p.index))).filter(i =>
         keep.every(p => p.index !== i || present(rows, p))
       );
-      const automatic = narrow && explicit && guidePending && !keep.length && !review?.length;
+      const canRecover = narrow && explicit && guidePending && !keep.length;
+      const automatic = canRecover && !review?.length;
       keep = [];
       const readOptions = narrow && guidePending ? pendingHelp(status.pendingRequired, help, rows, budget) : undefined;
       const available = budget - (readOptions ? Buffer.byteLength(JSON.stringify({readOptions})) : 0);
@@ -1132,19 +1133,25 @@ export function localActions(host: LocalActions): LocalProgram {
               .some(
                 e => e.kind === 'read' && (!e.result.ok || (e.result.truncated && (!e.more || e.more.shortfall)))
               )));
-      const difficulties = automatic
+      // An automatic page supplies a review position before the selector
+      // has seen the rest of that batch. Keep its display intact, but count
+      // fresh failures on other reads. A manual review adds no new rows.
+      const difficulties = canRecover
         ? rows
             .slice(seen)
             .filter(
               row =>
                 row.kind === 'read' &&
+                !review?.some(point => point.index === row.index) &&
                 row.argumentsJson !== undefined &&
                 (row.failure || (row.truncated && (!row.more || row.more.shortfall)))
             )
         : [];
       const options =
         described && !status.pendingRequired.length
-          ? described.alternatives((difficulties.length ? difficulties : (empty?.fresh ?? [])).map(row => row.name))
+          ? described.alternatives(
+              (automatic && difficulties.length ? difficulties : (empty?.fresh ?? [])).map(row => row.name)
+            )
           : undefined;
       // Spend the one step up front only on the first assessed opening.
       // The capability comes from the host. The request, tool replies
