@@ -29,7 +29,13 @@ interface Session {
   started: boolean;
   halt?: Error;
   receipt?: OperationReceipt;
-  reader?: {role: string; model: string; instance: string; readings: ReturnType<typeof collectReadings>};
+  reader?: {
+    role: string;
+    model: string;
+    instance: string;
+    referenceTime?: string;
+    readings: ReturnType<typeof collectReadings>;
+  };
 }
 
 const attached = new WeakMap<Run, Session>();
@@ -199,7 +205,7 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
       signal.throwIfAborted();
       try {
         const host = session.grant.open({role, model: call.model, effort: call.effort});
-        const {receipt, events} = await runOperations(host, signal);
+        const {receipt, events, referenceTime} = await runOperations(host, signal);
         signal.throwIfAborted();
         session.receipt = Object.freeze(receipt);
         s.localOperations.receipt = session.receipt;
@@ -218,6 +224,7 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
             role,
             model: call.model,
             instance: task.instance,
+            referenceTime,
             readings: collectReadings(events)
           };
       } catch {
@@ -243,8 +250,19 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
     primaryRole(task) === reader.role &&
     call.model === reader.model &&
     task.instance === reader.instance
-  )
-    packet = readingNotice(reader.readings, session.grant.mission, Math.min(12288, room - Buffer.byteLength(message)));
+  ) {
+    // Only the same authorized author may receive the fixed reference
+    // alongside the readings. Charge it to the same byte allowance.
+    const context =
+      reader.referenceTime && reader.readings.pages.length
+        ? '\n依頼の相対日時を解釈する基準時刻 (UTC) は ' +
+          reader.referenceTime +
+          ' です。各記録や操作の時点は別に確認してください。'
+        : '';
+    const remaining = Math.min(12288, room - Buffer.byteLength(message)) - Buffer.byteLength(context);
+    const source = remaining > 0 ? readingNotice(reader.readings, session.grant.mission, remaining) : '';
+    if (source) packet = context + source;
+  }
   // A selected source is mandatory, even on a smaller repair call. Do
   // not send a generic draft request when its grounding cannot be given.
   if (task.id === 'T2' && session.receipt?.selectedReads && !packet) {
