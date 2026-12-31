@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {localActions} from '../../src/agents/local-actions.ts';
 import {Runtime} from '../../src/runtime/runtime.ts';
 import type {LocalGrant} from '../../src/runtime/local-operations.ts';
 import {missionInput} from '../../src/server/input.ts';
@@ -160,5 +161,104 @@ test('調査の停止と競合する中止や未精算の通信を隠しませ�
   assert.deepEqual(s.inflight, ['T3']);
   assert.equal(s.observation?.stop, 'unsettled');
   assert.equal(s.reserved, peer.cap);
+  assert.equal(drafts.length, 0);
+});
+
+async function invalidOpening(strategy: 'single' | 'hierarchical', stop: boolean, again = false, unsettled = false) {
+  const {provider, chats} = await fakeProvider(undefined, replies, undefined, (_url, init) => {
+    if (unsettled && generationRequest(init).task === 'T3') throw Error('UNSETTLED_PRIVATE');
+    return undefined;
+  });
+  const runtime = new Runtime({dir: ':memory:', provider, recover: false});
+  let attempts = 0,
+    calls = 0;
+  const grant: LocalGrant = {
+    mission,
+    discloseReads: true,
+    ...(stop ? {onUnavailable: 'stop' as const} : {}),
+    open: () =>
+      localActions({
+        mission,
+        opening: 'routed',
+        selectReadings: 'required',
+        tools: [{name: 'inspect', kind: 'read', signature: 'id:int'}],
+        limits: {calls: 3, turns: 4, changes: 0},
+        async select() {
+          attempts++;
+          if (again && attempts === 1) return '{';
+          return JSON.stringify({
+            plan: {reads: 1, changes: 0, fixedLookups: ['UNREGISTERED_PRIVATE'], changeTools: []},
+            actions: [],
+            outcome: 'blocked_tool'
+          });
+        },
+        async invoke() {
+          calls++;
+          throw Error('NEVER_CALL_PRIVATE');
+        }
+      })
+  };
+  try {
+    const id = runtime.startLocal(
+      {
+        mission,
+        strategy,
+        agentTools: true,
+        languageRoles: true,
+        allowJoins: strategy !== 'single',
+        budget: 1500000,
+        seconds: 210
+      },
+      grant
+    );
+    if (stop) delete grant.onUnavailable;
+    else grant.onUnavailable = 'stop';
+    const s = await runtime.wait(id);
+    const snap = runtime.read(id);
+    assert.doesNotMatch(JSON.stringify(snap), /PRIVATE/);
+    assert.equal(calls, 0);
+    assert.equal(attempts, again ? 2 : 1);
+    assert.equal(s.status, 'failed');
+    assert.equal(s.localOperations?.receipt?.decision, 'invalid');
+    assert.equal(s.localOperations.receipt.calls, 0);
+    assert.equal(s.localOperations.receipt.turns, attempts);
+    assert.equal(s.localOperations.receipt.openingFailure, again ? 'syntax' : undefined);
+    assert.equal(
+      s.cost,
+      snap.events.reduce((sum, e) => sum + (e.type === 'usage' ? (e.cost ?? 0) : 0), 0)
+    );
+    return {s, events: snap.events, drafts: chats.filter(x => x.task === 'T2' || x.task === 'T4')};
+  } finally {
+    runtime.close();
+  }
+}
+for (const strategy of ['single', 'hierarchical'] as const) {
+  test(strategy + ' で初回の必須名を検証できず一度も操作していないときは、停止設定に従い原稿を作りません', async () => {
+    const stop = await invalidOpening(strategy, true);
+    const normal = await invalidOpening(strategy, false);
+    assert.equal(stop.s.observation?.stop, 'operations');
+    assert.equal(stop.drafts.length, 0);
+    assert.equal(stop.s.reports.length, 1);
+    assert.match(stop.s.reports[0].name, /形式/);
+    assert.deepEqual([stop.s.reserved, stop.s.unsent, stop.s.inflight], [0, {}, []]);
+    assert.deepEqual(stop.s.localOperations?.receipt, normal.s.localOperations?.receipt);
+    assert.ok(normal.drafts.length > 0);
+    assert.ok(stop.s.cost < normal.s.cost && stop.s.cost > 0);
+  });
+}
+test('構文不備の再判断でも初回の計画が成立しなければ両方の判断を記録して停止します', async () => {
+  const {s, drafts} = await invalidOpening('single', true, true);
+  assert.equal(s.observation?.stop, 'operations');
+  assert.equal(drafts.length, 0);
+  assert.equal(s.reserved, 0);
+});
+test('初回の形式不備と並行する未精算の通信は失敗報告のために解放しません', async () => {
+  const {s, drafts, events} = await invalidOpening('hierarchical', true, false, true);
+  assert.equal(s.observation?.stop, 'unsettled');
+  const peer = events.findLast(e => e.type === 'model_call' && e.task === 'T3');
+  assert.ok(peer?.cap);
+  assert.equal(s.reserved, peer.cap);
+  assert.deepEqual(s.inflight, ['T3']);
+  assert.deepEqual(s.unsent, {});
   assert.equal(drafts.length, 0);
 });

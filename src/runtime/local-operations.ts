@@ -269,9 +269,21 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
         signal.throwIfAborted();
         session.receipt = Object.freeze(receipt);
         s.localOperations.receipt = session.receipt;
+        // An unaccepted first decision (including its one fresh attempt)
+        // cannot ground a draft. Do not infer a missing tool, or suppress
+        // a report about a committed plan, a lost reply or a prior effect.
+        const invalidOpening =
+          receipt.decision === 'invalid' &&
+          receipt.turns === (receipt.openingFailure ? 2 : 1) &&
+          !receipt.requiredReads &&
+          !receipt.requiredChanges &&
+          !receipt.prepared &&
+          !receipt.calls &&
+          !events.length;
         if (
           session.grant.onUnavailable === 'stop' &&
-          (receipt.outcome === 'infeasible' || (receipt.outcome === 'blocked' && receipt.decision === 'declined')) &&
+          (receipt.outcome === 'infeasible' ||
+            (receipt.outcome === 'blocked' && (receipt.decision === 'declined' || invalidOpening))) &&
           !receipt.failures &&
           !receipt.changes &&
           !receipt.already &&
