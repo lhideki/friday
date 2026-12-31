@@ -1330,7 +1330,7 @@ export function localActions(host: LocalActions): LocalProgram {
             // A complete, previously presented observation may need a
             // new selection. Never repair, cache or send the proposed calls.
             if (
-              reconsiderRead === 'once' &&
+              (reconsiderRead === 'once' || reconsiderRead === 'followup') &&
               !choice.extension.length &&
               choice.actions.length &&
               choice.actions.every(a => kinds.get(a.name) === 'read' && normalize(a)) &&

@@ -137,7 +137,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   let revisions = 0;
   let openingFailure: OperationReceipt['openingFailure'];
   let openingConcern: OperationReceipt['openingConcern'];
-  const allowCorrection = host.reconsiderRead === 'once';
+  const allowFollowup = host.reconsiderRead === 'followup';
+  const allowCorrection = host.reconsiderRead === 'once' || allowFollowup;
   let correction: {reason: NonNullable<OperationReceipt['readCorrection']>; turn: number} | undefined;
   let review: ReadingPosition[] | undefined;
   const reviewed = new Set<string>();
@@ -645,9 +646,11 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
         !goal ||
         goal.changes ||
         !activity.reads ||
-        !neededReads() ||
+        (!neededReads() && (!allowFollowup || missing().length > 0)) ||
         activity.calls >= max.calls ||
-        max.turns - activity.turns < minimum().turns
+        // Even after reaching the minimum, leave room to actually
+        // perform a replacement read and to make the closing choice.
+        max.turns - activity.turns < Math.max(2, minimum().turns)
       )
         return finish('blocked', undefined, 'invalid');
       correction = {reason: step.reason, turn: activity.turns + 1};
