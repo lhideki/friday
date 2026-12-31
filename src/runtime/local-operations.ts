@@ -11,6 +11,7 @@ export interface LocalAssignment {
   model: string;
   effort?: string | null;
   readRecoveryEffort?: string;
+  prioritizeRead?: 'opening';
 }
 
 // Explicit capability from the local process, never a MissionInput field.
@@ -22,7 +23,7 @@ export interface LocalGrant {
   // Only opt in for information approved for the assigned author.
   discloseReads?: boolean;
   // Optional guidance to the host, never a new reservation or permission.
-  readRecovery?: 'step';
+  readRecovery?: 'step' | 'plan-first';
   // Opt in to a local failure report before drafting when there is no
   // completed read or possible effect. This is not a retry policy.
   onUnavailable?: 'stop';
@@ -234,14 +235,16 @@ export async function prepareLocal(runtime: Runtime, s: Run, task: Task, call: R
       signal.throwIfAborted();
       try {
         const step =
-          session.grant.discloseReads === true && session.grant.readRecovery === 'step'
+          session.grant.discloseReads === true &&
+          (session.grant.readRecovery === 'step' || session.grant.readRecovery === 'plan-first')
             ? readRecoveryEffort(task, s.plan.catalog, call)
             : undefined;
         const host = session.grant.open({
           role,
           model: call.model,
           effort: call.effort,
-          ...(step ? {readRecoveryEffort: step} : {})
+          ...(step ? {readRecoveryEffort: step} : {}),
+          ...(step && session.grant.readRecovery === 'plan-first' ? {prioritizeRead: 'opening'} : {})
         });
         const {receipt, events, referenceTime} = await runOperations(host, signal);
         signal.throwIfAborted();

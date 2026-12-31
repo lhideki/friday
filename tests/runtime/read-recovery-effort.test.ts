@@ -15,35 +15,44 @@ const replies = {
   T3: {points: ['原文を確認します。']},
   T4: {title, summary, sections}
 };
-async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean, discloseReads = true) {
+async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean | 'plan-first', discloseReads = true) {
   const {provider, chats} = await fakeProvider(undefined, replies);
   const runtime = new Runtime({dir: ':memory:', provider});
   const efforts: (string | undefined)[] = [];
   const attempts: number[] = [];
   const sizes: number[] = [];
   let suggested: string | undefined;
+  let priority: string | undefined;
+  const compare = enabled === 'plan-first';
+  const plan = {reads: 1, changes: 0, required: ['amount']};
+  const amount = {
+    kind: 'read' as const,
+    name: 'amount',
+    signature: 'key, detail?',
+    readHelp: 'key は番号です。detail で項目を絞ります。'
+  };
+  const pair = [
+    {...amount, readGroup: 'items', readPurpose: '備品の数量', readInputs: 'key は備品番号です。'},
+    {...amount, name: 'capacity', readGroup: 'items', readPurpose: '棚の容量', readInputs: 'key は棚番号です。'}
+  ];
   const grant: LocalGrant = {
     mission,
     discloseReads,
-    readRecovery: enabled ? 'step' : undefined,
+    readRecovery: enabled === 'plan-first' ? 'plan-first' : enabled ? 'step' : undefined,
     onIncompleteRead: 'stop',
     open(assignment) {
       suggested = assignment.readRecoveryEffort;
+      priority = assignment.prioritizeRead;
       return localActions({
         mission,
-        plan: {reads: 1, changes: 0, required: ['amount']},
+        opening: compare ? 'assessed' : undefined,
+        plan: compare ? undefined : plan,
         limits: {calls: 3, turns: 4, changes: 0},
         selectReadings: 'required',
         guideReads: 'pending',
         readRecoveryEffort: suggested,
-        tools: [
-          {
-            kind: 'read',
-            name: 'amount',
-            signature: 'key, detail?',
-            readHelp: 'key は番号です。detail で項目を絞ります。'
-          }
-        ],
+        prioritizeRead: assignment.prioritizeRead,
+        tools: compare ? pair : [amount],
         async select(question) {
           sizes.push(Buffer.byteLength(question.prompt));
           efforts.push(question.effort);
@@ -52,7 +61,7 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean, d
           if (i === 4) return JSON.stringify({...data, outcome: 'ready', sources: [3]});
           const args = i === 1 ? {key: '34'} : i === 2 ? {key: 34} : {key: 34, detail: '数量'};
           return JSON.stringify({
-            ...data,
+            ...(compare && i === 1 ? {plan} : data),
             outcome: 'next',
             actions: [{name: 'amount', argumentsJson: JSON.stringify(args)}]
           });
@@ -89,7 +98,7 @@ async function exercise(strategy: 'single' | 'hierarchical', enabled: boolean, d
       assert.equal(state.status, 'failed');
       assert.equal(outcome?.handoffFailed, true);
     }
-    return {suggested, efforts, sizes, receipt: outcome};
+    return {suggested, priority, efforts, sizes, receipt: outcome};
   } finally {
     runtime.close();
   }
@@ -102,9 +111,20 @@ for (const strategy of ['single', 'hierarchical'] as const) {
     assert.equal(regular.suggested, undefined);
     assert.deepEqual(regular.efforts, Array(4).fill(undefined));
     assert.equal(recovery.suggested, 'medium');
+    assert.equal(recovery.priority, undefined);
     assert.deepEqual(recovery.efforts, [undefined, 'medium', undefined, undefined]);
     assert.deepEqual(regular.sizes, recovery.sizes);
     assert.deepEqual(regular.receipt, recovery.receipt);
+  });
+  test(strategy + ' で初回優先の提案を受け取るにはホストの指定と開示許可を必要とします', async () => {
+    const allowed = await exercise(strategy, 'plan-first');
+    const hidden = await exercise(strategy, 'plan-first', false);
+    assert.equal(allowed.priority, 'opening');
+    assert.equal(allowed.suggested, 'medium');
+    assert.deepEqual(allowed.efforts, ['medium', undefined, undefined, undefined]);
+    assert.deepEqual(hidden.efforts, Array(4).fill(undefined));
+    assert.equal(hidden.priority, undefined);
+    assert.equal(hidden.suggested, undefined);
   });
 }
 test('原稿担当への読取開示が許可されていなければ復旧時の推論量を提案しません', async () => {

@@ -106,6 +106,8 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   guideReads?: 'pending';
   // Pass through only the recommendation supplied with this assignment.
   readRecoveryEffort?: string;
+  // Use this same step earlier only for a visible ambiguity between reads.
+  prioritizeRead?: 'opening';
   select: (
     question: ActionQuestion,
     signal: AbortSignal
@@ -893,6 +895,7 @@ export function localActions(host: LocalActions): LocalProgram {
   const requireSources = host.selectReadings === 'required';
   const guidePending = host.guideReads === 'pending';
   const reconsiderRead = host.reconsiderRead;
+  const compareInputs = host.prioritizeRead === 'opening' && guidePending && requireSources;
   const suggested = host.readRecoveryEffort;
   let recoveryEffort = suggested === 'low' || suggested === 'medium' ? suggested : undefined;
   const displayed = visibility();
@@ -1030,9 +1033,15 @@ export function localActions(host: LocalActions): LocalProgram {
         described && !status.pendingRequired.length
           ? described.alternatives(difficulties.map(row => row.name))
           : undefined;
-      // Don't trigger on an older observation, an ordinary next page, a
-      // completed minimum or a request to redisplay a previous passage.
-      const boost = recoveryEffort && status.pendingReads && difficulties.length ? {effort: recoveryEffort} : {};
+      // Spend the one step up front only on the first assessed opening.
+      // The capability comes from the host. The request, tool replies
+      // and a retry cannot enable it or trigger a second increase.
+      const compare =
+        compareInputs && assess && status.turns === 1 && turns > 1 && status.remaining > 0 && described?.ambiguous;
+      // During recovery only a fresh eligible failure counts. Old
+      // observations and ordinary continuations do not trigger a step.
+      const retry = status.pendingReads && difficulties.length;
+      const boost = recoveryEffort && (compare || retry) ? {effort: recoveryEffort} : {};
       if (boost.effort) recoveryEffort = undefined;
       const inputs = compact && described?.opening;
       const purposes = inputs || options || (discover && (readOnly ? described?.reads : described?.all));
