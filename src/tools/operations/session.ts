@@ -61,7 +61,7 @@ const choice = z.union([
   z.strictObject({kind: z.literal('reconsider'), reason: z.enum(['syntax', 'length'])}),
   z.strictObject({
     kind: z.literal('reconsiderRead'),
-    reason: z.enum(['focus', 'sources']),
+    reason: z.enum(['focus', 'sources', 'proposal']),
     extend: extension.optional()
   }),
   z.strictObject({kind: z.literal('plan'), plan}),
@@ -146,7 +146,8 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
   const assessReads = host.assessReads === 'reasons';
   let readConcern: OperationReceipt['readConcern'];
   const reconsiderRead = host.reconsiderRead;
-  const keepRequired = reconsiderRead === 'keep-required';
+  const allowDiscard = reconsiderRead === 'settled-read';
+  const keepRequired = reconsiderRead === 'keep-required' || allowDiscard;
   const allowClosing = reconsiderRead === 'through-final' || keepRequired;
   const allowFollowup = reconsiderRead === 'followup' || allowClosing;
   const allowCorrection = reconsiderRead === 'once' || allowFollowup;
@@ -686,6 +687,7 @@ export async function runOperations(host: LocalProgram, signal: AbortSignal): Pr
       const left = max.turns - activity.turns;
       if (!allowCorrection || correction || !goal || goal.changes || !activity.reads)
         return finish('blocked', undefined, 'invalid');
+      if (step.reason === 'proposal' && (!allowDiscard || step.extend)) return finish('blocked', undefined, 'invalid');
       if (step.extend) {
         if (!keepRequired || !extendGoal(step.extend)) return finish('blocked', undefined, 'invalid');
         // No credit for the discarded batch. The repair and the final
