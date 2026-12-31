@@ -71,6 +71,8 @@ task demo:local -- --strategy=single --mode=perform --initial=on
 
 ホストから使い捨てのローカル環境を接続する場合は、[操作の選択](src/agents/local-actions.ts) と [ホストの契約](src/tools/operations/contract.ts) を参照してください。
 
+- ホストは `localActions` で `selectReadings: 'required'`、`offerRead: 'feasible'`、`readInterface: 'functions'` を組み合わせ、読取専用の計画が確定して次の操作を選べるときだけ、`select` の質問から `readFunctions` を受け取れます。個別の読取を関数として示す場合は、元の読取一覧と整数範囲を `readFunctions.tools` で置き換えます。説明機能、公開既定値、件数案、根拠と残り枠は維持します。必須項目は `id:text`、任意項目は `count?:integer` のように指定します。文字列、数値、整数、真偽値の平坦な入力に限り、任意項目の `null` は引数の省略を表します。未対応の署名や18,000バイトを超える一覧では、元の表示を使います。
+- ホストは課金と応答の完結を確認し、同じ判断で提案された独立の読取1〜3件を順番に `{name, arguments}` (関数名と引数の元の JSON 文字列) としてまとめ、`readFunctions.encode` に渡します。生成した文字列を `select` から返すと、既存の実行器が各操作を照合します。不正な提案が1件でもあれば `undefined` を返し、部分実行も再送もしません。機能を直接実行せず、最後の回答判断、出典の確認、操作数・予算の制限を維持してください。
 - ホストが読取の `readPurpose` に短い用途を指定すると、`opening: 'compact'` で似た名前や同じ引数の機能を選び分けられます。`guideReads: 'pending'` では、読取専用計画の初手や、新たな失敗や続きが取れない部分取得の直後にも、追加の読取と判断が可能なら示します。1件512バイト以下の1行を使い、追加分が4,096バイトまたは確認経路を含む一覧の空き枠を超えたら用途をすべて省きます。原文の根拠や権限には使えません。
 - 初回の計画に必要な必須引数の意味は、ホストが読取の `readInputs` に1行512バイト以内で指定できます。`opening: 'compact'` の用途を表示できる機能だけに加えます。説明が一覧と用途の残り枠を超えたら、全機能の引数説明を省きます。読取後の `readHelp` は初回には流用しません。
 - 読取の整数引数に制約がある場合は、[機能一覧](src/agents/read-menu.ts) の `readIntegerRanges` に公開できる範囲を指定できます。たとえば `signature` が `id, width?:integer` なら `[{argument: 'width', minimum: 2, maximum: 7}]` で両端を含む範囲を伝えます。カンマ区切りの `int` と `integer` が対象です。指定が不正な読取の範囲は表示しません。機能の説明や確認経路と合わせて18,000バイトを超える場合は、すべての範囲を省きます。実行時の引数と権限は引き続きホストで検査してください。

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {planReadSizes} from './read-sizing.ts';
 import {readLoop} from './read-loop.ts';
+import {readFunctions, type ReadFunctions} from './read-functions.ts';
 import {readBoundsFor, readMenu, type LocalTool} from './read-menu.ts';
 import {openingConcerns, readConcerns} from '../tools/operations/contract.ts';
 import {normalize} from '../tools/operations/checks.ts';
@@ -110,6 +111,9 @@ function format(schema: z.ZodObject): ResponseFormat {
 // host may resolve one to the precise readback and predicate it authorizes.
 export type ProposedInspection = z.infer<typeof inspection>;
 export interface ActionQuestion {
+  // Optional replacement for the read menu on this decision only.
+  // Use encode on a complete set of returned read calls before selecting.
+  readFunctions?: ReadFunctions;
   prompt: string;
   format: ResponseFormat;
   // Recommendation for this choice only, covered by the host's existing budget.
@@ -134,6 +138,9 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // One continuing read-only dialogue over the same authorized session.
   // Requires explicit sources. No change to planning or writing.
   readLoop?: 'continuous';
+  // For a strictly typed read-only menu, null means omit an optional input.
+  // Hosts still authorize every request. No change to the opening or closing.
+  readInterface?: 'functions';
   // Offer documentation for outstanding mandatory reads before dispatch.
   // With explicit sources, use spare space for previews and for a
   // previously seen passage that supplied a new read argument.
@@ -1450,10 +1457,15 @@ export function localActions(host: LocalActions): LocalProgram {
         if (readOnly) return canPage ? researchPages : research;
         return canPage ? paged : later;
       }
+      const functions =
+        host.readInterface === 'functions' && explicit && narrow && offer?.includes('next')
+          ? readFunctions(menu, readBounds, readDefaults, readSizing)
+          : undefined;
       const text = await host.select(
         {
           prompt,
           format: format(decisionSchema()),
+          ...(functions ? {readFunctions: functions} : {}),
           ...boost,
           ...(weigh ? {comparingReadings: true} : {})
         },
