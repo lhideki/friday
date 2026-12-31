@@ -49,28 +49,30 @@ interface Session {
 const attached = new WeakMap<Run, Session>();
 const used = new WeakSet<LocalGrant>();
 
-export function bindLocal(s: Run, grant: LocalGrant) {
-  const {config, delivery, tasks, catalog} = s.plan;
+// Inspect the same conditions before an estimate and again on the actual run.
+// This check never opens a session or consumes the host's single-use grant.
+export function localConflict(plan: Run['plan'], grant: LocalGrant) {
+  const {config, delivery, tasks, catalog} = plan;
+  if (used.has(grant) || !grant?.mission || config.mission !== grant.mission || typeof grant.open !== 'function')
+    return 'grant' as const;
+  if (plan.local || plan.researchOnly || plan.attachments?.length || plan.searches || tasks.some(t => t.webSearch))
+    return 'inputs' as const;
   const author = tasks.find(t => t.id === 'T2');
   if (
-    used.has(grant) ||
-    attached.has(s) ||
-    s.status !== 'running' ||
-    !grant.mission ||
-    config.mission !== grant.mission ||
-    typeof grant.open !== 'function' ||
-    s.plan.local ||
-    s.plan.researchOnly ||
-    s.plan.attachments?.length ||
-    s.plan.searches ||
-    tasks.some(t => t.webSearch) ||
     delivery.format !== 'text' ||
     delivery.convert ||
     !author ||
-    !['general', 'document'].includes(author.workflow ?? '') ||
-    !['Generalist', 'Worker'].includes(primaryRole(author)) ||
-    (catalog.live && (!config.agentTools || !author.agentTools))
+    !['general', 'document'].includes(author.workflow ?? '')
   )
+    return 'workflow' as const;
+  if (!['Generalist', 'Worker'].includes(primaryRole(author))) return 'author' as const;
+  if (catalog.live && (!config.agentTools || !author.agentTools)) return 'tools' as const;
+  if (plan.issues.length) return 'plan' as const;
+  return undefined;
+}
+
+export function bindLocal(s: Run, grant: LocalGrant) {
+  if (attached.has(s) || s.status !== 'running' || localConflict(s.plan, grant))
     throw Error('この依頼と実行条件ではローカル操作を開始できません。');
   used.add(grant);
   attached.set(s, {
