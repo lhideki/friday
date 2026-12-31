@@ -51,6 +51,14 @@ const assessed = z.strictObject({
   outcome: z.enum(['next', 'plan', 'blocked', ...openingConcerns]),
   actions: opening.shape.actions
 });
+// Name commitments by kind before discovering data. The first candidate
+// does not become a mandatory route just by appearing in actions.
+const routed = assessed.extend({
+  plan: declared.omit({required: true}).extend({
+    fixedLookups: z.array(name).max(16).describe('代替できない必須の読取・説明名だけ。該当するものがなければ空配列。'),
+    changeTools: z.array(name).max(6).describe('すべての必須変更の操作名。変更なしなら空配列。')
+  })
+});
 const later = reply.extend({
   outcome: z.enum(['next', 'ready', 'blocked', 'review']),
   extension: z.array(declared.pick({reads: true, required: true})).max(1),
@@ -95,7 +103,7 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   // error or explicit output cutoff, before dispatch. Reserve and settle
   // each selection independently. Return undefined on refusal, missing
   // response or exhausted allowance. Throw on uncertain settlement.
-  opening?: 'compact' | 'assessed';
+  opening?: 'compact' | 'assessed' | 'routed';
   // Opt in only when the assigned author may receive complete read results.
   selectReadings?: 'required';
   // Offer documentation for outstanding mandatory reads before dispatch.
@@ -125,10 +133,15 @@ export interface LocalActions extends Omit<LocalProgram, 'tools' | 'choose' | 'w
   };
 }
 
-const openingGuide = (assess: boolean) =>
+const openingGuide = (assess: boolean, route: boolean) =>
   '許可された一時環境で依頼の成立に必要な最小計画と最初の情報取得だけを簡潔に選びます。' +
   '依頼者への回答作成と配信は後続工程です。通常の回答をアプリの変更に数えません。外部への送信など依頼された操作は別に検査します。' +
-  'plan の reads は変更前に必須の情報取得数 (説明・状態検査を除く)、changes は必須の変更数、required は必須の操作名 (全変更種を含め重複なし) です。' +
+  'plan の reads は変更前に必須の情報取得数 (説明・状態検査を除く)、changes は必須の変更数' +
+  (route
+    ? 'です。fixedLookups は依頼で指定された手段など代替できない読取と説明だけです。探索候補や別の手段でも確認できる読取は actions で選び、固定しません。' +
+      '取得すべき情報は手段が複数でも reads に数えます。changeTools に必要な全変更種を挙げます。両リストは重複なし、該当なしは空です。' +
+      '対象や範囲が限定されていれば、確認済みの引数で必要な記録を直接取得できる読取を優先します。'
+    : '、required は必須の操作名 (全変更種を含め重複なし) です。') +
   '読取数と必須名は後で減らせません。代替候補や予備の読取を重ねて数えず、必要性が確定したものを挙げます。' +
   '調査だけなら変更は禁止です。変更は canWrite が有効で、readbacks があればその候補内で、同じ対象を独立に検査できる場合に限ります。' +
   'capacity の protectedCalls は変更と検査の予約数、maxInformation は説明を含む情報取得の上限 (null は枠不足)、extraChecks は事前照合でさらに使う最大数です。枠に合わせて要件を削りません。' +
@@ -887,7 +900,22 @@ function parse(
   };
 }
 
-function initial(raw: unknown, tools: Map<string, ToolKind>, assess: boolean): Choice | undefined {
+function initial(raw: unknown, tools: Map<string, ToolKind>, assess: boolean, route: boolean): Choice | undefined {
+  if (route) {
+    const selected = routed.safeParse(raw);
+    if (!selected.success) return;
+    const {reads, changes, fixedLookups, changeTools} = selected.data.plan;
+    if (
+      ((selected.data.outcome === 'next' || selected.data.outcome === 'plan') &&
+        changes > 0 !== changeTools.length > 0) ||
+      changeTools.some(id => tools.get(id) !== 'change') ||
+      fixedLookups.some(id => tools.get(id) !== 'read' && tools.get(id) !== 'describe')
+    )
+      return;
+    // Preserve the entire commitment. Existing plan checks (including the
+    // combined bound and duplicates) and later extensions still apply.
+    raw = {...selected.data, plan: {reads, changes, required: [...fixedLookups, ...changeTools]}};
+  }
   const parsed = (assess ? assessed : opening).safeParse(raw);
   if (!parsed.success) return;
   const {outcome, actions, plan} = parsed.data;
@@ -914,6 +942,7 @@ function groupChecks(routes: Writer['readbacks']) {
 
 export function localActions(host: LocalActions): LocalProgram {
   const {mission, writer, opening: mode} = host;
+  const routedOpening = mode === 'routed' && !host.plan;
   const requireSources = host.selectReadings === 'required';
   const guidePending = host.guideReads === 'pending';
   const reconsiderRead = host.reconsiderRead;
@@ -973,7 +1002,8 @@ export function localActions(host: LocalActions): LocalProgram {
     },
     async choose({events, goal, review, ...status}: OperationContext, signal) {
       pending = undefined;
-      const assess = mode === 'assessed' && !fixed;
+      const route = routedOpening && !fixed;
+      const assess = route || (mode === 'assessed' && !fixed);
       const compact = assess || (mode === 'compact' && !fixed);
       const canPage = events.some(e => e.more);
       // A staged proposal shares the existing observation allowance. It
@@ -1089,7 +1119,7 @@ export function localActions(host: LocalActions): LocalProgram {
         (!fixed || status.pendingChanges > 0) &&
         (!routes || routes.some(r => r.reads.length > 0));
       const prompt =
-        (compact ? openingGuide(assess) : final ? closingGuide : readOnly ? researchGuide : guide) +
+        (compact ? openingGuide(assess, route) : final ? closingGuide : readOnly ? researchGuide : guide) +
         (assess ? assessmentGuide : '') +
         (status.referenceTime
           ? 'status.referenceTime は依頼の相対日時を解釈する環境の基準時刻 (UTC) です。依頼の時差を照合し、各記録の時点や操作の証明と区別します。'
@@ -1188,7 +1218,11 @@ export function localActions(host: LocalActions): LocalProgram {
               ? paged
               : later;
       const text = await host.select(
-        {prompt, format: format(assess ? assessed : compact ? opening : !fixed ? first : followup), ...boost},
+        {
+          prompt,
+          format: format(route ? routed : assess ? assessed : compact ? opening : !fixed ? first : followup),
+          ...boost
+        },
         signal
       );
       signal.throwIfAborted();
@@ -1205,7 +1239,7 @@ export function localActions(host: LocalActions): LocalProgram {
         return fresh ? {kind: 'reconsider', reason: 'syntax'} : invalid;
       }
       if (compact) {
-        const step = initial(raw, kinds, assess);
+        const step = initial(raw, kinds, assess, route);
         if (step?.kind === 'next' || step?.kind === 'plan') fixed = step.plan;
         return step ?? invalid;
       }
@@ -1252,6 +1286,13 @@ export function localActions(host: LocalActions): LocalProgram {
       }
       const parsed = parse(raw, !!fixed, canPage, kinds, readOnly, status.pageGroups);
       if (!parsed) return {kind: 'blocked', decision: 'invalid'};
+      // Keep the change list closed even on hosts without readback routes.
+      if (
+        routedOpening &&
+        parsed.choice.kind === 'next' &&
+        parsed.choice.actions.some(a => kinds.get(a.name) === 'change' && !goal?.required.includes(a.name))
+      )
+        return invalid;
       if (parsed.choice.kind === 'next' && parsed.choice.plan) fixed = parsed.choice.plan;
       // Only a single explicit review may supply the next comparison.
       // Save coordinates, never the query or a generated quotation.
