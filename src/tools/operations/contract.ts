@@ -46,7 +46,7 @@ type OpeningFailure = 'syntax' | 'length';
 type ReadCorrection = 'focus' | 'sources';
 export type Choice =
   | {kind: 'reconsider'; reason: OpeningFailure}
-  | {kind: 'reconsiderRead'; reason: ReadCorrection}
+  | {kind: 'reconsiderRead'; reason: ReadCorrection; extend?: PlanExtension}
   | {kind: 'plan'; plan: OperationPlan}
   | {
       kind: 'blocked';
@@ -169,6 +169,8 @@ export interface OperationContext extends Activity {
   goal?: OperationPlan;
   openingFailure?: OpeningFailure;
   readCorrection?: ReadCorrection;
+  // Re-evaluate the action, not the already incorporated prerequisites.
+  extensionKept?: true;
   review?: ReadingPosition[];
   // Optional continuations of the latest batch after mandatory work.
   pageGroups?: {indices: number[]; pages: number}[];
@@ -233,7 +235,10 @@ export interface LocalProgram {
   // after the required work. Never reclaim the spent decision.
   // 'through-final' also permits a source-only closing choice if a
   // followup was discarded with exactly one decision still available.
-  reconsiderRead?: 'once' | 'followup' | 'through-final';
+  // 'keep-required' also permits a correction with new prerequisites
+  // on a read-only plan. Commit those requirements first. Only the
+  // proposed operation and the rejected source selection are discarded.
+  reconsiderRead?: 'once' | 'followup' | 'through-final' | 'keep-required';
   // Let the selector classify a refusal after an actual read attempt.
   assessReads?: 'reasons';
   choose: (context: OperationContext, signal: AbortSignal) => Promise<Choice>;
