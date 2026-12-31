@@ -165,3 +165,25 @@ test('別の組が提示されていても、引数を表示できない観測�
   assert.deepEqual(shown.status.pageGroups, [{indices: [3, 4], pages: 3}]);
   assert.deepEqual([r.outcome, r.decision, requests.length], ['blocked', 'invalid', 0]);
 });
+
+test('続きの案内は選べる組に合わせて伝え、最後の判断には付けません', async () => {
+  for (const grouped of [true, false]) {
+    const {host, play} = fixture([initial, again, grouped ? choose(4, 2) : choose(2), stop]);
+    if (!grouped) host.autoPage = 'batch';
+    const select = host.select;
+    const instructions: string[] = [];
+    host.select = async (input, signal) => {
+      instructions.push(input.prompt.split('\n').slice(0, -1).join('\n'));
+      return select(input, signal);
+    };
+    await play();
+    assert.equal(instructions.length, 4);
+    const page = instructions[2];
+    assert.doesNotMatch(instructions.join('\n'), /undefined/);
+    assert.match(page, /more\.from/);
+    assert.match(page, /more\.shortfall/);
+    assert.equal(page.includes('status.pageGroups'), grouped);
+    assert.equal(page.includes('focus は1件だけ'), !grouped);
+    assert.doesNotMatch(instructions[3], /more\.from|status\.pageGroups/);
+  }
+});

@@ -184,15 +184,16 @@ const sharedGuide =
   '必要な情報取得後、実行順に1判断1件ずつ変更と検査を提案します。prepared は提案済みで未実行、pendingChanges は未提案の残数です。' +
   '実行ごとに新しい前後検査を行い、最後に1操作で全対象を再照合します。';
 
-function pageGuide(grouped: boolean) {
-  return;
-  '取得時に切れた読取に more がある場合だけ、同じ時点の続きが残っています。必要なら outcome を more とし、' +
+function pageGuide(grouped: boolean): string {
+  return (
+    '取得時に切れた読取に more がある場合だけ、同じ時点の続きが残っています。必要なら outcome を more とし、' +
     'focus にその index と more.from、空の find を指定し、他の配列を空にします。' +
     (grouped
       ? 'status.pageGroups は最後の判断を残して一度に取得できる続きの組です。通常は1件、複数が必要な場合だけ選んだ一組の indices 全件を指定します。pages はその組に必要な合計操作数です。'
       : 'focus は1件だけです。') +
     '残り more.pages ページのうち最大3ページを順に取得し、1ページ1操作を使います。' +
-    'more.shortfall は末尾までに不足する枠です。不足する場合は続きの取得を避け、許可済みの引数で対象や期間を絞ってください。';
+    'more.shortfall は末尾までに不足する枠です。不足する場合は続きの取得を避け、許可済みの引数で対象や期間を絞ってください。'
+  );
 }
 
 type Window = ReturnType<typeof excerpt> | 'not_found' | 'no_room';
