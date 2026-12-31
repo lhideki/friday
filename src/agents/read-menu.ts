@@ -1,3 +1,4 @@
+import type {PageSize} from './read-sizing.ts';
 import type {ToolKind} from '../tools/operations/contract.ts';
 
 export interface LocalTool {
@@ -10,6 +11,12 @@ export interface LocalTool {
   // An optional parameter may have a public static default. It is a hint
   // for the selector, never a value to inject into an invocation.
   readIntegerRanges?: readonly {argument: string; minimum: number; maximum: number; publicDefault?: number}[];
+  // Public optional count for a bounded read, explicitly identified by
+  // the host. Never infer it from a tool or argument name.
+  readPageSize?: string;
+  // Optional upper bound on the Unicode code points of one direct
+  // page. Only for suggesting how many records to try in another range.
+  readPageCharacters?: number;
   // Only for correcting or narrowing a read. No additional permission.
   readHelp?: string;
   // Short host description, charged to the existing menu allowance.
@@ -36,6 +43,8 @@ function publicRanges(tool: LocalTool) {
   if (ranges.length > integer.size) return;
   const result: [string, string, number, number][] = [];
   const defaults: [string, string, number][] = [];
+  const size: unknown = Object.getOwnPropertyDescriptor(tool, 'readPageSize')?.value;
+  let page: PageSize | undefined;
   for (const item of ranges) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return;
     const {argument, minimum, maximum} = item;
@@ -43,13 +52,18 @@ function publicRanges(tool: LocalTool) {
       return;
     result.push([tool.name, argument, minimum, maximum]);
     if (integer.get(argument) === 'optional') {
+      if (size === argument && minimum >= 1 && minimum < maximum) {
+        page = {name: tool.name, argument, minimum, maximum};
+        const limit: unknown = Object.getOwnPropertyDescriptor(tool, 'readPageCharacters')?.value;
+        if (typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0) page.characters = limit;
+      }
       const value: unknown = Object.getOwnPropertyDescriptor(item, 'publicDefault')?.value;
       if (typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum)
         defaults.push([tool.name, argument, value]);
     }
     integer.delete(argument);
   }
-  return {result, defaults};
+  return {result, defaults, page};
 }
 
 export function readBoundsFor(tools: readonly LocalTool[]) {
@@ -59,7 +73,8 @@ export function readBoundsFor(tools: readonly LocalTool[]) {
   const bytes = Buffer.byteLength(JSON.stringify({readBounds}));
   const readDefaults = groups.flatMap(group => group?.defaults ?? []);
   const defaultBytes = readDefaults.length ? Buffer.byteLength(JSON.stringify({readDefaults})) : 0;
-  return {readBounds, bytes, readDefaults, defaultBytes};
+  const sizes = groups.flatMap(group => (group?.page ? [group.page] : []));
+  return {readBounds, bytes, readDefaults, defaultBytes, sizes};
 }
 
 function note(value: string | undefined, bytes: number) {
