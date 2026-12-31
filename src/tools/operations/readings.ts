@@ -91,13 +91,15 @@ export function selectedRanges(events: OperationEvent[], sources: number[], focu
 
 // Use a literal overlap only to position a window. Never generate a missing
 // value or treat similarity as evidence. No language or domain dictionary.
-export function locateReading(request: string) {
+export function locateReading(request: string, minimum: 2 | 4 = 2) {
   const words = request.match(/[\p{L}\p{M}\p{N}]+/gu)?.map(s => Array.from(s)) ?? [];
-  const terms = [8, 5, 4, 3, 2].map(size => {
-    const set = new Set<string>();
-    for (const w of words) for (let i = 0; i <= w.length - size; i++) set.add(w.slice(i, i + size).join(''));
-    return {size, set};
-  });
+  const terms = [8, 5, 4, 3, 2]
+    .filter(size => size >= minimum)
+    .map(size => {
+      const set = new Set<string>();
+      for (const w of words) for (let i = 0; i <= w.length - size; i++) set.add(w.slice(i, i + size).join(''));
+      return {size, set};
+    });
   return (chars: string[]) => {
     for (const {size, set} of terms) {
       if (!set.size) continue;
