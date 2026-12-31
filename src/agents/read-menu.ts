@@ -7,7 +7,9 @@ export interface LocalTool {
   // Public inclusive bounds on read inputs, for the selector only. Use
   // comma-separated signatures with name:int or name?:integer fields.
   // The host remains responsible for validating each request.
-  readIntegerRanges?: readonly {argument: string; minimum: number; maximum: number}[];
+  // An optional parameter may have a public static default. It is a hint
+  // for the selector, never a value to inject into an invocation.
+  readIntegerRanges?: readonly {argument: string; minimum: number; maximum: number; publicDefault?: number}[];
   // Only for correcting or narrowing a read. No additional permission.
   readHelp?: string;
   // Short host description, charged to the existing menu allowance.
@@ -25,29 +27,39 @@ export interface LocalTool {
 function publicRanges(tool: LocalTool) {
   const ranges = tool.readIntegerRanges;
   if (tool.kind !== 'read' || !Array.isArray(ranges) || !ranges.length || typeof tool.signature !== 'string') return;
-  const integer = new Map<string, boolean>();
+  const integer = new Map<string, 'required' | 'optional' | false>();
   for (const field of tool.signature.split(',').map(s => s.trim())) {
     const name = field.split(/[?:]/, 1)[0].trim();
-    integer.set(name, !integer.has(name) && /^[A-Za-z_][A-Za-z0-9_]*\??:int(?:eger)?$/.test(field));
+    const match = /^[A-Za-z_][A-Za-z0-9_]*(\?)?:int(?:eger)?$/.exec(field);
+    integer.set(name, !integer.has(name) && !!match && (match[1] ? 'optional' : 'required'));
   }
   if (ranges.length > integer.size) return;
   const result: [string, string, number, number][] = [];
+  const defaults: [string, string, number][] = [];
   for (const item of ranges) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return;
     const {argument, minimum, maximum} = item;
     if (!integer.get(argument) || !Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum) || minimum > maximum)
       return;
-    integer.delete(argument);
     result.push([tool.name, argument, minimum, maximum]);
+    if (integer.get(argument) === 'optional') {
+      const value: unknown = Object.getOwnPropertyDescriptor(item, 'publicDefault')?.value;
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum)
+        defaults.push([tool.name, argument, value]);
+    }
+    integer.delete(argument);
   }
-  return result;
+  return {result, defaults};
 }
 
 export function readBoundsFor(tools: readonly LocalTool[]) {
-  const readBounds = tools.flatMap(tool => publicRanges(tool) ?? []);
+  const groups = tools.map(publicRanges);
+  const readBounds = groups.flatMap(group => group?.result ?? []);
   if (!readBounds.length) return;
   const bytes = Buffer.byteLength(JSON.stringify({readBounds}));
-  return {readBounds, bytes};
+  const readDefaults = groups.flatMap(group => group?.defaults ?? []);
+  const defaultBytes = readDefaults.length ? Buffer.byteLength(JSON.stringify({readDefaults})) : 0;
+  return {readBounds, bytes, readDefaults, defaultBytes};
 }
 
 function note(value: string | undefined, bytes: number) {

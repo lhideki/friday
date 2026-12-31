@@ -1244,13 +1244,14 @@ export function localActions(host: LocalActions): LocalProgram {
       const menu = final ? [] : purposes || (readOnly ? lookup : directory);
       // Keep the selected layer of documentation and all readback routes.
       // Show bounds only as a complete set in the remaining menu space.
-      const readBounds =
-        ranges &&
-        turns > 1 &&
-        status.remaining > 0 &&
-        Buffer.byteLength(JSON.stringify(menu)) + readbackBytes + ranges.bytes <= 18000
-          ? ranges.readBounds
-          : undefined;
+      const roomForRanges =
+        ranges && turns > 1 && status.remaining > 0
+          ? 18000 - Buffer.byteLength(JSON.stringify(menu)) - readbackBytes
+          : 0;
+      const readBounds = ranges && ranges.bytes <= roomForRanges ? ranges.readBounds : undefined;
+      // Public defaults have lower priority than the complete range list.
+      const readDefaults =
+        ranges?.defaultBytes && ranges.bytes + ranges.defaultBytes <= roomForRanges ? ranges.readDefaults : undefined;
       const visible = explicit ? displayed.record(events, rows) : undefined;
       // Restrict only the advertised outcomes, never infer which optional step
       // is useful or treat an offered outcome as proof of completion.
@@ -1283,6 +1284,9 @@ export function localActions(host: LocalActions): LocalProgram {
         (assess ? assessmentGuide : '') +
         (readBounds
           ? 'readBounds は読取名、引数名、整数の最小値、最大値の順です。両端を含む範囲を守り、必要な分に絞ります。範囲の記載は操作の許可や取得結果を示しません。'
+          : '') +
+        (readDefaults
+          ? 'readDefaults は読取名、引数名、省略時の公開既定値の順です。依頼に適する場合は引数を省略できます。既定値や範囲内の値も取得先によっては使えません。失敗時は省略と同じ値の再送を避け、条件を確認して必要な範囲に絞ります。'
           : '') +
         (status.referenceTime
           ? 'status.referenceTime は依頼の相対日時を解釈する環境の基準時刻 (UTC) です。依頼の時差を照合し、各記録の時点や操作の証明と区別します。'
@@ -1355,6 +1359,7 @@ export function localActions(host: LocalActions): LocalProgram {
           request: mission,
           tools: menu,
           readBounds,
+          readDefaults,
           limits,
           canWrite,
           readOptions,
